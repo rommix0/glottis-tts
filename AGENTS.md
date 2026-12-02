@@ -45,6 +45,12 @@ Code is read far more often than it is written. Write it so a person can follow 
 - No commented-out code; git keeps it.
 - No mentions of third-party sources, products or people in anything new. No tool or skill tags in comments.
 
+## Markdown
+
+- One blank line between blocks: no runs of blank lines, no trailing spaces.
+- No spaces to line text up outside code blocks, and no decoration for looks (rules, emoji, badges).
+- Wrap prose one way through a file: one line per paragraph, or at about 120 columns, not a mix.
+
 ## Simplicity
 
 - YAGNI: no options, traits or generics for a need that doesn't exist yet.
