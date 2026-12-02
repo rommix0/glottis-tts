@@ -2559,7 +2559,7 @@ mod tests {
 		// the lip release stays weak next to the vowel, and the vowel peaks no higher in its first 40 ms
 		// than once it has settled
 		let (mut release, mut onset, mut settled) = (0.0f32, 0.0f32, 0.0f32);
-		drive(&[(PAU, 50, true), (B, 90, true), (AY, 250, true), (48, 100, true), (0, 50, true)], |e, y| {
+		drive(&[(PAU, 50, true), (B, 90, true), (AY, 250, true), (AXP, 100, true), (SIL, 50, true)], |e, y| {
 			let y = y.abs();
 			if e.phn_c == B {
 				release = release.max(y);
