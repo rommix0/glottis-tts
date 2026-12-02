@@ -103,15 +103,33 @@ const NASAL_EDGE_MS: f32 = 15.0;
 
 // a vowel's F3 drops this much at its end before an r
 const RHOTIC_F3: f32 = 200.0;
+// and at its start after an r, or after a w (times the stress factor)
+const R_AFTER_F3: f32 = 340.0;
+const W_AFTER_F3: f32 = 150.0;
 
-// where a vowel sits before an r: phone, then F1 and F2 at its start and at its end
-const BEFORE_R: [(u8, f32, f32, f32, f32); 6] = [
-	(EH, 420.0, 2060.0, 470.0, 1900.0),
-	(IH, 300.0, 2400.0, 330.0, 2250.0),	// near ee ("near", "here")
-	(AA, 706.0, 1250.0, 716.0, 1250.0),	// only a little closer than its own place
-	(AO, 548.0,  808.0, 545.0,  808.0),
-	(UH, 310.0,  930.0, 370.0,  890.0),
-	(UW, 310.0,  930.0, 370.0,  890.0),
+// a dark l pulls a vowel's F2 down (times the stress factor): through the vowel before it, at the start of the one
+// after it
+const LATERAL_F2_BEFORE: f32 = 150.0;
+const LATERAL_F2_AFTER: f32 = 120.0;
+
+// a back or central vowel next to sh, zh, ch or jh: F2 up this much (times the stress factor)
+const POSTALVEOLAR_F2: f32 = 110.0;
+
+// uw and uh after y: F2 up this much (times the stress factor)
+const Y_BACK_F2: f32 = 140.0;
+
+// a central vowel before a lip consonant: F2 down this much through the vowel (times the stress factor)
+const CENTRAL_LABIAL_F2: f32 = 120.0;
+
+// where a vowel sits before an r: phone, then F1 and F2 at its start and at its end, and how far its F3 is
+// down from the start (the r colours more than the end of aa and uh)
+const BEFORE_R: [(u8, f32, f32, f32, f32, f32); 6] = [
+	(EH, 420.0, 2060.0, 470.0, 1900.0, 100.0),
+	(IH, 300.0, 2400.0, 330.0, 2250.0,  30.0),	// near ee ("near", "here")
+	(AA, 706.0, 1250.0, 716.0, 1250.0, 200.0),	// only a little closer than its own place
+	(AO, 548.0,  808.0, 545.0,  808.0,  70.0),
+	(UH, 310.0,  930.0, 370.0,  890.0, 380.0),
+	(UW, 310.0,  930.0, 370.0,  890.0, 380.0),
 ];
 
 // breath noise, plus extra breath and Rd as the voice dies at a phrase end (full BREATH_RAMP_MS into the release)
@@ -271,6 +289,10 @@ fn obstruent(f: u32) -> bool { f != 0 && f & (VOWEL | NASAL | APPROXIMANT) == 0 
 fn sonorant(f: u32) -> bool { f & (VOWEL | NASAL | APPROXIMANT) != 0 }
 fn quiet(p: u8) -> bool { p == PAU || p == SIL || p == AXP || p == IXP }
 fn hiss(p: u8) -> bool { feats(p) & FRICATIVE != 0 || p == HH }
+// sh, zh, ch and jh
+fn postalveolar(p: u8) -> bool { matches!(p, SH | ZH | CH | JH) }
+// the central vowels: ah, ax, er and axr
+fn central(p: u8) -> bool { matches!(p, AH | AX | ER | AXR) }
 // a vowel that brings k and g forward: the front vowels and ae
 fn fronts_velars(p: u8) -> bool { feats(p) & FRONT != 0 || p == AE }
 // the phone's class for the boundaries between formant paths: a phrase-end release dies into silence like one
@@ -755,8 +777,10 @@ impl engine {
 		// VOWEL BEFORE R
 		// sits higher, and for the back vowels further back ("air", "four", "tour")
 		if self.pft_r1 & RHOTIC != 0
-			&& let Some(&(_, f1a, f2a, f1b, f2b)) = BEFORE_R.iter().find(|v| v.0 == self.phn_c) {
+			&& let Some(&(_, f1a, f2a, f1b, f2b, f3_down)) = BEFORE_R.iter().find(|v| v.0 == self.phn_c) {
 			(self.F1_A_src, self.F2_A_src, self.F1_B_src, self.F2_B_src) = (f1a, f2a, f1b, f2b);
+			self.F3_A_src -= f3_down;
+			self.F3_B_src -= f3_down;
 		}
 
 		// VELAR PINCHING RULE (more on a front vowel's F2)
@@ -777,12 +801,38 @@ impl engine {
 		if self.pft_r1 & BILABIAL != 0 {
 			self.F2_B_src -= 50.0 * factor;
 		}
+		// a central vowel rounds all through before a lip consonant ("of", "the man")
+		if central(self.phn_c) && (self.pft_r1 & BILABIAL != 0 || matches!(self.phn_r1, F | V)) {
+			self.F2_A_src -= CENTRAL_LABIAL_F2 * factor;
+			self.F2_B_src -= CENTRAL_LABIAL_F2 * factor;
+		}
+
+		// POSTALVEOLAR FRONTING
+		// a back or central vowel next to sh, zh, ch or jh sits further forward: from the start after one,
+		// all through before one
+		if self.pft_c & (FRONT | DIPHTHONG) == 0 {
+			if postalveolar(self.phn_l1) {
+				self.F2_A_src += POSTALVEOLAR_F2 * factor;
+			}
+			if postalveolar(self.phn_r1) {
+				self.F2_A_src += POSTALVEOLAR_F2 * factor;
+				self.F2_B_src += POSTALVEOLAR_F2 * factor;
+			}
+		}
+
+		// FRONTING AFTER Y
+		// uw and uh come forward after y ("you", "cure")
+		if self.phn_l1 == Y && self.pft_c & BACK != 0 {
+			self.F2_A_src += Y_BACK_F2 * factor;
+		}
 	}
 	fn apply_vowel_sonorant_rules(&mut self, factor: f32) {
 		// SONORANT ADJUSTMENT
 		// lower F3 after r and w (l and y keep their F3 high)
-		if matches!(self.phn_l1, R | RX | W) {
-			self.F3_A_src -= 150.0 * factor;
+		if matches!(self.phn_l1, R | RX) {
+			self.F3_A_src -= R_AFTER_F3 * factor;
+		} else if self.phn_l1 == W {
+			self.F3_A_src -= W_AFTER_F3 * factor;
 		}
 		if self.phn_r1 == W {
 			// and before w (l and y keep their F3 high, r has its own rule)
@@ -802,14 +852,17 @@ impl engine {
 		}
 
 		// LATERAL ADJUSTMENT
+		// a diphthong before an l lowers only its end
 		if self.pft_r1 & LATERAL != 0 {
-			if self.pft_c & FRONT != 0 {
-				self.F2_A_src -= 150.0 * factor;
-				self.F2_B_src -= 150.0 * factor;
+			if self.pft_c & DIPHTHONG == 0 {
+				self.F2_A_src -= LATERAL_F2_BEFORE * factor;
+				self.F2_B_src -= LATERAL_F2_BEFORE * factor;
 			} else if matches!(self.phn_c, AY | OY) {
-				// diphthong next to lateral
 				self.F2_B_src -= 250.0 * factor;
 			}
+		}
+		if self.pft_l1 & LATERAL != 0 && self.pft_c & DIPHTHONG == 0 {
+			self.F2_A_src -= LATERAL_F2_AFTER * factor;
 		}
 	}
 	fn apply_vowel_glide_rules(&mut self, factor: f32) {
@@ -2623,15 +2676,18 @@ mod tests {
 
 	#[test]
 	fn alveolars_front_uw_and_uh() {
-		// d, l and an r before the vowel front uw and uh; b doesn't, nor does a dark l after the vowel,
+		// d and an r before the vowel front uw and uh; b doesn't, nor does a dark l after the vowel,
 		// which would make F2 rise and fall back into it ("full")
 		for v in [39u8, 38] {
 			let (_, a_b, b_b) = vowel_targets(9, v, 9);
-			for &(l, r) in &[(11u8, 11u8), (24, 24), (32, 11)] {
+			for &(l, r) in &[(11u8, 11u8), (32, 11)] {
 				let (_, a, b) = vowel_targets(l, v, r);
 				assert!(a > a_b + 100.0 && a + b > a_b + b_b + 200.0,
 					"{} not fronted next to {}/{}: {} {} vs {} {}", v, l, r, a, b, a_b, b_b);
 			}
+			// an l before the vowel fronts it too, but less than d does
+			let ((_, a_l, _), (_, a_d, _)) = (vowel_targets(24, v, 9), vowel_targets(11, v, 9));
+			assert!(a_l > a_b && a_l < a_d, "{} after l starts at F2 {}, after b {}, after d {}", v, a_l, a_b, a_d);
 			let (_, a, b) = vowel_targets(16, v, 25);
 			assert!(b <= a, "{} rises into lx: {} -> {}", v, a, b);
 		}
@@ -2716,19 +2772,22 @@ mod tests {
 	}
 
 	#[test]
-	fn r_colors_only_the_end_of_a_vowel() {
-		// before r a vowel starts as before t and its F3 is RHOTIC_F3 lower only at its end, stressed or not
+	fn r_colors_a_vowel_from_its_start_and_more_at_its_end() {
+		// before r a vowel's F3 starts its BEFORE_R share lower than before t (none for iy), and ends RHOTIC_F3
+		// lower still, stressed or not
 		let f3 = |v: u8, c2: u8, st: bool| {
 			let e = loaded(&[(PAU, 50, false), (6, 100, false), (23, 80, false),
 				(v, 200, st), (c2, 80, false), (6, 100, false)], v);
 			(e.F3_A_src, e.F3_B_src)
 		};
 		for &v in &[1u8, 13, 21, 4] {
+			let down = BEFORE_R.iter().find(|x| x.0 == v).map_or(0.0, |x| x.5);
 			for &st in &[true, false] {
 				let ((ra, rb), (ta, tb)) = (f3(v, 33, st), f3(v, 36, st));
-				assert!((ra - ta).abs() < 1.0, "vowel {} starts at F3 {} before r, {} before t", v, ra, ta);
-				// reduction toward the neutral vowel scales the shift a little
-				assert!((tb - rb - RHOTIC_F3 * reduce_k(200.0)).abs() < 1.0,
+				// reduction toward the neutral vowel scales the shifts a little
+				let k = reduce_k(200.0);
+				assert!((ta - ra - down * k).abs() < 1.0, "vowel {} starts at F3 {} before r, {} before t", v, ra, ta);
+				assert!((tb - rb - (down + RHOTIC_F3) * k).abs() < 1.0,
 					"vowel {} ends at F3 {} before r, {} before t", v, rb, tb);
 			}
 		}
