@@ -2556,16 +2556,21 @@ mod tests {
 
 	#[test]
 	fn labial_burst_leaves_no_transient() {
-		// the release and the vowel's first 40 ms peak no higher after the lips than after the tongue
-		let peak = |c: u8| {
-			let mut m = 0.0f32;
-			drive(&[(PAU, 50, true), (c, 90, true), (8, 250, true), (48, 100, true), (0, 50, true)], |e, y| {
-				if e.phn_c == c || (e.phn_c == 8 && e.counter < ms(40.0)) { m = m.max(y.abs()); }
-			});
-			m
-		};
-		let (b, d) = (peak(9), peak(11));
-		assert!(b < 1.15 * d, "peak {} after b, {} after d", b, d);
+		// the lip release stays weak next to the vowel, and the vowel peaks no higher in its first 40 ms
+		// than once it has settled
+		let (mut release, mut onset, mut settled) = (0.0f32, 0.0f32, 0.0f32);
+		drive(&[(PAU, 50, true), (B, 90, true), (AY, 250, true), (48, 100, true), (0, 50, true)], |e, y| {
+			let y = y.abs();
+			if e.phn_c == B {
+				release = release.max(y);
+			} else if e.phn_c == AY && e.counter < ms(40.0) {
+				onset = onset.max(y);
+			} else if e.phn_c == AY && e.counter >= ms(80.0) && e.counter < ms(200.0) {
+				settled = settled.max(y);
+			}
+		});
+		assert!(release < 0.1 * settled, "release peak {}, vowel {}", release, settled);
+		assert!(onset < 1.05 * settled, "vowel peak {} in its first 40 ms, {} once settled", onset, settled);
 	}
 
 	#[test]

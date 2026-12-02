@@ -171,9 +171,9 @@ pub struct Voice {
 
 // voice profiles, picked by number; 0-4 follow head size, 5 and up are silly
 pub const VOICES: [Voice; 8] = [
-	// 0 table voice
+	// 0 table voice, its source as tense as a recorded man's (H1-H2 about -4 dB)
 	Voice { f0: 100.0, range: 100.0, f1: 100.0, f2: 100.0, f3: 100.0, fhi: 100.0,
-		rd: 100.0, br: 6.0, db:  0.8, fl:  25.0, jit: 0.2, shim: 0.2 },
+		rd:  75.0, br: 6.0, db: -0.2, fl:  25.0, jit: 0.2, shim: 0.2 },
 	// 1 large head
 	Voice { f0:  85.0, range:  95.0, f1:  90.0, f2:  91.0, f3:  92.0, fhi:  92.0,
 		rd: 100.0, br: 9.0, db:  0.9, fl:  25.0, jit: 0.2, shim: 0.2 },
@@ -1521,7 +1521,7 @@ mod tests {
 			v.step()
 		}).collect();
 		let tail = &x[x.len() - span..];
-		let want = [-50.71f32, -59.72, -79.12, -85.29, -89.62, -103.08];
+		let want = [-50.60f32, -58.40, -76.41, -82.22, -86.44, -99.93];
 		let got: Vec<f32> = (0..6)
 			.map(|k| density_db(tail, (k as f32 * 1000.0).max(50.0), (k + 1) as f32 * 1000.0))
 			.collect();
@@ -1541,7 +1541,7 @@ mod tests {
 			v.step()
 		}).collect();
 		let tail = &x[x.len() - span..];
-		for (lo, hi, want) in [(2000.0, 4000.0, -100.30), (6000.0, 8000.0, -98.73)] {
+		for (lo, hi, want) in [(2000.0, 4000.0, -101.30), (6000.0, 8000.0, -99.73)] {
 			let got = density_db(tail, lo, hi);
 			assert!((got - want).abs() < 0.5, "{}-{} Hz: {} dB per Hz, not {}", lo, hi, got, want);
 		}
@@ -1579,7 +1579,7 @@ mod tests {
 	#[test]
 	fn aspiration_gain_keeps_to_the_rate() {
 		// each voice's aspiration level against the table voice's is the same at either rate (the 22050 Hz build's, dB)
-		for (v, want) in [(2, -9.50f32), (3, -6.25), (5, -12.72)] {
+		for (v, want) in [(2, -10.50f32), (3, -7.25), (5, -13.72)] {
 			let got = 20.0 * libm::log10f(asp_level(&VOICES[0]) / asp_level(&VOICES[v]));
 			assert!((got - want).abs() < 0.1, "voice {}: {} dB, not {}", v, got, want);
 		}
