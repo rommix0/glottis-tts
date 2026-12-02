@@ -101,7 +101,7 @@ const NASAL_AFTER_UNSTRESSED_DB: f32 = 6.0;
 // a nasal's voicing and nasal coupling switch within this long at its closure and release
 const NASAL_EDGE_MS: f32 = 15.0;
 
-// tongue consonant into a back vowel: the vowel reaches its formants this long after the release
+// a back vowel after a tongue consonant: its voice comes back up from the glottalizer this long after the release
 const BACK_TRANSITION_MS: f32 = 80.0;
 
 // a vowel's F3 drops this much at its end before an r
@@ -123,25 +123,19 @@ const BREATH_END_DB: f32 = 12.0;
 const BREATH_END_RD: f32 = 0.3;
 const BREATH_RAMP_MS: f32 = 60.0;
 
-// longest move out of a vowel into the next phone
+// longest tail a vowel carries into the next phone: where that phone's segment starts and how far back its
+// crossfades reach
 const VOWEL_EXIT_MS: f32 = 50.0;
 // and at least this share of the vowel, up to VOWEL_EXIT_MS
 const VOWEL_EXIT_SHARE: f32 = 0.3;
 
-// a vowel's own tail plays at most this much of the move into an r: the vowel glides into the r, which a quicker
-// move makes sound clipped
-const R_ENTRY_MS: f32 = 50.0;
-
-// a vowel after l, r, w or y glides out of it over this long: a quicker move sounds like a stop
+// a vowel after l, r, w or y crossfades its amplitudes from the consonant's over this long
 const APPROX_RELEASE_MS: f32 = 80.0;
-// out of a vowel an l takes at least this long to reach its formants ("ball", "feel")
+// an l crossfades its amplitudes from the phone before over at least this long ("ball", "feel")
 const L_ONSET_MS: f32 = 60.0;
 
 // a fricative's voicing switches within this long at a vowel or sonorant, though its noise crossfades longer
 const VOICE_SWITCH_MS: f32 = 10.0;
-
-// the vowel after a nasal reaches its formants this long after the release
-const NASAL_RELEASE_MS: f32 = 30.0;
 
 // a vowel's nasal coupling next to a nasal: up to NASAL_VOWEL_K, over NASAL_ANTIC_MS before it and NASAL_CARRY_MS after
 const NASAL_VOWEL_K: f32 = 0.2;
@@ -186,7 +180,7 @@ const ASP_B2_WIDEN: f32 = 70.0;
 const VOICE_BAR_FADE_DB: f32 = 6.0;
 const VOICE_BAR_RD: f32 = 1.0;
 
-// longest share of a vowel the transition into it may take
+// longest share of a vowel's own part its amplitudes take to arrive
 const ramp_share: f32 = 0.6;
 
 // vowel reduction: how far a vowel of d ms gets from neutral toward its target (0..1)
@@ -1268,7 +1262,7 @@ impl engine {
 	}
 	fn set_non_plosive_markers(&mut self) {
 		if self.pft_c & NASAL != 0 {
-			// nasal: the formants arrive by the closure, the murmur holds
+			// nasal: its own part starts at once, the murmur holds
 			self.marker_A = 0;
 		} else if self.pft_c & (VOWEL | APPROXIMANT) == 0 {
 			// fricative transition
@@ -1282,25 +1276,23 @@ impl engine {
 				self.marker_A = forty_ms;
 			}
 		} else if self.pft_c & VOWEL != 0 {
-			// vowel transition: quicker after a nasal's release,
-			// slower out of a tongue consonant into a back vowel
+			// vowel: its own part starts later out of a tongue consonant into a back vowel
 			let tongue = matches!(self.phn_l1, D | T | N | S | Z | DX | SH | ZH | CH | JH | G | K | NG);
 			let back = self.pft_l1 & NASAL == 0 && tongue && self.F2_A_src < 1400.0;
-			self.marker_A = if self.pft_l1 & NASAL != 0 { samples(NASAL_RELEASE_MS) }
-				else if back { samples(BACK_TRANSITION_MS) }
+			self.marker_A = if back { samples(BACK_TRANSITION_MS) }
 				else if self.pft_l1 & APPROXIMANT != 0 { samples(APPROX_RELEASE_MS) }
 				else { fifty_ms };
 		} else {
-			// l, r, w and y: get transition from formant table
+			// l, r, w and y: the formant table's share
 			self.marker_A = share_of(self.pdr_c, self.C_A_src);
 			if self.phn_c == LX {
-				// an l after its vowel ("ball"); a short l between vowels must still arrive ("follow")
+				// an l after its vowel ("ball"), even a short one between vowels ("follow")
 				self.marker_A = self.marker_A.max(samples(L_ONSET_MS));
 			}
 		}
 		self.marker_B = share_of(self.pdr_c, 100 - self.C_B_src);
 		if self.pft_c & VOWEL != 0 {
-			// short vowels get a shorter transition so they still reach their target
+			// a short vowel's amplitudes still arrive inside it
 			self.marker_A = self.marker_A.min((ramp_share * self.marker_B as f32) as i32);
 		}
 	}
@@ -1345,19 +1337,14 @@ impl engine {
 		}
 		let exit_floor = samples(VOWEL_EXIT_MS).min((VOWEL_EXIT_SHARE * self.pdr_c as f32) as i32);
 		if self.pft_c & VOWEL != 0 && self.marker_BA < exit_floor {
-			// a diphthong or a back vowel with a small tail share still glides into the next phone, not snaps
+			// a vowel with a small tail share still carries a tail into the next phone
 			self.marker_B -= exit_floor - self.marker_BA;
 			self.marker_BA = exit_floor;
 		}
 		if self.pft_c & VOWEL != 0 && self.marker_BA > samples(VOWEL_EXIT_MS) {
-			// long vowel: hold its own formants longer, so the move into the next phone keeps the same length
+			// a long vowel's tail keeps the same length
 			self.marker_B += self.marker_BA - samples(VOWEL_EXIT_MS);
 			self.marker_BA = samples(VOWEL_EXIT_MS);
-		}
-		if self.pft_c & VOWEL != 0 && self.pft_r1 & RHOTIC != 0 && self.marker_BA > samples(R_ENTRY_MS) {
-			// before an r the vowel holds too: the r's move starts late and ends inside the r
-			self.marker_B += self.marker_BA - samples(R_ENTRY_MS);
-			self.marker_BA = samples(R_ENTRY_MS);
 		}
 		if self.phn_c == PAU {
 			// no transition carried into the next phone, so the pause keeps its length
@@ -2405,11 +2392,11 @@ mod tests {
 			"coupling {} at {} ms into the vowel", at_v(ms(NASAL_CARRY_MS)).2, NASAL_CARRY_MS);
 		assert!((at_v(ms(40.0)).3 - at_v(edge).3).abs() < 1.0,
 			"voicing {} at {} ms vs {} later", at_v(edge).3, NASAL_EDGE_MS, at_v(ms(40.0)).3);
-		// the formants reach the nasal within its edge, and the vowel's after its release
+		// the formants reach the nasal within its edge, and the vowel's once m's F1 ramp out (30 ms) is over
 		let m0 = f1.iter().find(|x| x.0 == 26 && x.1 == edge).unwrap();
 		assert!((m0.2 - m0.3).abs() < 10.0, "F1 {} {} ms into the nasal, its own {}", m0.2, NASAL_EDGE_MS, m0.3);
-		let v = f1.iter().filter(|x| x.0 == 1 && x.1 == ms(NASAL_RELEASE_MS)).last().unwrap();
-		assert!((v.2 - v.3).abs() < 10.0, "F1 {} {} ms after the release, vowel's {}", v.2, NASAL_RELEASE_MS, v.3);
+		let v = f1.iter().filter(|x| x.0 == 1 && x.1 == ms(30.0)).last().unwrap();
+		assert!((v.2 - v.3).abs() < 10.0, "F1 {} 30 ms after the release, vowel's {}", v.2, v.3);
 	}
 
 	// (F2 at A, F2 at B, F1 at A) of phone c between vowels v1 and v2, all long
