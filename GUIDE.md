@@ -4,7 +4,6 @@ tts_synth turns English text into speech: mono, signed 16-bit samples at
 SAMPLE_RATE (22050 Hz). It is a no_std library that needs only an allocator,
 so the same code runs on a desktop, or on a microcontroller with an FPU.
 
-
 ## 1. ADD IT
 In your Cargo.toml:
 
@@ -19,7 +18,6 @@ SAMPLE_RATE is then 44100. The voice sounds the same as at 22050 Hz, with nothin
 above 11 kHz, and the DSP does twice the work, so keep 22050 Hz on a small chip.
 The feature applies to the whole program: if any crate turns it on, every user of
 tts_synth in that program gets 44100 Hz.
-
 
 ## 2. SPEAK SOME TEXT
 Implement WriteSample for wherever the samples should go, then call synthesize:
@@ -64,7 +62,6 @@ Writers that wait or fail:
   - An error from write_sample stops the synthesis, and synthesize returns it.
   - Dropping the future stops the synthesis too.
 
-
 ## 3. VOICE AND SPEAKING RATE
 Speaker gives the settings that synthesize leaves at their defaults:
 
@@ -91,7 +88,6 @@ words, timing and vowels.
 
     sp.synth.whisper = true;
 
-
 ## 4. TEXT INPUT
   - Plain English. The text normalizer spells out numbers, money, times,
     common titles such as "Dr." and symbols such as "&". normalize(text)
@@ -99,7 +95,6 @@ words, timing and vowels.
   - Sentences end at ".", "?" or "!". A question mark gives a yes/no rising
     ending (questions starting with a question word fall), "!" a livelier
     contour, and commas a rise and a short pause.
-
 
 ## 5. FLOAT SAMPLES AND TIMING (LIP SYNC)
 Speaker::speak with your own SpeechSink gives more than 16-bit samples: each
@@ -137,7 +132,6 @@ to drive lip sync. to_i16 converts a float sample the way synthesize does.
 
 trace has a default that ignores the lines, so a sink that only wants samples
 implements sample alone.
-
 
 ## 6. SAYING PHONES DIRECTLY
 Speaker::sentence skips the text front end and says phone tokens: a word
@@ -177,7 +171,6 @@ The synthesizer makes a few more phones itself: 45 l_dv and 46 r_dv
 (devoiced l and r), 47 dx (flap), 48 axp and 49 ixp (phrase-final releases)
 and 56 pau (pause). They have no token, so phone_token returns None for them,
 as it does for 0.
-
 
 ## 7. SINGING
 Singer sings notes with the same voices. Each Note has a MIDI key (60 is
@@ -231,12 +224,10 @@ To rap the notes instead, set singer.style = Style::Rap. The timing stays
 the same, but the pitch is spoken: the voice's own speaking pitch, with the
 melody's ups and downs squeezed to about a third.
 
-
 ## 8. WITHOUT THE STANDARD LIBRARY
 The library is #![no_std] and uses alloc, so the program must provide a global
 allocator. It does its arithmetic in f32; a CPU with a floating-point unit (a
 Pentium, a Cortex-M4F, an ESP32) runs it well, one without one will be slow.
-
 
 ## 9. TRYING IT BY HAND
 tts_demo speaks the text on the default output device (on Windows):
@@ -265,4 +256,4 @@ Options:
     --seed N          with --sing, the take the drift follows (default 1)
     -h, --help        print the options
 
-    cargo run --release --example tts_demo -- --voice 2 --sing         "r:300 67:300:happy 67:150:- 69:450:birthday 67:450:- 72:450:to 71:900:you r:300"
+    cargo run --release --example tts_demo -- --voice 2 --sing "r:300 67:300:happy 67:150:- 69:450:birthday 67:450:- 72:450:to 71:900:you r:300"

@@ -43,8 +43,7 @@ English only, and no SSML (speech markup) yet.
 
 ## Performance
 
-On a desktop PC it runs over 400 times faster than real time: 24 s of speech in about 0.05 s, process start included,
-release build.
+On a desktop PC it runs over 400 times faster than real time: 24 s of speech in about 0.05 s, process start included, release build.
 
 ## Quick start
 
@@ -72,8 +71,7 @@ Try it from the command line. On Windows it speaks on the default output device;
 cargo run --release --example tts_demo -- "this is an example sentence."
 ```
 
-Options include `--wav FILE`, `--voice N`, `--whisper`, `--rate R`, `--16bit`, `--text`, `--trace`, `--phone N` and
-`--sing SCORE`; `--help` lists them all.
+Options include `--wav FILE`, `--voice N`, `--whisper`, `--rate R`, `--16bit`, `--text`, `--trace`, `--phone N` and `--sing SCORE`; `--help` lists them all.
 
 See [GUIDE.md](GUIDE.md) for the full guide: voices, rate, float samples and timing, phone input, singing, and running without `std`.
 
