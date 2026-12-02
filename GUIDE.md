@@ -1,13 +1,11 @@
-HOW TO USE TTS_SYNTH (src/lib.rs)
-=================================
+# HOW TO USE TTS_SYNTH (src/lib.rs)
 
 tts_synth turns English text into speech: mono, signed 16-bit samples at
 SAMPLE_RATE (22050 Hz). It is a no_std library that needs only an allocator,
 so the same code runs on a desktop, or on a microcontroller with an FPU.
 
 
-1. ADD IT
----------
+## 1. ADD IT
 In your Cargo.toml:
 
     [dependencies]
@@ -23,8 +21,7 @@ The feature applies to the whole program: if any crate turns it on, every user o
 tts_synth in that program gets 44100 Hz.
 
 
-2. SPEAK SOME TEXT
-------------------
+## 2. SPEAK SOME TEXT
 Implement WriteSample for wherever the samples should go, then call synthesize:
 
     use std::{convert::Infallible, pin::pin, task::{Context, Poll, Waker}};
@@ -60,6 +57,7 @@ Implement WriteSample for wherever the samples should go, then call synthesize:
 synthesize takes the writer by value; pass &mut writer to keep it afterwards.
 
 Writers that wait or fail:
+
   - write_sample may wait, for example until an audio device has room. The
     synthesis pauses with it, so samples can stream to a sound card as they
     are made, in any async runtime.
@@ -67,8 +65,7 @@ Writers that wait or fail:
   - Dropping the future stops the synthesis too.
 
 
-3. VOICE AND SPEAKING RATE
---------------------------
+## 3. VOICE AND SPEAKING RATE
 Speaker gives the settings that synthesize leaves at their defaults:
 
     use tts_synth::{Speaker, _vtm};
@@ -95,8 +92,7 @@ words, timing and vowels.
     sp.synth.whisper = true;
 
 
-4. TEXT INPUT
--------------
+## 4. TEXT INPUT
   - Plain English. The text normalizer spells out numbers, money, times,
     common titles such as "Dr." and symbols such as "&". normalize(text)
     shows what it makes of a text.
@@ -105,8 +101,7 @@ words, timing and vowels.
     contour, and commas a rise and a short pause.
 
 
-5. FLOAT SAMPLES AND TIMING (LIP SYNC)
---------------------------------------
+## 5. FLOAT SAMPLES AND TIMING (LIP SYNC)
 Speaker::speak with your own SpeechSink gives more than 16-bit samples: each
 sample as an f32 (-1 to 1), the index of the segment (phone) it belongs to,
 and, with sp.trace = true, a text line per word and segment describing its
@@ -144,8 +139,7 @@ trace has a default that ignores the lines, so a sink that only wants samples
 implements sample alone.
 
 
-6. SAYING PHONES DIRECTLY
--------------------------
+## 6. SAYING PHONES DIRECTLY
 Speaker::sentence skips the text front end and says phone tokens: a word
 boundary, the word's phones, then an end mark. phone_token turns a phone
 number (list below) into its token. The word texts may be &str or String:
@@ -185,8 +179,7 @@ and 56 pau (pause). They have no token, so phone_token returns None for them,
 as it does for 0.
 
 
-7. SINGING
-----------
+## 7. SINGING
 Singer sings notes with the same voices. Each Note has a MIDI key (60 is
 middle C, 69 is A4 at 440 Hz), a length in ms and a lyric:
 
@@ -239,15 +232,13 @@ the same, but the pitch is spoken: the voice's own speaking pitch, with the
 melody's ups and downs squeezed to about a third.
 
 
-8. WITHOUT THE STANDARD LIBRARY
--------------------------------
+## 8. WITHOUT THE STANDARD LIBRARY
 The library is #![no_std] and uses alloc, so the program must provide a global
 allocator. It does its arithmetic in f32; a CPU with a floating-point unit (a
 Pentium, a Cortex-M4F, an ESP32) runs it well, one without one will be slow.
 
 
-9. TRYING IT BY HAND
---------------------
+## 9. TRYING IT BY HAND
 tts_demo speaks the text on the default output device (on Windows):
 
     cargo run --release --example tts_demo -- "this is an example sentence."

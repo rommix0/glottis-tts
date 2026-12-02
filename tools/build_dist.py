@@ -11,7 +11,7 @@ import sys
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 DIST = os.path.join(ROOT, 'dist')
-DOCS = ['README.md', 'how to use.txt', 'LICENSE-MIT', 'LICENSE-APACHE']
+DOCS = ['README.md', 'GUIDE.md', 'LICENSE-MIT', 'LICENSE-APACHE']
 EXE = '.exe' if sys.platform == 'win32' else ''
 
 
