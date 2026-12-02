@@ -47,6 +47,8 @@ const FRIC_LP_HZ_44100: f32 = 5700.0;
 const CASC_MIN_BW: f32 = 60.0;
 // the narrowest any other formant gets (Hz)
 const MIN_BW: f32 = 40.0;
+// sharpest the cascade's F2 and F3 get (frequency over bandwidth): sharper, they ring as a tone between pulses
+const CASC_MAX_Q: f32 = 20.0;
 
 // a tuned F1 stays at least this far under F2
 const F1_TUNE_BELOW_F2: f32 = 200.0;
@@ -1193,8 +1195,8 @@ impl vtm {
 	}
 	fn set_cascade(&mut self) {
 		let bb1 = (self.B1 * self.B1_ADJ).max(self.min_bw);
-		let bb2 = (self.B2 * self.B2_ADJ).max(self.min_bw);
-		let bb3 = (self.B3 * self.B3_ADJ).max(MIN_BW);
+		let bb2 = (self.B2 * self.B2_ADJ).max(self.min_bw).max(self.F2 / CASC_MAX_Q);
+		let bb3 = (self.B3 * self.B3_ADJ).max(MIN_BW).max(self.F3 / CASC_MAX_Q);
 
 		// nasal coupling (Hawkins & Stevens 1985)
 		let k = self.NC.clamp(0.0, 1.0);
@@ -1416,6 +1418,14 @@ mod tests {
 		let floor = render(10.0, 10.0);
 		assert_eq!(render(20.0, 20.0), floor);
 		assert_ne!(render(CASC_MIN_BW + 200.0, 10.0), floor);
+	}
+
+	#[test]
+	fn a_high_f2_is_no_sharper_than_the_q_cap() {
+		// at 2 kHz any B2 under 2000 / CASC_MAX_Q renders as the cap; a wider one is left alone
+		let render = |b2: f32| steady(VOICES[0], 600.0, 2000.0, 80.0, b2);
+		assert_eq!(render(70.0), render(90.0));
+		assert_ne!(render(130.0), render(90.0));
 	}
 
 	#[test]
