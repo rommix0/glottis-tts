@@ -48,6 +48,10 @@ Code is read far more often than it is written. Write it so a person can follow 
 ## Simplicity
 
 - YAGNI: no options, traits or generics for a need that doesn't exist yet.
+- No over-engineering: the plainest code that does today's job. No wrapper, layer, flag or setting with a single use,
+  and no code kept in case; delete what nothing calls.
+- No band-aids: fix a problem where it starts, not where it shows. No clamp, special case or per-voice trim that hides
+  a fault made elsewhere. If a workaround can't be avoided, its comment says what it works around.
 - DRY: one helper instead of the same few lines in two places. Look for an existing one first.
 - Leave code a little cleaner than you found it, but keep cleanups out of commits that change the sound.
 - `no_std` library; `libm` is the only dependency. Don't add another without asking. Licences: Apache/MIT only.
@@ -56,6 +60,8 @@ Code is read far more often than it is written. Write it so a person can follow 
 
 - `cargo test` passes before and after every change.
 - A test checks one behaviour and its name says which (`diphthongs_stay_oral_next_to_a_nasal`).
+- A failing test is a finding. Don't loosen, rewrite or delete it to get a change through unless the test itself is
+  wrong, and then say why in the commit.
 - Anything that changes the sound gets an A/B render to listen to before it is committed.
 - Generated files are not edited by hand: `_text.rs` comes from `_textskeleton.rs` via `tools/build_normalizer.py`.
 
