@@ -33,7 +33,7 @@ const LIP_D_44100: f32 = 0.6;
 const PERTURB_SPREAD: f32 = 1.5;
 
 // output trim, keeps peaks under the soft clip
-const OUT_DB: f32 = -11.5;
+const OUT_DB: f32 = -12.5;
 
 // makeup gain for the cascade branch (unity DC gain per resonator)
 const CASC_GAIN: f32 = 2328.0;
@@ -102,6 +102,13 @@ fn bw_widen3(f1: f32, f2: f32, f3: f32, f4: f32) -> [f32; 3] {
 fn upper_formant(v: &Voice, hz: f32, bw: f32) -> (f32, f32) {
 	((hz * (v.fhi / 100.0)).min(F_MAX_SR * RES_SR), bw * (v.fhi / 100.0))
 }
+// the cascade's F4 and F5 for an F3 in the table's Hz, at the voice's scale: they follow F3 as in recorded speech
+fn moving_upper(v: &Voice, table_f3: f32) -> [(f32, f32); 2] {
+	[
+		upper_formant(v, F4_BASE + F4_PER_F3 * table_f3, B4_INIT),
+		upper_formant(v, F5_BASE + F5_PER_F3 * table_f3, B5_INIT),
+	]
+}
 
 // breath noise follows the glottal flow, whose power over a period is oq/2 of steady noise's:
 // this times 1/sqrt(oq) keeps the average breath level
@@ -123,6 +130,13 @@ const F4_INIT:  f32 = 3750.0;
 const B4_INIT:  f32 = 250.0;
 const F5_INIT:  f32 = 4500.0;
 const B5_INIT:  f32 = 350.0;
+// the cascade's F4 and F5 follow F3: F = BASE + PER_F3 * F3, four fifths of the way from a fixed 3750 and 4500 Hz
+// to a fit over a recorded man's vowels (the whole way sounds too forward). a fixed pair this low rings as one tone
+// through every sound; moving with the vowel, it is heard as presence
+const F4_BASE:   f32 = 2862.0;
+const F4_PER_F3: f32 = 0.224;
+const F5_BASE:   f32 = 3716.0;
+const F5_PER_F3: f32 = 0.104;
 const F6_INIT:  f32 = 5200.0;
 const B6_INIT:  f32 = 550.0;
 const F7_INIT:  f32 = 6500.0;
@@ -178,17 +192,17 @@ pub const VOICES: [Voice; 8] = [
 	Voice { f0:  85.0, range:  95.0, f1:  90.0, f2:  91.0, f3:  92.0, fhi:  92.0,
 		rd: 100.0, br: 9.0, db:  0.9, fl:  25.0, jit: 0.2, shim: 0.2 },
 	// 2 female
-	Voice { f0: 150.0, range:  85.0, f1: 136.0, f2: 113.0, f3: 117.0, fhi: 111.0,
+	Voice { f0: 150.0, range:  85.0, f1: 136.0, f2: 113.0, f3: 117.0, fhi: 122.0,
 		rd: 240.0, br: 8.0, db:  2.2, fl:  25.0, jit: 0.2, shim: 0.2 },
 	// 3 child
-	Voice { f0: 235.0, range: 120.0, f1: 135.0, f2: 130.0, f3: 127.0, fhi: 124.0,
-		rd: 125.0, br: 2.0, db: -3.1, fl:  25.0, jit: 0.2, shim: 0.2 },
+	Voice { f0: 235.0, range: 120.0, f1: 135.0, f2: 130.0, f3: 127.0, fhi: 133.0,
+		rd: 125.0, br: 2.0, db: -3.4, fl:  25.0, jit: 0.2, shim: 0.2 },
 	// 4 giant
 	Voice { f0:  65.0, range:  80.0, f1:  80.0, f2:  82.0, f3:  83.0, fhi:  84.0,
 		rd:  95.0, br: 9.0, db:  2.1, fl:  25.0, jit: 0.6, shim: 0.4 },
 	// 5 deep voice, tiny head
-	Voice { f0:  70.0, range: 100.0, f1: 135.0, f2: 132.0, f3: 130.0, fhi: 125.0,
-		rd: 100.0, br: 9.0, db:  2.6, fl:  25.0, jit: 0.2, shim: 0.2 },
+	Voice { f0:  70.0, range: 100.0, f1: 135.0, f2: 132.0, f3: 130.0, fhi: 129.0,
+		rd: 100.0, br: 9.0, db:  2.1, fl:  25.0, jit: 0.2, shim: 0.2 },
 	// 6 pulled apart
 	Voice { f0: 100.0, range: 160.0, f1:  70.0, f2: 130.0, f3:  85.0, fhi: 100.0,
 		rd: 100.0, br: 6.0, db:  0.6, fl:  25.0, jit: 0.2, shim: 0.2 },
@@ -204,10 +218,11 @@ fn asp_level(v: &Voice) -> f32 {
 	let top = F_MAX_SR * RES_SR;
 	let (s1, s2, s3) = (v.f1 / 100.0, v.f2 / 100.0, v.f3 / 100.0);
 	// F1-F3 and their widths as in a release (the table's row), widened like fix_bw;
-	// upper formants as set_voice builds them
+	// F4 and F5 where that F3 puts them, the ones above as set_voice builds them
 	let row = |k: usize| formant_tbl[IXP as usize * ROW_LEN + k] as f32;
 	let (f1, f2, f3) = (row(5) * s1, row(6) * s2, row(7) * s3);
-	let [a1, a2, a3] = bw_widen3(f1, f2, f3, F4_INIT * (v.fhi / 100.0));
+	let [(f4, b4), (f5, b5)] = moving_upper(v, row(7));
+	let [a1, a2, a3] = bw_widen3(f1, f2, f3, f4);
 	let at_res = |hz: f32, bw: f32| resonator::new(hz * RES_STRIDE as f32, bw * RES_STRIDE as f32);
 	let upper = |hz: f32, bw: f32| {
 		let (f, b) = upper_formant(v, hz, bw);
@@ -217,8 +232,7 @@ fn asp_level(v: &Voice) -> f32 {
 		at_res(f1.min(top), row(8) * s1 * a1),
 		at_res(f2.min(top), row(9) * s2 * a2),
 		at_res(f3.min(top), row(10) * s3 * a3),
-		upper(F4_INIT, B4_INIT), upper(F5_INIT, B5_INIT), upper(F6_INIT, B6_INIT), upper(F7_INIT, B7_INIT),
-		upper(F8_INIT, B8_INIT),
+		at_res(f4, b4), at_res(f5, b5), upper(F6_INIT, B6_INIT), upper(F7_INIT, B7_INIT), upper(F8_INIT, B8_INIT),
 	];
 	let (mut e, mut prev) = (0.0f32, 0.0f32);
 	for n in 0..4096 {
@@ -524,13 +538,12 @@ struct fixed_res {
 	y3:  i32,		// further back, for a stride of 2
 	y4:  i32,
 	stride: usize,	// samples between the outputs it feeds back, as in fx_res
-	bf:  f32,		// its frequency, Hz
 }
 impl fixed_res {
 	fn new(bf: f32, bw: f32, stride: usize) -> fixed_res {
 		let s = stride as f32;
 		let [a, b, c] = res_coeffs(bf * s, bw * s).map(|v| to_q(v, COEF_BITS));
-		fixed_res { a, b, c, y1: 0, y2: 0, y3: 0, y4: 0, stride, bf }
+		fixed_res { a, b, c, y1: 0, y2: 0, y3: 0, y4: 0, stride }
 	}
 	fn clear(&mut self) {
 		(self.y1, self.y2, self.y3, self.y4) = (0, 0, 0, 0);
@@ -951,8 +964,8 @@ pub struct vtm {
 	VR1:      fx_res,
 	VR2:      fx_res,
 	VR3:      fx_res,
-	VR4:      fixed_res,
-	VR5:      fixed_res,
+	VR4:      fx_res,		// F4 and F5 glide with F3
+	VR5:      fx_res,
 	VR6:      fixed_res,
 	VR7:      fixed_res,
 	VR8:      fixed_res,
@@ -1036,8 +1049,8 @@ impl vtm {
 			VR1      : fx_res::new(F1_INIT,  B1_INIT, RES_STRIDE),				// cascade resonators
 			VR2      : fx_res::new(F2_INIT,  B2_INIT, RES_STRIDE),				//    |
 			VR3      : fx_res::new(F3_INIT,  B3_INIT, RES_STRIDE),				//    |
-			VR4      : fixed_res::new(F4_INIT,  B4_INIT, RES_STRIDE),				//    |
-			VR5      : fixed_res::new(F5_INIT,  B5_INIT, RES_STRIDE),				//    |
+			VR4      : fx_res::new(F4_INIT,  B4_INIT, RES_STRIDE),				//    |
+			VR5      : fx_res::new(F5_INIT,  B5_INIT, RES_STRIDE),				//    |
 			VR6      : fixed_res::new(F6_INIT,  B6_INIT, RES_STRIDE),				//    |
 			VR7      : fixed_res::new(F7_INIT,  B7_INIT, RES_STRIDE),				//    |
 			VR8      : fixed_res::new(F8_INIT,  B8_INIT, RES_STRIDE),				//    V
@@ -1088,7 +1101,7 @@ impl vtm {
 	}
 	pub fn voice(&self) -> Voice { self.voice }
 	pub fn set_voice(&mut self, v: Voice) {
-		// rebuild the fixed upper formants at the voice's scale (the lower ones follow the inputs every frame)
+		// rebuild the fixed upper formants at the voice's scale (F1-F5 follow the inputs every frame)
 		self.voice = v;
 		self.vgain = db_amp(v.db);
 		self.out_k = to_q(db_amp(OUT_DB) * self.vgain, COEF_BITS);
@@ -1100,8 +1113,6 @@ impl vtm {
 			let (f, b) = upper_formant(&v, hz, bw);
 			fixed_res::new(f, b, RES_STRIDE)
 		};
-		self.VR4  = upper(F4_INIT,  B4_INIT);
-		self.VR5  = upper(F5_INIT,  B5_INIT);
 		self.VR6  = upper(F6_INIT,  B6_INIT);
 		self.VR7  = upper(F7_INIT,  B7_INIT);
 		self.VR8  = upper(F8_INIT,  B8_INIT);
@@ -1184,6 +1195,7 @@ impl vtm {
 	// FRAME: read the inputs and set what the DSP glides to
 	fn frame(&mut self) {
 		self.apply_voice();
+		self.glide_upper();
 		self.fix_bw();
 		let flutter = self.glottal.flutter(self.F0, self.voice.fl);
 		self.inc.to(phase_step(self.F0 + flutter));
@@ -1192,6 +1204,12 @@ impl vtm {
 		self.set_cascade();
 		self.set_parallel();
 		self.set_gains();
+	}
+	fn glide_upper(&mut self) {
+		// F4 and F5 follow this frame's F3, worked back to the table's Hz
+		let [(f4, b4), (f5, b5)] = moving_upper(&self.voice, self.F3 / (self.voice.f3 / 100.0));
+		self.VR4.glide_to(f4, b4);
+		self.VR5.glide_to(f5, b5);
 	}
 	fn set_cascade(&mut self) {
 		let bb1 = (self.B1 * self.B1_ADJ).max(self.min_bw);
@@ -1421,6 +1439,19 @@ mod tests {
 	}
 
 	#[test]
+	fn f4_and_f5_rise_with_f3() {
+		// an ee's high F3 lifts the cascade's F4 and F5 over where an r's low F3 leaves them
+		let upper = |f3: f32| {
+			let mut v = vtm::new();
+			v.F3 = f3;
+			v.step();
+			(v.VR4.bf, v.VR5.bf)
+		};
+		let (r, ee) = (upper(1700.0), upper(2900.0));
+		assert!(ee.0 > r.0 + 250.0 && ee.1 > r.1 + 100.0, "F4, F5 {:?} under an F3 of 2900, {:?} under 1700", ee, r);
+	}
+
+	#[test]
 	fn a_high_f2_is_no_sharper_than_the_q_cap() {
 		// at 2 kHz any B2 under 2000 / CASC_MAX_Q renders as the cap; a wider one is left alone
 		let render = |b2: f32| steady(VOICES[0], 600.0, 2000.0, 80.0, b2);
@@ -1521,7 +1552,7 @@ mod tests {
 			v.step()
 		}).collect();
 		let tail = &x[x.len() - span..];
-		let want = [-50.60f32, -58.40, -76.41, -82.22, -86.44, -99.93];
+		let want = [-51.48f32, -59.04, -74.63, -78.63, -93.45, -110.21];
 		let got: Vec<f32> = (0..6)
 			.map(|k| density_db(tail, (k as f32 * 1000.0).max(50.0), (k + 1) as f32 * 1000.0))
 			.collect();
@@ -1541,7 +1572,7 @@ mod tests {
 			v.step()
 		}).collect();
 		let tail = &x[x.len() - span..];
-		for (lo, hi, want) in [(2000.0, 4000.0, -101.30), (6000.0, 8000.0, -99.73)] {
+		for (lo, hi, want) in [(2000.0, 4000.0, -102.30), (6000.0, 8000.0, -100.73)] {
 			let got = density_db(tail, lo, hi);
 			assert!((got - want).abs() < 0.5, "{}-{} Hz: {} dB per Hz, not {}", lo, hi, got, want);
 		}
@@ -1579,7 +1610,7 @@ mod tests {
 	#[test]
 	fn aspiration_gain_keeps_to_the_rate() {
 		// each voice's aspiration level against the table voice's is the same at either rate (the 22050 Hz build's, dB)
-		for (v, want) in [(2, -10.50f32), (3, -7.25), (5, -13.72)] {
+		for (v, want) in [(2, -6.95f32), (3, -3.80), (5, -11.17)] {
 			let got = 20.0 * libm::log10f(asp_level(&VOICES[0]) / asp_level(&VOICES[v]));
 			assert!((got - want).abs() < 0.1, "voice {}: {} dB, not {}", v, got, want);
 		}
@@ -1783,10 +1814,9 @@ mod tests {
 	#[test]
 	fn voices_keep_formants_below_nyquist() {
 		for (i, voice) in VOICES.iter().enumerate() {
-			let mut v = vtm::new();
-			v.set_voice(*voice);
-			for r in [&v.VR8, &v.FR9, &v.FR10] {
-				assert!(r.bf <= F_MAX_SR * m_sr as f32, "voice {} puts a formant at {} Hz", i, r.bf);
+			for hz in [F8_INIT, F9_INIT, F10_INIT] {
+				let (f, _) = upper_formant(voice, hz, 100.0);
+				assert!(f <= F_MAX_SR * m_sr as f32, "voice {} puts a formant at {} Hz", i, f);
 			}
 		}
 	}
