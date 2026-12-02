@@ -15,7 +15,6 @@ RD -> LF tilt parameter (as integer, so 0.7 is stored as 70 in the formant table
 	+ higher for front vowels
 	+ lower for back vowels
 
-
 formant_tbl columns (31 columns):
 	%A, %B,
 	RD_A, RD_B,

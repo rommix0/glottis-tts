@@ -1782,7 +1782,6 @@ mod tests {
 		assert!(best >= ms(250.0), "longest silent run {} samples", best);
 	}
 
-
 	#[test]
 	fn stop_timeline_fits() {
 		for &p in &[31u8, 36, 23] {
