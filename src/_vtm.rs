@@ -881,10 +881,7 @@ impl LfSource {
 		let u = ((self.phase as u64 * self.open_k as u64) >> 32) as i32;
 		FLOW_Q14[((u - FLOW_STEPS as i32).unsigned_abs() as usize).min(FLOW_STEPS)]
 	}
-	fn step(&mut self, base_inc: u32, f0: f32, rd: f32) -> (i32, bool) {
-		// the first half of the period, for the frication's modulation
-		let first_half = !self.due && self.phase < 1 << 31;
-
+	fn step(&mut self, base_inc: u32, f0: f32, rd: f32) -> i32 {
 		// start a glottal pulse at the exact time the period ended, somewhere since the last sample
 		if self.due {
 			self.calc_fant(f0, rd);
@@ -911,7 +908,7 @@ impl LfSource {
 		let (phase, ended) = self.phase.overflowing_add(self.inc);
 		self.phase = phase;
 		self.due |= ended;
-		(sample, first_half)
+		sample
 	}
 }
 
@@ -1333,7 +1330,7 @@ impl vtm {
 		if av > 0 && !self.voiced { self.glottal.restart(); }
 		self.voiced = av > 0;
 		let open = self.glottal.openness();
-		let (pulse, first_half) = self.glottal.step(self.inc.next() as u32, self.pulse_f0, self.pulse_rd);
+		let pulse = self.glottal.step(self.inc.next() as u32, self.pulse_f0, self.pulse_rd);
 
 		// breath follows the flow while voicing, at the same average power as unmodulated noise
 		let br = self.br.next();
@@ -1345,11 +1342,12 @@ impl vtm {
 		let to_casc = COEF_BITS - (CASC_BITS - SIG_BITS);
 		let casc_in = sat((voicing as i64 * av as i64 + white as i64 * ah as i64) >> to_casc);
 
-		// parallel input: frication, broadband noise rolled off above FRIC_LP_HZ, at half level in the second
-		// half of each voiced period
+		// parallel input: frication, broadband noise rolled off above FRIC_LP_HZ. while voicing it swells and falls
+		// with the glottal flow, from half level with the glottis shut to full level at its widest; a step would
+		// chop a loud hiss at the pitch
 		self.fric_y1 = mul(ONE - self.fric_a, white) + mul(self.fric_a, self.fric_y1);
 		let mut parr_in = mul(self.af.next(), self.fric_y1);
-		if av > 0 && !first_half { parr_in /= 2; }
+		if av > 0 { parr_in = mul(ONE / 2 + (open << (COEF_BITS - 15)), parr_in); }
 
 		let casc_out = sat((self.cascade(casc_in) as i64 * CASC_K) >> 16);
 		let parr_out = mul(PARR_K, self.parallel(parr_in));
@@ -1685,7 +1683,7 @@ mod tests {
 	}
 
 	// one sample of the source at a steady pitch, as a float
-	fn source(g: &mut LfSource, f0: f32, rd: f32) -> f32 { g.step(phase_step(f0) as u32, f0, rd).0 as f32 * OUT_SCALE }
+	fn source(g: &mut LfSource, f0: f32, rd: f32) -> f32 { g.step(phase_step(f0) as u32, f0, rd) as f32 * OUT_SCALE }
 
 	// hnr() of the source after half a second, over 0.37 s at any rate so the harmonics stay as sharp in Hz
 	const HNR_SPAN: usize = 8192 * (m_sr / 22050) as usize;
