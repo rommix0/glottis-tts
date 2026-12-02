@@ -101,9 +101,6 @@ const NASAL_AFTER_UNSTRESSED_DB: f32 = 6.0;
 // a nasal's voicing and nasal coupling switch within this long at its closure and release
 const NASAL_EDGE_MS: f32 = 15.0;
 
-// a back vowel after a tongue consonant: its voice comes back up from the glottalizer this long after the release
-const BACK_TRANSITION_MS: f32 = 80.0;
-
 // a vowel's F3 drops this much at its end before an r
 const RHOTIC_F3: f32 = 200.0;
 
@@ -123,16 +120,11 @@ const BREATH_END_DB: f32 = 12.0;
 const BREATH_END_RD: f32 = 0.3;
 const BREATH_RAMP_MS: f32 = 60.0;
 
-// longest tail a vowel carries into the next phone: where that phone's segment starts and how far back its
-// crossfades reach
+// longest tail a vowel carries into the next phone, where that phone's segment (and the pitch that follows it)
+// starts
 const VOWEL_EXIT_MS: f32 = 50.0;
 // and at least this share of the vowel, up to VOWEL_EXIT_MS
 const VOWEL_EXIT_SHARE: f32 = 0.3;
-
-// a vowel after l, r, w or y crossfades its amplitudes from the consonant's over this long
-const APPROX_RELEASE_MS: f32 = 80.0;
-// an l crossfades its amplitudes from the phone before over at least this long ("ball", "feel")
-const L_ONSET_MS: f32 = 60.0;
 
 // a fricative's voicing switches within this long at a vowel or sonorant, though its noise crossfades longer
 const VOICE_SWITCH_MS: f32 = 10.0;
@@ -179,9 +171,6 @@ const ASP_B2_WIDEN: f32 = 70.0;
 // voice bar in a voiced closure: it fades over the closure, muffled by Rd rising over its first 10 ms
 const VOICE_BAR_FADE_DB: f32 = 6.0;
 const VOICE_BAR_RD: f32 = 1.0;
-
-// longest share of a vowel's own part its amplitudes take to arrive
-const ramp_share: f32 = 0.6;
 
 // vowel reduction: how far a vowel of d ms gets from neutral toward its target (0..1)
 const tau_vwl: f32 = 60.0;
@@ -1276,25 +1265,12 @@ impl engine {
 				self.marker_A = forty_ms;
 			}
 		} else if self.pft_c & VOWEL != 0 {
-			// vowel: its own part starts later out of a tongue consonant into a back vowel
-			let tongue = matches!(self.phn_l1, D | T | N | S | Z | DX | SH | ZH | CH | JH | G | K | NG);
-			let back = self.pft_l1 & NASAL == 0 && tongue && self.F2_A_src < 1400.0;
-			self.marker_A = if back { samples(BACK_TRANSITION_MS) }
-				else if self.pft_l1 & APPROXIMANT != 0 { samples(APPROX_RELEASE_MS) }
-				else { fifty_ms };
+			self.marker_A = fifty_ms;
 		} else {
 			// l, r, w and y: the formant table's share
 			self.marker_A = share_of(self.pdr_c, self.C_A_src);
-			if self.phn_c == LX {
-				// an l after its vowel ("ball"), even a short one between vowels ("follow")
-				self.marker_A = self.marker_A.max(samples(L_ONSET_MS));
-			}
 		}
 		self.marker_B = share_of(self.pdr_c, 100 - self.C_B_src);
-		if self.pft_c & VOWEL != 0 {
-			// a short vowel's amplitudes still arrive inside it
-			self.marker_A = self.marker_A.min((ramp_share * self.marker_B as f32) as i32);
-		}
 	}
 	fn set_stop_markers(&mut self) -> i32 {
 		// returns the aspiration carried into the next phone, in samples
@@ -1728,14 +1704,6 @@ mod tests {
 		assert_eq!(lerp_db_gain(0.0, 60.0, 0.0), 0.0);
 		assert!((lerp_db_gain(0.0, 60.0, 1.0) - 60.0).abs() < 0.01);
 		assert!((lerp_db_gain(50.0, 50.0, 0.3) - 50.0).abs() < 0.01);
-	}
-
-	#[test]
-	fn ramp_scales() {
-		// a short vowel still reaches its target before its own segment ends
-		let e = loaded(&[(1, 150, false), (6, 60, false), (1, 150, false)], 6);
-		assert_eq!(e.phn_c, 6);
-		assert!(e.marker_A < e.marker_B, "ramp {} ends after the vowel {}", e.marker_A, e.marker_B);
 	}
 
 	#[test]
@@ -2996,19 +2964,13 @@ mod tests {
 		}
 	}
 
-	// per sample (phone, counter, F1, F2) while rendering (phone, ms, stressed)
-	fn trace_moves(phones: &[(u8, i32, bool)]) -> Vec<(u8, i32, f32, f32)> {
-		let mut out = Vec::new();
-		drive(phones, |e, _| out.push((e.phn_c, e.counter, e.F1_reg, e.F2_reg)));
-		out
-	}
-
 	#[test]
 	fn a_long_vowel_moves_into_the_next_phone_in_set_time() {
 		// ah carries over half its length into the next phone; a long one holds that to VOWEL_EXIT_MS
 		let carried = |d: i32| {
-			let out = trace_moves(&[(PAU, 50, false), (23, 90, false), (3, d, true), (36, 90, false),
-				(6, 100, false), (48, 80, false), (0, 50, false)]);
+			let mut out = Vec::new();		// (phone, counter) per sample
+			drive(&[(PAU, 50, false), (23, 90, false), (3, d, true), (36, 90, false),
+				(6, 100, false), (48, 80, false), (0, 50, false)], |e, _| out.push((e.phn_c, e.counter)));
 			// the counter has stepped once by the first sample
 			(1 - out.iter().find(|x| x.0 == 36).unwrap().1, out.len())
 		};
