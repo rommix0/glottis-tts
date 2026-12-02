@@ -43,8 +43,8 @@ English only, and no SSML (speech markup) yet.
 
 ## Performance
 
-- **Desktop:** over 400 times faster than real time (24 s of speech in about 0.05 s, process start included, release build).
-- **Microcontroller:** on an emulated Cortex-M4F (QEMU), about 50 million instructions per second of speech, 1.39 MB of flash (206 KB of code, the rest dictionary and letter-to-sound tables), 9-23 KB of heap for an ordinary sentence and under 10 KB of stack. That suggests real time at roughly 60-80 MHz; it hasn't been timed on a board yet.
+On a desktop PC it runs over 400 times faster than real time: 24 s of speech in about 0.05 s, process start included,
+release build.
 
 ## Quick start
 
