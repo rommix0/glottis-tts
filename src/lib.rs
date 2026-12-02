@@ -29,6 +29,7 @@ pub mod _known;
 pub mod _vtm;
 pub mod _vtbl;
 pub mod _synth;
+mod _locus;
 pub mod _dict;
 pub mod _dread;
 pub mod _utt;
