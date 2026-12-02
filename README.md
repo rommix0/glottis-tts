@@ -2,8 +2,6 @@
 
 A formant text-to-speech synthesizer for English, written in Rust.
 
-The majority of this code has been written by hand by Anthony C. Bartman, while Claude Opus 5.5 was used for assistance during the touch-up stage.
-
 It turns plain English text into mono, signed 16-bit speech at 22050 Hz, or at 44100 Hz with the `rate-44100` feature for music hosts (the same voice, at twice the DSP work). The library is `#![no_std]` and needs only an allocator, so the same code runs on a desktop or on a microcontroller with an FPU.
 
 ```
@@ -27,9 +25,26 @@ text -> normalizer -> dictionary / suffix matching / letter-to-sound
 - Pronunciation from a dictionary, stem + suffix matching, and a letter-to-sound tree trained on the included lexicon files
 - Pitch contours for statements, yes/no and wh-questions, exclamations and commas
 - 8 voices and an adjustable speaking rate
+- Singing and rapping: notes with MIDI keys, on any voice
 - Async, streaming output: samples go to your writer as they are made, so it can feed a sound card in any runtime
 - Float samples with per-phone segment indices and a trace, for lip sync
 - Direct phone input that skips the text front end
+
+English only, and no SSML (speech markup) yet.
+
+## How it works
+
+- **Text.** A normalizer generated with `re2c` spells out numbers, money, times and abbreviations. Each word comes from a dictionary, from stem + suffix matching, or from a letter-to-sound decision tree trained on the included lexicon.
+- **Prosody.** Each phone has an inherent and a minimum duration, stretched by rules for stress, position in the phrase and neighbouring sounds. Pitch is built from accent peaks, troughs and phrase-end targets, with small offsets after consonants.
+- **Voice source.** A glottal pulse model shaped by one tension parameter, with jitter, shimmer, slow flutter, and breath noise that follows the glottal airflow.
+- **Vocal tract.** A cascade of formant resonators for voiced sounds and a parallel branch for frication, in fixed-point arithmetic. Formants move between targets from a 50-phone table along transitions fitted to recordings of real speech; F4 and F5 follow F3 as they do in recorded vowels.
+- **Voices.** Each voice scales the table voice's formants, pitch range and source, so all 8 share one set of rules.
+- **Tests.** About 220 unit tests, passing at both sample rates.
+
+## Performance
+
+- **Desktop:** over 400 times faster than real time (24 s of speech in about 0.05 s, process start included, release build).
+- **Microcontroller:** on an emulated Cortex-M4F (QEMU), about 50 million instructions per second of speech, 1.39 MB of flash (206 KB of code, the rest dictionary and letter-to-sound tables), 9-23 KB of heap for an ordinary sentence and under 10 KB of stack. That suggests real time at roughly 60-80 MHz; it hasn't been timed on a board yet.
 
 ## Quick start
 
@@ -51,16 +66,16 @@ let mut out = Samples(Vec::new());
 synthesize("Hello, world.".to_string(), &mut out).await?;
 ```
 
-Try it from the command line (speaks on the default output device):
+Try it from the command line. On Windows it speaks on the default output device; elsewhere, add `--wav FILE` to save it:
 
 ```bash
 cargo run --release --example tts_demo -- "this is an example sentence."
 ```
 
-Options include `--wav FILE` to save to a WAV file instead, `--voice N`, `--whisper`, `--rate R`, `--16bit`, `--text`,
-`--trace` and `--phone N`; `--help` lists them all.
+Options include `--wav FILE`, `--voice N`, `--whisper`, `--rate R`, `--16bit`, `--text`, `--trace`, `--phone N` and
+`--sing SCORE`; `--help` lists them all.
 
-See [GUIDE.md](GUIDE.md) for the full guide: voices, rate, float samples and timing, phone input, and running without `std`.
+See [GUIDE.md](GUIDE.md) for the full guide: voices, rate, float samples and timing, phone input, singing, and running without `std`.
 
 ## Tools
 
@@ -69,6 +84,10 @@ The `tools/` folder holds the Python scripts that generate parts of `src/`:
 - `build_lexicon.py` builds the letter-to-sound tree and exceptions dictionary from the included lexicon files
 - `build_normalizer.py` builds the text normalizer from `normalizer_rules.txt` (needs `re2c`)
 - `formant_editor.py` is a Tk GUI for editing the formant table with live preview
+
+## About
+
+Written by Anthony C. Bartman. Most of the code was written by hand; Claude Opus 5.5 helped with later refinements, including tuning the voice against recorded speech.
 
 ## License
 
