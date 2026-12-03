@@ -74,3 +74,7 @@ Code is read far more often than it is written. Write it so a person can follow 
 ## Commits
 
 - One change per commit. A short one-line message (under ~70 characters), no trailers, no attribution lines.
+
+## Other Rules
+
+- keep bandwidths from going below 70 hz to prevent ringing. if they do go below, clamp it to 70 hz.
