@@ -74,10 +74,13 @@ class Table:
         with open(self.path, encoding='utf-8', newline='') as f:
             self.text = f.read()
         self.mtime = os.path.getmtime(self.path)
-        m = re.search(r'formant_tbl\s*:\s*\[u16;\s*(\d+)\]\s*=\s*\[', self.text)
+        row_len = re.search(r'ROW_LEN\s*:\s*usize\s*=\s*(\d+)', self.text)
+        if not row_len or int(row_len.group(1)) != NCOL:
+            raise ValueError(f'ROW_LEN in {self.path} is not {NCOL}, the editor\'s column count')
+        m = re.search(r'formant_tbl\s*:\s*\[u16;[^\]]*\]\s*=\s*\[', self.text)
         if not m:
             raise ValueError('formant_tbl not found in ' + self.path)
-        size, start = int(m.group(1)), m.end()
+        start = m.end()
         end = self.text.index('];', start)
         self.spans, self.rows, self.labels, self.ready = [], [], [], []
         comments, row = [], []
@@ -88,15 +91,16 @@ class Table:
             if not row:
                 self.ready.append('READY' in comments)
                 names = [c for c in comments if c != 'READY']
-                self.labels.append(names[-1] if names else '')
+                # "DX (ALVEOLAR FLAP)" names the row DX
+                self.labels.append(re.sub(r'\s*\(.*', '', names[-1]) if names else '')
                 comments = []
             self.spans.append((start + t.start(), start + t.end()))
             row.append(int(t.group()))
             if len(row) == NCOL:
                 self.rows.append(row)
                 row = []
-        if row or len(self.spans) != size:
-            raise ValueError(f'formant_tbl has {len(self.spans)} values, expected {size} in rows of {NCOL}')
+        if row:
+            raise ValueError(f'formant_tbl has {len(self.spans)} values, not whole rows of {NCOL}')
         self.saved = [r[:] for r in self.rows]
 
     def changed_on_disk(self):
