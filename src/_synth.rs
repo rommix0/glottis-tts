@@ -1522,15 +1522,15 @@ impl engine {
 			if self.pft_c & VOICED != 0 && self.GL_V < 1.0 {
 				self.GL_V = (self.GL_V + glot_time).min(1.0);
 			}
-
-			// phrase-final fade out in AXP or IXP
-			if self.phn_c == AXP || self.phn_c == IXP {
-				if self.master_fade > 0.0 {
-					self.master_fade = (self.master_fade - end_time).max(0.0);
-				}
-			} else if self.master_fade < 1.0 {
+			if !matches!(self.phn_c, AXP | IXP) && self.master_fade < 1.0 {
 				self.master_fade = (self.master_fade + optime).min(1.0);
 			}
+		}
+		if matches!(self.phn_c, AXP | IXP) {
+			// the phrase-end release dies away by the end of its part: the pause after it moves the formants
+			// to the next phrase, and breath still sounding would ring through them
+			let left = (self.marker_B - self.counter) as f32 * end_time;
+			self.master_fade = self.master_fade.min(left.clamp(0.0, 1.0));
 		}
 		if frame { self.update_registers(); }
 	}
@@ -3081,6 +3081,20 @@ mod tests {
 		let end = out.iter().filter(|x| x.0 == 1).last().unwrap().1;
 		assert!(out.iter().filter(|x| x.0 == 48).all(|x| (x.1 - end).abs() < 0.02),
 			"Rd falls from {} in the release", end);
+	}
+
+	#[test]
+	fn the_pause_after_a_release_is_silent() {
+		// the pause moves the formants to the next phrase's first phone: no breath may be left to ring through them
+		for last in [T, S, SH, K, AE] {
+			let release = if last == T { IXP } else { AXP };
+			let mut loudest = 0.0f32;
+			drive(&[(PAU, 50, false), (AE, 222, true), (last, 151, false), (release, 80, false), (PAU, 386, false),
+				(Y, 82, false), (EH, 170, true)], |e, y| {
+				if e.phn_c == PAU && e.phn_l1 == release && e.counter >= 0 { loudest = loudest.max(y.abs()); }
+			});
+			assert!(loudest < 1e-4, "{} after phone {}: pause peaks at {}", release, last, loudest);
+		}
 	}
 
 	#[test]
