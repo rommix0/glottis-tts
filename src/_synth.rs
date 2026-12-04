@@ -190,6 +190,9 @@ const ASP_B2_WIDEN: f32 = 70.0;
 const VOICE_BAR_FADE_DB: f32 = 6.0;
 const VOICE_BAR_RD: f32 = 1.0;
 
+// an unstressed vowel's source is laxer than a stressed one's: Rd up this much, so its highs fall off sooner
+const UNSTRESSED_RD: f32 = 0.2;
+
 // vowel reduction: how far a vowel of d ms gets from neutral toward its target (0..1)
 const tau_vwl: f32 = 60.0;
 fn reduce_k(d_ms: f32) -> f32 { 1.0 - libm::expf(-d_ms / tau_vwl) }
@@ -1264,6 +1267,11 @@ impl engine {
 
 		// short vowels fall short of their targets
 		self.reduce();
+
+		if self.pft_c & VOWEL != 0 && !self.pst_c {
+			self.RD_A_src += UNSTRESSED_RD;
+			self.RD_B_src += UNSTRESSED_RD;
+		}
 
 		// h takes the next vowel's formants
 		self.breathe_next_vowel();
@@ -3081,6 +3089,19 @@ mod tests {
 		let end = out.iter().filter(|x| x.0 == 1).last().unwrap().1;
 		assert!(out.iter().filter(|x| x.0 == 48).all(|x| (x.1 - end).abs() < 0.02),
 			"Rd falls from {} in the release", end);
+	}
+
+	#[test]
+	fn an_unstressed_vowel_has_a_laxer_source() {
+		// m aa m: the aa's Rd at its middle is UNSTRESSED_RD higher unstressed
+		let mid_rd = |stressed: bool| {
+			let mut out = Vec::new();
+			drive(&[(PAU, 50, false), (M, 80, false), (AA, 200, stressed), (M, 80, false), (PAU, 50, false)],
+				|e, _| if e.phn_c == AA { out.push(e.RD_reg) });
+			out[out.len() / 2]
+		};
+		let (st, un) = (mid_rd(true), mid_rd(false));
+		assert!((un - st - UNSTRESSED_RD).abs() < 0.01, "stressed {} unstressed {}", st, un);
 	}
 
 	#[test]
