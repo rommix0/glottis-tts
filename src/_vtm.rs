@@ -54,6 +54,9 @@ const F1_TUNE_BELOW_F2: f32 = 200.0;
 // so the note comes out fuller, not louder
 const F1_TUNE_GAIN_POW: f32 = 2.0;
 
+// the glottis stays open longer on a higher pitch: Rd times (F0 / the voice's own pitch) to this power
+const RD_PITCH_POW: f32 = 0.4;
+
 // dB to an amplitude ratio
 fn db_amp(db: f32) -> f32 { libm::powf(10.0, db / 20.0) }
 
@@ -1127,6 +1130,7 @@ impl vtm {
 		if v.range != 100.0 { self.F0 = REF_HZ * libm::powf(self.F0 / REF_HZ, v.range / 100.0); }
 
 		self.F0 *= v.f0 / 100.0;
+		self.RD *= libm::powf(self.F0 / (REF_HZ * v.f0 / 100.0), RD_PITCH_POW);
 		self.F1 = (self.F1 * (v.f1 / 100.0)).min(top);
 		self.F2 = (self.F2 * (v.f2 / 100.0)).min(top);
 		self.F3 = (self.F3 * (v.f3 / 100.0)).min(top);
@@ -1475,6 +1479,25 @@ mod tests {
 		assert!((av / untuned_av - libm::powf(300.0 / 880.0, F1_TUNE_GAIN_POW)).abs() < 0.001, "AV {}", av);
 		// never up into F2
 		assert!(f1(2500.0, 1.1).0 <= 2300.0 - F1_TUNE_BELOW_F2);
+	}
+
+	#[test]
+	fn rd_rises_with_the_pitch_from_the_voices_own() {
+		// the Rd the glottal pulse gets for table Rd 0.6 at pitch f0, in voice
+		let rd = |voice: Voice, f0: f32| {
+			let mut v = vtm::new();
+			v.set_voice(voice);
+			v.F0 = f0; v.AV = DB_GAIN[60]; v.RD = 0.6; v.F1 = 500.0; v.F2 = 1500.0; v.B1 = 60.0; v.B2 = 100.0;
+			v.step();
+			v.pulse_rd
+		};
+		let table = 0.6 * VOICES[0].rd / 100.0;
+		assert!((rd(VOICES[0], REF_HZ) - table).abs() < 1e-4, "at the voice's pitch {}", rd(VOICES[0], REF_HZ));
+		let up = rd(VOICES[0], 2.0 * REF_HZ) / table;
+		assert!((up - libm::powf(2.0, RD_PITCH_POW)).abs() < 1e-3, "an octave up: x{}", up);
+		// a higher voice's own pitch (before it scales F0) leaves its Rd alone
+		let female = VOICES[2];
+		assert!((rd(female, REF_HZ) - 0.6 * female.rd / 100.0).abs() < 1e-4, "female at its own pitch");
 	}
 
 	#[test]
