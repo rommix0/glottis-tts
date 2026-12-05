@@ -526,7 +526,7 @@ mod tests {
 
 	// time u at rate 1 and build its pitch contour
 	fn contour(mut u: Utterance) -> (Utterance, Contour) {
-		crate::_dur::assign(&mut u, 1.0);
+		crate::_dur::assign(&mut u);
 		let stream: Vec<usize> = (0..u.segs.len()).collect();
 		let mut c = Contour::new();
 		c.add_utterance(&u, &stream);

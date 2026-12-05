@@ -8,6 +8,9 @@ no_std: needs only an allocator.
 text -> normalizer -> dictionary, suffix matching or letter-to-sound
      -> utterance -> durations and pitch -> formant synthesizer -> samples
 
+inline commands in the text ([[rate 1.5]], see _markup.rs) change the
+speech where they stand.
+
 synthesize() speaks with the default voice. Speaker keeps the rate, trace
 and voice (through its synth) across sentences. the samples go to a
 WriteSample, or to a SpeechSink for the float samples and the trace.
@@ -36,13 +39,16 @@ pub mod _utt;
 pub mod _dur;
 pub mod _f0;
 pub mod _sing;
+pub mod _markup;
 
 use alloc::{format, string::String, vec, vec::Vec};
 use core::{fmt::Write, future::Future};
 use _utils::cbuf;
 use _dread::{dictreader, END_OF_PHONES};
-use _utt::{Utterance, Boundary, Seg};
+use _utt::{Utterance, Seg};
 use _phone::*;
+use _markup::Command;
+use _vtm::{Voice, VOICES};
 
 pub use _sing::{Note, Singer, Style};
 
@@ -162,7 +168,13 @@ pub fn normalize(text: &str) -> String {
 	let mut out = Vec::new();
 	while buf.is_not_empty() {
 		let done = eng.lex(&mut buf);
-		while eng.is_not_empty() { out.push(eng.read()); }
+		while eng.is_not_empty() {
+			match eng.read() {
+				_text::COMMAND_START => out.extend(b"[["),
+				_text::COMMAND_END   => out.extend(b"]]"),
+				c => out.push(c),
+			}
+		}
 		if done { break; }
 	}
 	String::from_utf8_lossy(&out).into_owned()
@@ -178,6 +190,24 @@ pub struct Speaker {
 	started:   bool,
 	last_phone: u8,
 	f0:        f32,			// the pitch the synthesizer read at its last frame
+	voice_next: Option<Voice>,	// a voice for the segment loaded next ...
+	voice_due:  Option<Voice>,	// ... and for the one loaded last, once it starts playing
+}
+
+// a sentence as the front end gathers it
+struct Draft {
+	tokens: Vec<u8>,				// phone and boundary tokens
+	texts:  Vec<String>,			// the text of each word
+	marks:  Vec<(usize, Command)>,	// inline commands, each with the number of words before it
+}
+
+impl Draft {
+	fn new() -> Draft { Draft { tokens: Vec::new(), texts: Vec::new(), marks: Vec::new() } }
+	fn clear(&mut self) {
+		self.tokens.clear();
+		self.texts.clear();
+		self.marks.clear();
+	}
 }
 
 impl Speaker {
@@ -191,6 +221,8 @@ impl Speaker {
 			started:  false,
 			last_phone: SIL,
 			f0:        _f0::REF_HZ,
+			voice_next: None,
+			voice_due:  None,
 		}
 	}
 
@@ -199,6 +231,9 @@ impl Speaker {
 	) -> Result<(), O::Error> {
 		// feed one phone into the synthesizer and send out what it plays
 		self.last_phone = phone;
+		// the synthesizer plays the phone before the one it loads: a voice change waits for its segment to start
+		if let Some(v) = self.voice_due.take() { self.synth.set_voice(v); }
+		self.voice_due = self.voice_next.take();
 		if self.synth.load(phone, libm::roundf(dur_ms) as i32, stressed, seg, word_start) {
 			run_synth(&mut self.synth, out, &mut self.f0, |s, f| self.contour.hz_at(s, f)).await?;
 		}
@@ -227,8 +262,16 @@ impl Speaker {
 	pub async fn sentence<O: SpeechSink>(
 		&mut self, tokens: &[u8], texts: &[impl AsRef<str>], out: &mut O
 	) -> Result<(), O::Error> {
+		self.marked_sentence(tokens, texts, &[], out).await
+	}
+
+	// synthesize one sentence with its inline commands, each placed before the word it gives the number of
+	async fn marked_sentence<O: SpeechSink>(
+		&mut self, tokens: &[u8], texts: &[impl AsRef<str>], marks: &[(usize, Command)], out: &mut O
+	) -> Result<(), O::Error> {
 		let mut utt = Utterance::build(tokens, texts);
-		_dur::assign(&mut utt, self.rate);
+		self.apply_rates(&mut utt, marks);
+		_dur::assign(&mut utt);
 
 		if self.trace {
 			Self::trace_words(&utt, out);
@@ -239,23 +282,88 @@ impl Speaker {
 			let seg = self.take_seg();
 			self.play(out, PAU, _dur::START_PAUSE_MS, false, seg, true).await?;
 		}
+		for (_, c) in marks.iter().filter(|m| m.0 == 0) {
+			if let Command::Pause(ms) = c {
+				self.play_pause(*ms, out).await?;
+			}
+		}
 
 		let (stream, ends) = self.stream_indices(&utt);
 		self.contour.add_utterance(&utt, &stream);
 
-		for (ph, &(release, pause)) in utt.phrases.iter().zip(&ends) {
+		for (k, (ph, &(release, pause))) in utt.phrases.iter().zip(&ends).enumerate() {
 			let segs = utt.words[ph.words.start].segs.start..utt.words[ph.words.end - 1].segs.end;
 			for i in segs.clone() {
 				let s = &utt.segs[i];
+				let word_start = utt.words[s.word].segs.start == i;
+				if word_start {
+					self.change_voice(s.word, marks);
+				}
 				if self.trace {
 					self.trace_seg(s, stream[i], out);
 				}
-				self.play(out, s.phone, s.dur_ms, s.stress != 0, stream[i], utt.words[s.word].segs.start == i).await?;
+				self.play(out, s.phone, s.dur_ms, s.stress != 0, stream[i], word_start).await?;
 			}
 			// phrase-end release, then the pause
-			self.play_phrase_end(utt.segs[segs.end - 1].phone, ph.end, (release, pause), out).await?;
+			let pause_ms = Self::phrase_pause(&utt, k, marks);
+			self.play_phrase_end(utt.segs[segs.end - 1].phone, pause_ms, (release, pause), out).await?;
 		}
+		// a voice chosen after the last word takes over from the next segment on
+		self.change_voice(utt.words.len(), marks);
 		Ok(())
+	}
+
+	// each word's rate: [[rate]] sets it from its word on, and for the sentences after
+	fn apply_rates(&mut self, utt: &mut Utterance, marks: &[(usize, Command)]) {
+		for w in &mut utt.words { w.rate = self.rate; }
+		for (at, c) in marks {
+			let Command::Rate(r) = c else { continue };
+			for w in utt.words.iter_mut().skip(*at) { w.rate = *r; }
+			self.rate = *r;
+		}
+	}
+
+	// the voice the last command chose, whether it is playing yet or not
+	fn voice_ahead(&self) -> Voice {
+		self.voice_next.or(self.voice_due).unwrap_or_else(|| self.synth.voice())
+	}
+
+	// a [[voice]] or [[f1]]-[[f4]] before word w: the voice for the segment loaded next
+	fn change_voice(&mut self, w: usize, marks: &[(usize, Command)]) {
+		for (_, c) in marks.iter().filter(|m| m.0 == w) {
+			let mut v = self.voice_ahead();
+			match *c {
+				Command::Voice(n) => v = VOICES[n],
+				Command::Formant(1, pct) => v.f1 = pct,
+				Command::Formant(2, pct) => v.f2 = pct,
+				Command::Formant(3, pct) => v.f3 = pct,
+				Command::Formant(_, pct) => v.fhi = pct,
+				_ => continue,
+			}
+			self.voice_next = Some(v);
+		}
+	}
+
+	// the pause after phrase k: a [[pause]] at its end, or the rules'
+	fn phrase_pause(utt: &Utterance, k: usize, marks: &[(usize, Command)]) -> f32 {
+		let ph = &utt.phrases[k];
+		let rate = utt.words[ph.words.end - 1].rate;
+		let given = marks.iter().rev().find_map(|(at, c)| match c {
+			Command::Pause(ms) if *at == ph.words.end => Some(*ms),
+			_ => None,
+		});
+		match given {
+			Some(ms) => ms,
+			None => _dur::pause_after(ph.end, rate),
+		}
+	}
+
+	async fn play_pause<O: SpeechSink>(&mut self, ms: f32, out: &mut O) -> Result<(), O::Error> {
+		let seg = self.take_seg();
+		if self.trace {
+			out.trace(&format!("TRACE {} 0 seg={} dur={:.0} rules=pause", PAU, seg, ms));
+		}
+		self.play(out, PAU, ms, false, seg, true).await
 	}
 
 	fn trace_words<O: SpeechSink>(utt: &Utterance, out: &mut O) {
@@ -298,10 +406,9 @@ impl Speaker {
 	}
 
 	async fn play_phrase_end<O: SpeechSink>(
-		&mut self, last_phone: u8, end: Boundary, (r, p): (usize, usize), out: &mut O
+		&mut self, last_phone: u8, pause: f32, (r, p): (usize, usize), out: &mut O
 	) -> Result<(), O::Error> {
 		let release = release_phone(last_phone);
-		let pause = _dur::pause_after(end, self.rate);
 		if self.trace {
 			out.trace(&format!("TRACE {} 0 seg={} dur={:.0} rules=release", release, r, _dur::RELEASE_MS));
 			out.trace(&format!("TRACE {} 0 seg={} dur={:.0} rules=pause", PAU, p, pause));
@@ -325,22 +432,26 @@ impl Speaker {
 
 		let mut text_engine  = _text::engine::new();
 
-		// current sentence: phone tokens and the text of each word
-		let mut tokens: Vec<u8>      = Vec::new();
-		let mut texts:  Vec<String>  = Vec::new();
+		let mut draft = Draft::new();						// the current sentence
+		let mut command: Option<Vec<u8>> = None;			// an inline command's text, while it comes in
 
 		while buf.is_not_empty() {
 			if text_engine.lex(&mut buf) { break; }
 			while text_engine.is_not_empty() {
 				let cc = text_engine.read();		// normalized text character
-				if wbuf.is_not_empty() && cc == 0x20 {
-					Self::word_tokens(&mut wbuf, &mut dict_reader, &mut tokens, &mut texts);
+				if cc == _text::COMMAND_START {
+					command = Some(Vec::new());
+				} else if cc == _text::COMMAND_END {
+					if let Some(text) = command.take() { self.place_command(&text, &mut draft, out); }
+				} else if let Some(text) = command.as_mut() {
+					text.push(cc);
+				} else if wbuf.is_not_empty() && cc == 0x20 {
+					Self::word_tokens(&mut wbuf, &mut dict_reader, &mut draft.tokens, &mut draft.texts);
 
 					// synthesize when the sentence is complete
-					if matches!(tokens.last(), Some(&(TOKEN_PERIOD | TOKEN_QMARK | TOKEN_BANG))) {
-						self.sentence(&tokens, &texts, out).await?;
-						tokens.clear();
-						texts.clear();
+					if matches!(draft.tokens.last(), Some(&(TOKEN_PERIOD | TOKEN_QMARK | TOKEN_BANG))) {
+						self.marked_sentence(&draft.tokens, &draft.texts, &draft.marks, out).await?;
+						draft.clear();
 					}
 				} else {
 					wbuf.write(cc);
@@ -349,9 +460,43 @@ impl Speaker {
 		}
 
 		// synthesize whatever is left at the end of input
-		if !tokens.is_empty() {
-			self.sentence(&tokens, &texts, out).await?;
+		if draft.tokens.is_empty() {
+			self.loose_marks(&draft.marks, out).await
+		} else {
+			self.marked_sentence(&draft.tokens, &draft.texts, &draft.marks, out).await
 		}
+	}
+
+	// read an inline command and place it in the sentence being gathered; a bad one is left out
+	fn place_command<O: SpeechSink>(&self, text: &[u8], draft: &mut Draft, out: &mut O) {
+		let text = String::from_utf8_lossy(text);
+		let c = match _markup::parse(&text) {
+			Ok(c) => c,
+			Err(why) => {
+				if self.trace {
+					out.trace(&format!("COMMAND ignored [[{}]]: {}", text, why));
+				}
+				return;
+			},
+		};
+		let at = draft.texts.len();
+		// a pause inside a sentence ends a phrase there
+		if matches!(c, Command::Pause(_)) && at > 0 && draft.tokens.last() != Some(&TOKEN_COMMA) {
+			draft.tokens.push(TOKEN_COMMA);
+		}
+		draft.marks.push((at, c));
+	}
+
+	// commands after the last word of the text: a pause plays, the rest hold for what is said next
+	async fn loose_marks<O: SpeechSink>(&mut self, marks: &[(usize, Command)], out: &mut O) -> Result<(), O::Error> {
+		for (_, c) in marks {
+			match c {
+				Command::Pause(ms) => self.play_pause(*ms, out).await?,
+				Command::Rate(r) => self.rate = *r,
+				_ => {},
+			}
+		}
+		self.change_voice(0, marks);
 		Ok(())
 	}
 
@@ -591,7 +736,7 @@ mod tests {
 
 		// the schedule the driver plays: the start pause, then each phrase's segments, release and pause
 		let mut utt = Utterance::build(&tokens, &texts);
-		_dur::assign(&mut utt, 1.0);
+		_dur::assign(&mut utt);
 		let mut durs = vec![(_dur::START_PAUSE_MS, true)];		// (ms, is a pause)
 		for ph in &utt.phrases {
 			let range = utt.words[ph.words.start].segs.start..utt.words[ph.words.end - 1].segs.end;
@@ -1034,5 +1179,67 @@ mod tests {
 		}
 		// a mark after a space is still read out
 		says_all(&[("Is it ? yes", "question mark")]);
+	}
+
+	// speak a text to the end with its trace
+	fn speak_traced(text: &str) -> Traced {
+		let mut out = Traced { x: Vec::new(), segs: Vec::new(), lines: Vec::new() };
+		let mut sp = Speaker::new();
+		sp.trace = true;
+		block_on(async { sp.speak(text, &mut out).await?; sp.finish(&mut out).await }).unwrap();
+		out
+	}
+
+	// (phone, stream index, ms) of each traced segment
+	fn traced_segs(t: &Traced) -> Vec<(u8, usize, f32)> {
+		let field = |line: &str, key: &str| line.split(' ').find_map(|f| f.strip_prefix(key)).unwrap().to_string();
+		t.lines.iter().filter(|l| l.starts_with("TRACE ")).map(|l| {
+			let phone = l.split(' ').nth(1).unwrap().parse().unwrap();
+			(phone, field(l, "seg=").parse().unwrap(), field(l, "dur=").parse().unwrap())
+		}).collect()
+	}
+
+	#[test]
+	fn commands_pass_through_the_normalizer() {
+		assert_eq!(says("a [[pause 3]] b."), "a [[pause 3]] b .");
+		assert_eq!(says("[[spell Ab9]]"), "A b nine");
+		assert_eq!(says(r"\[[x]] y"), "x y");
+		assert_eq!(says("[[a b"), "a b");
+	}
+
+	#[test]
+	fn a_pause_inside_a_sentence_is_a_phrase_break_of_its_length() {
+		let t = speak_traced("One two [[pause 700]] three.");
+		assert!(t.lines.iter().any(|l| l.starts_with("WORD two") && l.contains("phrase=0")));
+		assert!(t.lines.iter().any(|l| l.starts_with("WORD three") && l.contains("phrase=1")));
+		assert_eq!(traced_segs(&t).iter().filter(|s| s.0 == PAU && s.2 == 700.0).count(), 1);
+	}
+
+	#[test]
+	fn a_bad_command_is_left_out_and_traced() {
+		let t = speak_traced("One [[raet 2]] two.");
+		assert!(t.lines.iter().any(|l| l.starts_with("COMMAND ignored [[raet 2]]")));
+		assert_eq!(t.lines.iter().filter(|l| l.starts_with("WORD")).count(), 2);
+	}
+
+	#[test]
+	fn a_rate_holds_from_its_word_on() {
+		let plain = traced_segs(&speak_traced("Go go go go."));
+		let fast = traced_segs(&speak_traced("Go go [[rate 2]] go go."));
+		let ow_ms = |segs: &[(u8, usize, f32)]| segs.iter().filter(|s| s.0 == OW).map(|s| s.2).collect::<Vec<_>>();
+		let (plain, fast) = (ow_ms(&plain), ow_ms(&fast));
+		assert_eq!(plain[..2], fast[..2]);
+		assert!(fast[2] < plain[2] && fast[3] < plain[3]);
+	}
+
+	#[test]
+	fn a_voice_change_waits_for_its_word() {
+		let plain = speak_traced("Ah ah ah ah.");
+		let changed = speak_traced("Ah ah [[voice 3]] ah ah.");
+		// the first sample of the third word's segment
+		let third = traced_segs(&changed).iter().filter(|s| s.0 == AA).nth(2).unwrap().1;
+		let at = changed.segs.iter().position(|&s| s == third).unwrap();
+		assert_eq!(plain.x[..at], changed.x[..at]);
+		assert_ne!(plain.x[at..at + 2000], changed.x[at..at + 2000]);
 	}
 }

@@ -359,7 +359,9 @@ fn rap_utterance(spans: &[Span], first_seg: usize) -> (Utterance, Vec<usize>) {
 		if new_word {
 			let (n, s) = (utt.segs.len(), utt.syls.len());
 			let phrase = utt.phrases.len();
-			utt.words.push(Word { segs: n..n, syls: s..s, function: syl.function, text: String::new(), phrase });
+			utt.words.push(Word {
+				segs: n..n, syls: s..s, function: syl.function, text: String::new(), phrase, rate: 1.0,
+			});
 		}
 		let w = utt.words.len() - 1;
 		let first = utt.segs.len();

@@ -41,6 +41,9 @@ options:
     --seed N          with --sing, the take the drift follows (default 1)
     -h, --help        print this help
 
+the text may hold inline commands: [[pause 300]], [[rate 1.5]], [[voice 2]],
+[[f1 110]] to [[f4 90]], [[spell NASA]] (see GUIDE.md)
+
 examples:
     glottis-tts \"this is an example sentence.\"
     glottis-tts --voice 2 --rate 1.2 --wav hello.wav \"Hello, world.\"

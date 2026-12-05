@@ -73,6 +73,7 @@ pub struct Word {
 	pub function: bool,
 	pub text:     String,
 	pub phrase:   usize,
+	pub rate:     f32,				// speaking rate, set before the durations
 }
 pub struct Phrase {
 	pub words: Range<usize>,
@@ -135,7 +136,9 @@ impl Utterance {
 					text_i += 1;
 					let n  = u.segs.len();
 					let ns = u.syls.len();
-					u.words.push(Word { segs: n..n, syls: ns..ns, function: pa == FW, text, phrase: u.phrases.len() });
+					u.words.push(Word {
+						segs: n..n, syls: ns..ns, function: pa == FW, text, phrase: u.phrases.len(), rate: 1.0,
+					});
 				},
 				COMMA | PERIOD | QMARK | BANG => {
 					u.close_word();
@@ -182,7 +185,7 @@ impl Utterance {
 			let n = self.segs.len();
 			let ns = self.syls.len();
 			self.words.push(Word {
-				segs: n..n, syls: ns..ns, function: false, text: String::new(), phrase: self.phrases.len(),
+				segs: n..n, syls: ns..ns, function: false, text: String::new(), phrase: self.phrases.len(), rate: 1.0,
 			});
 		}
 		let w = self.words.len() - 1;

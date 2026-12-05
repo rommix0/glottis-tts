@@ -17,6 +17,10 @@ use crate::_text_rules::{RULES, FIRST};
 use crate::_dread::dictreader;
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 
+// an inline command ("[[rate 1.5]]") comes out between these, for the speaker to read
+pub const COMMAND_START: u8 = 0x01;
+pub const COMMAND_END:   u8 = 0x02;
+
 // a Roman numeral from II to XXXIX written the standard way
 fn roman(s: &str) -> Option<u64> {
 	if s.len() < 2 || !s.bytes().all(|c| matches!(c, b'I' | b'V' | b'X')) { return None; }
@@ -95,6 +99,43 @@ impl engine {
 			}
 			buf.advance();
 		}
+	}
+	// a capital letter starting a word; "A" stays a capital, the letter, not the article
+	fn say_letter(&mut self, c: u8) {
+		self.scratch_pad.write_text(" ");
+		self.scratch_pad.write(if c == b'A' { c } else { c.to_ascii_lowercase() });
+	}
+	// [[spell ...]]: the letters and digits from the cursor to the "]]" one by one, anything else left out
+	fn spell(&mut self, buf: &mut cbuf, from: usize) {
+		let end = buf.getcurs();
+		buf.setcurs(from);
+		while buf.read() != b']' {
+			let c = buf.read();
+			if c.is_ascii_alphabetic() {
+				self.say_letter(c.to_ascii_uppercase());
+				self.scratch_pad.write_text(" ");
+			} else if c.is_ascii_digit() {
+				self.reset_ntw();
+				self.consume_digit(c);
+				self.ntw(false, false);
+			}
+			buf.advance();
+		}
+		buf.setcurs(end);
+	}
+	// pass a command's text from the cursor to the "]]" on between the command marks
+	fn pass_command(&mut self, buf: &mut cbuf, from: usize) {
+		let end = buf.getcurs();
+		buf.setcurs(from);
+		self.scratch_pad.write_text(" ");
+		self.scratch_pad.write(COMMAND_START);
+		while buf.read() != b']' {
+			self.scratch_pad.write(buf.read());
+			buf.advance();
+		}
+		self.scratch_pad.write(COMMAND_END);
+		self.scratch_pad.write_text(" ");
+		buf.setcurs(end);
 	}
 	fn consume_digit(&mut self, x: u8) {
 		// saturates past u64 (20+ digits), which then reads the wrong digits; keep the digit text if that matters
@@ -1272,9 +1313,14 @@ let mut t5;
                             yystate = 34;
                             continue 'yyl;
                         }
-                        0x5E => {
+                        0x5C => {
                             buf.advance();
                             yystate = 35;
+                            continue 'yyl;
+                        }
+                        0x5E => {
+                            buf.advance();
+                            yystate = 36;
                             continue 'yyl;
                         }
                         0x5F => {
@@ -1282,44 +1328,44 @@ let mut t5;
                             yyt2 = buf.getcurs();
                             yyt3 = buf.getcurs();
                             buf.advance();
-                            yystate = 36;
+                            yystate = 37;
                             continue 'yyl;
                         }
                         0x61 => {
                             buf.advance();
-                            yystate = 37;
+                            yystate = 38;
                             continue 'yyl;
                         }
                         0x62 ..= 0x6F |
                         0x71 ..= 0x7A => {
                             buf.advance();
-                            yystate = 39;
+                            yystate = 40;
                             continue 'yyl;
                         }
                         0x70 => {
                             buf.advance();
-                            yystate = 40;
+                            yystate = 41;
                             continue 'yyl;
                         }
                         0x7B => {
                             buf.advance();
-                            yystate = 41;
+                            yystate = 42;
                             continue 'yyl;
                         }
                         0x7C => {
                             buf.advance();
-                            yystate = 42;
+                            yystate = 43;
                             continue 'yyl;
                         }
                         0xC2 => {
                             buf.advance();
-                            yystate = 43;
+                            yystate = 44;
                             continue 'yyl;
                         }
                         0xE2 => {
                             yyt1 = buf.getcurs();
                             buf.advance();
-                            yystate = 44;
+                            yystate = 45;
                             continue 'yyl;
                         }
                         _ => {
@@ -1360,72 +1406,72 @@ let mut t5;
                     match yych {
                         0x21 => {
                             buf.advance();
-                            yystate = 45;
+                            yystate = 46;
                             continue 'yyl;
                         }
                         0x22 => {
                             buf.advance();
-                            yystate = 46;
+                            yystate = 47;
                             continue 'yyl;
                         }
                         0x27 => {
                             buf.advance();
-                            yystate = 47;
+                            yystate = 48;
                             continue 'yyl;
                         }
                         0x28 => {
                             buf.advance();
-                            yystate = 48;
+                            yystate = 49;
                             continue 'yyl;
                         }
                         0x29 => {
                             buf.advance();
-                            yystate = 49;
+                            yystate = 50;
                             continue 'yyl;
                         }
                         0x2C => {
                             buf.advance();
-                            yystate = 50;
+                            yystate = 51;
                             continue 'yyl;
                         }
                         0x2D => {
                             buf.advance();
-                            yystate = 51;
+                            yystate = 52;
                             continue 'yyl;
                         }
                         0x2E => {
                             buf.advance();
-                            yystate = 53;
+                            yystate = 54;
                             continue 'yyl;
                         }
                         0x3A => {
                             buf.advance();
-                            yystate = 54;
+                            yystate = 55;
                             continue 'yyl;
                         }
                         0x3B => {
                             buf.advance();
-                            yystate = 55;
+                            yystate = 56;
                             continue 'yyl;
                         }
                         0x3F => {
                             buf.advance();
-                            yystate = 56;
+                            yystate = 57;
                             continue 'yyl;
                         }
                         0x5D => {
                             buf.advance();
-                            yystate = 57;
+                            yystate = 58;
                             continue 'yyl;
                         }
                         0x7D => {
                             buf.advance();
-                            yystate = 58;
+                            yystate = 59;
                             continue 'yyl;
                         }
                         0xE2 => {
                             buf.advance();
-                            yystate = 59;
+                            yystate = 60;
                             continue 'yyl;
                         }
                         _ => {
@@ -1441,82 +1487,82 @@ let mut t5;
                     match yych {
                         0x21 => {
                             buf.advance();
-                            yystate = 45;
+                            yystate = 46;
                             continue 'yyl;
                         }
                         0x22 => {
                             buf.advance();
-                            yystate = 46;
+                            yystate = 47;
                             continue 'yyl;
                         }
                         0x27 => {
                             buf.advance();
-                            yystate = 47;
+                            yystate = 48;
                             continue 'yyl;
                         }
                         0x28 => {
                             buf.advance();
-                            yystate = 48;
+                            yystate = 49;
                             continue 'yyl;
                         }
                         0x29 => {
                             buf.advance();
-                            yystate = 49;
+                            yystate = 50;
                             continue 'yyl;
                         }
                         0x2C => {
                             buf.advance();
-                            yystate = 50;
+                            yystate = 51;
                             continue 'yyl;
                         }
                         0x2D => {
                             buf.advance();
-                            yystate = 51;
+                            yystate = 52;
                             continue 'yyl;
                         }
                         0x2E => {
                             buf.advance();
-                            yystate = 53;
+                            yystate = 54;
                             continue 'yyl;
                         }
                         0x3A => {
                             buf.advance();
-                            yystate = 54;
+                            yystate = 55;
                             continue 'yyl;
                         }
                         0x3B => {
                             buf.advance();
-                            yystate = 55;
+                            yystate = 56;
                             continue 'yyl;
                         }
                         0x3F => {
                             buf.advance();
-                            yystate = 56;
+                            yystate = 57;
                             continue 'yyl;
                         }
                         0x5D => {
                             buf.advance();
-                            yystate = 57;
+                            yystate = 58;
                             continue 'yyl;
                         }
                         0x66 => {
                             buf.advance();
-                            yystate = 60;
+                            yystate = 61;
                             continue 'yyl;
                         }
                         0x74 => {
                             buf.advance();
-                            yystate = 61;
+                            yystate = 62;
                             continue 'yyl;
                         }
                         0x7D => {
                             buf.advance();
-                            yystate = 58;
+                            yystate = 59;
                             continue 'yyl;
                         }
                         0xE2 => {
                             buf.advance();
-                            yystate = 59;
+                            yystate = 60;
                             continue 'yyl;
                         }
                         _ => {
@@ -1564,13 +1610,13 @@ let mut t5;
                         0x5F => {
                             yyt3 = buf.getcurs();
                             buf.advance();
-                            yystate = 62;
+                            yystate = 63;
                             continue 'yyl;
                         }
                         0x30 ..= 0x39 => {
                             yyt3 = buf.getcurs();
                             buf.advance();
-                            yystate = 63;
+                            yystate = 64;
                             continue 'yyl;
                         }
                         _ => {
@@ -1598,13 +1644,13 @@ let mut t5;
                         0x5F => {
                             yyt3 = buf.getcurs();
                             buf.advance();
-                            yystate = 62;
+                            yystate = 63;
                             continue 'yyl;
                         }
                         0x30 ..= 0x39 => {
                             yyt3 = buf.getcurs();
                             buf.advance();
-                            yystate = 63;
+                            yystate = 64;
                             continue 'yyl;
                         }
                         _ => {
@@ -1627,7 +1673,7 @@ let mut t5;
                     match yych {
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 64;
+                            yystate = 65;
                             continue 'yyl;
                         }
                         _ => {
@@ -1659,12 +1705,12 @@ let mut t5;
                         0x09 ..= 0x0A |
                         0x20 => {
                             buf.advance();
-                            yystate = 66;
+                            yystate = 67;
                             continue 'yyl;
                         }
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 67;
+                            yystate = 68;
                             continue 'yyl;
                         }
                         _ => {
@@ -1679,7 +1725,7 @@ let mut t5;
                         0x09 ..= 0x0A |
                         0x20 => {
                             buf.advance();
-                            yystate = 48;
+                            yystate = 49;
                             continue 'yyl;
                         }
                         _ => {
@@ -1714,7 +1760,7 @@ let mut t5;
                         0x23 ..= 0x24 => {
                             yyt2 = buf.getcurs();
                             buf.advance();
-                            yystate = 68;
+                            yystate = 69;
                             continue 'yyl;
                         }
                         0x27 |
@@ -1723,14 +1769,14 @@ let mut t5;
                             yyt2 = buf.getcurs();
                             yyt3 = buf.getcurs();
                             buf.advance();
-                            yystate = 62;
+                            yystate = 63;
                             continue 'yyl;
                         }
                         0x30 ..= 0x39 => {
                             yyt2 = buf.getcurs();
                             yyt3 = buf.getcurs();
                             buf.advance();
-                            yystate = 63;
+                            yystate = 64;
                             continue 'yyl;
                         }
                         _ => {
@@ -1755,12 +1801,12 @@ let mut t5;
                     match yych {
                         0x20 => {
                             buf.advance();
-                            yystate = 69;
+                            yystate = 70;
                             continue 'yyl;
                         }
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 64;
+                            yystate = 65;
                             continue 'yyl;
                         }
                         _ => {
@@ -1786,7 +1832,7 @@ let mut t5;
                         0x23 ..= 0x24 => {
                             yyt2 = buf.getcurs();
                             buf.advance();
-                            yystate = 68;
+                            yystate = 69;
                             continue 'yyl;
                         }
                         0x27 |
@@ -1795,20 +1841,20 @@ let mut t5;
                             yyt2 = buf.getcurs();
                             yyt3 = buf.getcurs();
                             buf.advance();
-                            yystate = 62;
+                            yystate = 63;
                             continue 'yyl;
                         }
                         0x30 ..= 0x39 => {
                             yyt2 = buf.getcurs();
                             yyt3 = buf.getcurs();
                             buf.advance();
-                            yystate = 63;
+                            yystate = 64;
                             continue 'yyl;
                         }
                         0x41 ..= 0x5A |
                         0x61 ..= 0x7A => {
                             buf.advance();
-                            yystate = 70;
+                            yystate = 71;
                             continue 'yyl;
                         }
                         _ => {
@@ -1836,13 +1882,13 @@ let mut t5;
                         0x09 ..= 0x0A |
                         0x20 => {
                             buf.advance();
-                            yystate = 71;
+                            yystate = 72;
                             continue 'yyl;
                         }
                         0x41 ..= 0x5A |
                         0x61 ..= 0x7A => {
                             buf.advance();
-                            yystate = 72;
+                            yystate = 73;
                             continue 'yyl;
                         }
                         _ => {
@@ -1869,34 +1915,34 @@ let mut t5;
                         0x2C |
                         0x5F => {
                             buf.advance();
-                            yystate = 73;
+                            yystate = 74;
                             continue 'yyl;
                         }
                         0x2E => {
                             yyt4 = buf.getcurs();
                             buf.advance();
-                            yystate = 74;
+                            yystate = 75;
                             continue 'yyl;
                         }
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 75;
+                            yystate = 76;
                             continue 'yyl;
                         }
                         0x6E |
                         0x72 => {
                             buf.advance();
-                            yystate = 76;
+                            yystate = 77;
                             continue 'yyl;
                         }
                         0x73 => {
                             buf.advance();
-                            yystate = 77;
+                            yystate = 78;
                             continue 'yyl;
                         }
                         0x74 => {
                             buf.advance();
-                            yystate = 78;
+                            yystate = 79;
                             continue 'yyl;
                         }
                         _ => {
@@ -2036,12 +2082,12 @@ let mut t5;
                         0x09 ..= 0x0A |
                         0x20 => {
                             buf.advance();
-                            yystate = 71;
+                            yystate = 72;
                             continue 'yyl;
                         }
                         0x30 => {
                             buf.advance();
-                            yystate = 79;
+                            yystate = 80;
                             continue 'yyl;
                         }
                         _ => {
@@ -2056,7 +2102,7 @@ let mut t5;
                         0x09 ..= 0x0A |
                         0x20 => {
                             buf.advance();
-                            yystate = 71;
+                            yystate = 72;
                             continue 'yyl;
                         }
                         _ => {
@@ -2079,13 +2125,13 @@ let mut t5;
                     match yych {
                         0x2E => {
                             buf.advance();
-                            yystate = 80;
+                            yystate = 81;
                             continue 'yyl;
                         }
                         0x4D |
                         0x6D => {
                             buf.advance();
-                            yystate = 81;
+                            yystate = 82;
                             continue 'yyl;
                         }
                         _ => {
@@ -2104,8 +2150,7 @@ let mut t5;
 				if dot { buf.recede(); }
 				let c = Self::prev_byte(buf);
 				if dot { buf.advance(); }
-				self.scratch_pad.write_text(" ");
-				self.scratch_pad.write(if c == b'A' { c } else { c.to_ascii_lowercase() });
+				self.say_letter(c);
 				if dot { let initial = Self::initial(buf); self.end_after_period(buf, !initial); }
 				break;
 			}
@@ -2115,7 +2160,7 @@ let mut t5;
                     match yych {
                         0x2E => {
                             buf.advance();
-                            yystate = 82;
+                            yystate = 83;
                             continue 'yyl;
                         }
                         _ => {
@@ -2129,13 +2174,13 @@ let mut t5;
                     match yych {
                         0x2E => {
                             buf.advance();
-                            yystate = 83;
+                            yystate = 84;
                             continue 'yyl;
                         }
                         0x4D |
                         0x6D => {
                             buf.advance();
-                            yystate = 84;
+                            yystate = 85;
                             continue 'yyl;
                         }
                         _ => {
@@ -2145,12 +2190,19 @@ let mut t5;
                     }
                 }
                 34 => {
+                    yyaccept = 0;
+                    yymarker = buf.getcurs();
                     yych = buf.read();
                     match yych {
                         0x09 ..= 0x0A |
                         0x20 => {
                             buf.advance();
-                            yystate = 85;
+                            yystate = 86;
+                            continue 'yyl;
+                        }
+                        0x5B => {
+                            buf.advance();
+                            yystate = 87;
                             continue 'yyl;
                         }
                         _ => {
@@ -2160,27 +2212,13 @@ let mut t5;
                     }
                 }
                 35 => {
-                    {
-				if measure_only { break; }
-			}
-                    {
-				self.scratch_pad.write_text(" caret ");
-				break;
-			}
-                }
-                36 => {
                     yyaccept = 0;
                     yymarker = buf.getcurs();
                     yych = buf.read();
                     match yych {
-                        0x30 ..= 0x39 => {
+                        0x5B => {
                             buf.advance();
-                            yystate = 64;
-                            continue 'yyl;
-                        }
-                        0x5F => {
-                            buf.advance();
-                            yystate = 86;
+                            yystate = 88;
                             continue 'yyl;
                         }
                         _ => {
@@ -2189,70 +2227,26 @@ let mut t5;
                         }
                     }
                 }
-                37 => {
-                    yyaccept = 7;
-                    yymarker = buf.getcurs();
-                    yych = buf.read();
-                    match yych {
-                        0x2E => {
-                            buf.advance();
-                            yystate = 87;
-                            continue 'yyl;
-                        }
-                        0x4D |
-                        0x6D => {
-                            buf.advance();
-                            yystate = 81;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 38;
-                            continue 'yyl;
-                        }
-                    }
-                }
-                38 => {
+                36 => {
                     {
 				if measure_only { break; }
 			}
                     {
-				self.is_plural  = false;
-				self.digit_prev = false;
-				self.scratch_pad.write(Self::prev_byte(buf));
+				self.scratch_pad.write_text(" caret ");
 				break;
 			}
                 }
-                39 => {
-                    yystate = 38;
-                    continue 'yyl;
-                }
-                40 => {
-                    yyaccept = 7;
+                37 => {
+                    yyaccept = 0;
                     yymarker = buf.getcurs();
                     yych = buf.read();
                     match yych {
-                        0x2E => {
+                        0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 88;
+                            yystate = 65;
                             continue 'yyl;
                         }
-                        0x4D |
-                        0x6D => {
-                            buf.advance();
-                            yystate = 84;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 38;
-                            continue 'yyl;
-                        }
-                    }
-                }
-                41 => {
-                    yych = buf.read();
-                    match yych {
-                        0x09 ..= 0x0A |
-                        0x20 => {
+                        0x5F => {
                             buf.advance();
                             yystate = 89;
                             continue 'yyl;
@@ -2263,21 +2257,72 @@ let mut t5;
                         }
                     }
                 }
-                42 => {
+                38 => {
+                    yyaccept = 7;
+                    yymarker = buf.getcurs();
+                    yych = buf.read();
+                    match yych {
+                        0x2E => {
+                            buf.advance();
+                            yystate = 90;
+                            continue 'yyl;
+                        }
+                        0x4D |
+                        0x6D => {
+                            buf.advance();
+                            yystate = 82;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 39;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                39 => {
                     {
 				if measure_only { break; }
 			}
                     {
-				self.scratch_pad.write_text(" vertical bar ");
+				self.is_plural  = false;
+				self.digit_prev = false;
+				self.scratch_pad.write(Self::prev_byte(buf));
 				break;
 			}
                 }
-                43 => {
+                40 => {
+                    yystate = 39;
+                    continue 'yyl;
+                }
+                41 => {
+                    yyaccept = 7;
+                    yymarker = buf.getcurs();
                     yych = buf.read();
                     match yych {
-                        0xA7 => {
+                        0x2E => {
                             buf.advance();
-                            yystate = 90;
+                            yystate = 91;
+                            continue 'yyl;
+                        }
+                        0x4D |
+                        0x6D => {
+                            buf.advance();
+                            yystate = 85;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 39;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                42 => {
+                    yych = buf.read();
+                    match yych {
+                        0x09 ..= 0x0A |
+                        0x20 => {
+                            buf.advance();
+                            yystate = 92;
                             continue 'yyl;
                         }
                         _ => {
@@ -2286,17 +2331,19 @@ let mut t5;
                         }
                     }
                 }
+                43 => {
+                    {
+				if measure_only { break; }
+			}
+                    {
+				self.scratch_pad.write_text(" vertical bar ");
+				break;
+			}
+                }
                 44 => {
-                    yyaccept = 0;
-                    yymarker = buf.getcurs();
                     yych = buf.read();
                     match yych {
-                        0x80 => {
-                            buf.advance();
-                            yystate = 92;
-                            continue 'yyl;
-                        }
-                        0x81 => {
+                        0xA7 => {
                             buf.advance();
                             yystate = 93;
                             continue 'yyl;
@@ -2308,6 +2355,27 @@ let mut t5;
                     }
                 }
                 45 => {
+                    yyaccept = 0;
+                    yymarker = buf.getcurs();
+                    yych = buf.read();
+                    match yych {
+                        0x80 => {
+                            buf.advance();
+                            yystate = 95;
+                            continue 'yyl;
+                        }
+                        0x81 => {
+                            buf.advance();
+                            yystate = 96;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 3;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                46 => {
                     {
 				if measure_only { break; }
 			}
@@ -2316,7 +2384,7 @@ let mut t5;
 				break;
 			}
                 }
-                46 => {
+                47 => {
                     {
 				if measure_only { break; }
 			}
@@ -2325,7 +2393,7 @@ let mut t5;
 				break;
 			}
                 }
-                47 => {
+                48 => {
                     {
 				if measure_only { break; }
 			}
@@ -2334,11 +2402,11 @@ let mut t5;
 				break;
 			}
                 }
-                48 => {
+                49 => {
                     yystate = 20;
                     continue 'yyl;
                 }
-                49 => {
+                50 => {
                     {
 				if measure_only { break; }
 			}
@@ -2347,7 +2415,7 @@ let mut t5;
 				break;
 			}
                 }
-                50 => {
+                51 => {
                     {
 				if measure_only { break; }
 			}
@@ -2356,22 +2424,22 @@ let mut t5;
 				break;
 			}
                 }
-                51 => {
+                52 => {
                     yych = buf.read();
                     match yych {
                         0x09 ..= 0x0A |
                         0x20 => {
                             buf.advance();
-                            yystate = 94;
+                            yystate = 97;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                52 => {
+                53 => {
                     buf.setcurs(yymarker);
                     match yyaccept {
                         0 => {
@@ -2404,7 +2472,7 @@ let mut t5;
                             continue 'yyl;
                         }
                         7 => {
-                            yystate = 38;
+                            yystate = 39;
                             continue 'yyl;
                         }
                         8 => {
@@ -2412,15 +2480,15 @@ let mut t5;
                             continue 'yyl;
                         }
                         9 => {
-                            yystate = 91;
+                            yystate = 94;
                             continue 'yyl;
                         }
                         10 => {
-                            yystate = 105;
+                            yystate = 108;
                             continue 'yyl;
                         }
                         11 => {
-                            yystate = 131;
+                            yystate = 148;
                             continue 'yyl;
                         }
                         _ => {
@@ -2429,7 +2497,7 @@ let mut t5;
                         }
                     }
                 }
-                53 => {
+                54 => {
                     {
 				if measure_only { break; }
 			}
@@ -2438,7 +2506,7 @@ let mut t5;
 				break;
 			}
                 }
-                54 => {
+                55 => {
                     {
 				if measure_only { break; }
 			}
@@ -2447,7 +2515,7 @@ let mut t5;
 				break;
 			}
                 }
-                55 => {
+                56 => {
                     {
 				if measure_only { break; }
 			}
@@ -2456,7 +2524,7 @@ let mut t5;
 				break;
 			}
                 }
-                56 => {
+                57 => {
                     {
 				if measure_only { break; }
 			}
@@ -2465,7 +2533,7 @@ let mut t5;
 				break;
 			}
                 }
-                57 => {
+                58 => {
                     {
 				if measure_only { break; }
 			}
@@ -2474,7 +2542,7 @@ let mut t5;
 				break;
 			}
                 }
-                58 => {
+                59 => {
                     {
 				if measure_only { break; }
 			}
@@ -2483,35 +2551,21 @@ let mut t5;
 				break;
 			}
                 }
-                59 => {
+                60 => {
                     yych = buf.read();
                     match yych {
                         0x80 => {
                             buf.advance();
-                            yystate = 95;
+                            yystate = 98;
                             continue 'yyl;
                         }
                         0x81 => {
                             buf.advance();
-                            yystate = 96;
+                            yystate = 99;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
-                }
-                60 => {
-                    yych = buf.read();
-                    match yych {
-                        0x6F => {
-                            buf.advance();
-                            yystate = 97;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
@@ -2519,13 +2573,13 @@ let mut t5;
                 61 => {
                     yych = buf.read();
                     match yych {
-                        0x68 => {
+                        0x6F => {
                             buf.advance();
-                            yystate = 98;
+                            yystate = 100;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
@@ -2533,43 +2587,27 @@ let mut t5;
                 62 => {
                     yych = buf.read();
                     match yych {
-                        0x30 ..= 0x39 => {
+                        0x68 => {
                             buf.advance();
-                            yystate = 63;
+                            yystate = 101;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
                 63 => {
-                    yyaccept = 6;
-                    yymarker = buf.getcurs();
                     yych = buf.read();
                     match yych {
-                        0x27 |
-                        0x2C |
-                        0x5F => {
-                            buf.advance();
-                            yystate = 62;
-                            continue 'yyl;
-                        }
-                        0x2E => {
-                            yyt4 = buf.getcurs();
-                            buf.advance();
-                            yystate = 74;
-                            continue 'yyl;
-                        }
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 63;
+                            yystate = 64;
                             continue 'yyl;
                         }
                         _ => {
-                            yyt4 = buf.getcurs();
-                            yystate = 26;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
@@ -2578,43 +2616,23 @@ let mut t5;
                     yyaccept = 6;
                     yymarker = buf.getcurs();
                     yych = buf.read();
-                    yystate = 65;
-                    continue 'yyl;
-                }
-                65 => {
                     match yych {
                         0x27 |
                         0x2C |
                         0x5F => {
                             buf.advance();
-                            yystate = 73;
+                            yystate = 63;
                             continue 'yyl;
                         }
                         0x2E => {
                             yyt4 = buf.getcurs();
                             buf.advance();
-                            yystate = 74;
+                            yystate = 75;
                             continue 'yyl;
                         }
                         0x30 ..= 0x39 => {
                             buf.advance();
                             yystate = 64;
-                            continue 'yyl;
-                        }
-                        0x6E |
-                        0x72 => {
-                            buf.advance();
-                            yystate = 76;
-                            continue 'yyl;
-                        }
-                        0x73 => {
-                            buf.advance();
-                            yystate = 77;
-                            continue 'yyl;
-                        }
-                        0x74 => {
-                            buf.advance();
-                            yystate = 78;
                             continue 'yyl;
                         }
                         _ => {
@@ -2624,7 +2642,57 @@ let mut t5;
                         }
                     }
                 }
+                65 => {
+                    yyaccept = 6;
+                    yymarker = buf.getcurs();
+                    yych = buf.read();
+                    yystate = 66;
+                    continue 'yyl;
+                }
                 66 => {
+                    match yych {
+                        0x27 |
+                        0x2C |
+                        0x5F => {
+                            buf.advance();
+                            yystate = 74;
+                            continue 'yyl;
+                        }
+                        0x2E => {
+                            yyt4 = buf.getcurs();
+                            buf.advance();
+                            yystate = 75;
+                            continue 'yyl;
+                        }
+                        0x30 ..= 0x39 => {
+                            buf.advance();
+                            yystate = 65;
+                            continue 'yyl;
+                        }
+                        0x6E |
+                        0x72 => {
+                            buf.advance();
+                            yystate = 77;
+                            continue 'yyl;
+                        }
+                        0x73 => {
+                            buf.advance();
+                            yystate = 78;
+                            continue 'yyl;
+                        }
+                        0x74 => {
+                            buf.advance();
+                            yystate = 79;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yyt4 = buf.getcurs();
+                            yystate = 26;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                67 => {
                     {
 				if measure_only { break; }
 			}
@@ -2633,39 +2701,16 @@ let mut t5;
 				break;
 			}
                 }
-                67 => {
-                    yych = buf.read();
-                    match yych {
-                        0x30 ..= 0x39 => {
-                            buf.advance();
-                            yystate = 99;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
-                }
                 68 => {
                     yych = buf.read();
                     match yych {
-                        0x27 |
-                        0x2C |
-                        0x5F => {
-                            yyt3 = buf.getcurs();
-                            buf.advance();
-                            yystate = 62;
-                            continue 'yyl;
-                        }
                         0x30 ..= 0x39 => {
-                            yyt3 = buf.getcurs();
                             buf.advance();
-                            yystate = 63;
+                            yystate = 102;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
@@ -2673,25 +2718,48 @@ let mut t5;
                 69 => {
                     yych = buf.read();
                     match yych {
+                        0x27 |
+                        0x2C |
+                        0x5F => {
+                            yyt3 = buf.getcurs();
+                            buf.advance();
+                            yystate = 63;
+                            continue 'yyl;
+                        }
+                        0x30 ..= 0x39 => {
+                            yyt3 = buf.getcurs();
+                            buf.advance();
+                            yystate = 64;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                70 => {
+                    yych = buf.read();
+                    match yych {
                         0x20 => {
                             buf.advance();
-                            yystate = 69;
+                            yystate = 70;
                             continue 'yyl;
                         }
                         0x41 ..= 0x5A |
                         0x61 ..= 0x7A => {
                             yyt2 = buf.getcurs();
                             buf.advance();
-                            yystate = 100;
+                            yystate = 103;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                70 => {
+                71 => {
                     {
 				if measure_only { break; }
 			}
@@ -2701,7 +2769,7 @@ let mut t5;
 				break;
 			}
                 }
-                71 => {
+                72 => {
                     {
 				if measure_only { break; }
 			}
@@ -2712,7 +2780,7 @@ let mut t5;
 				break;
 			}
                 }
-                72 => {
+                73 => {
                     {
 				if measure_only { break; }
 			}
@@ -2723,35 +2791,35 @@ let mut t5;
 				break;
 			}
                 }
-                73 => {
-                    yych = buf.read();
-                    match yych {
-                        0x30 ..= 0x39 => {
-                            buf.advance();
-                            yystate = 64;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
-                }
                 74 => {
                     yych = buf.read();
                     match yych {
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 101;
+                            yystate = 65;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
                 75 => {
+                    yych = buf.read();
+                    match yych {
+                        0x30 ..= 0x39 => {
+                            buf.advance();
+                            yystate = 104;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                76 => {
                     yyaccept = 6;
                     yymarker = buf.getcurs();
                     yych = buf.read();
@@ -2760,34 +2828,34 @@ let mut t5;
                         0x2C |
                         0x5F => {
                             buf.advance();
-                            yystate = 73;
+                            yystate = 74;
                             continue 'yyl;
                         }
                         0x2E => {
                             yyt4 = buf.getcurs();
                             buf.advance();
-                            yystate = 74;
+                            yystate = 75;
                             continue 'yyl;
                         }
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 102;
+                            yystate = 105;
                             continue 'yyl;
                         }
                         0x6E |
                         0x72 => {
                             buf.advance();
-                            yystate = 76;
+                            yystate = 77;
                             continue 'yyl;
                         }
                         0x73 => {
                             buf.advance();
-                            yystate = 77;
+                            yystate = 78;
                             continue 'yyl;
                         }
                         0x74 => {
                             buf.advance();
-                            yystate = 78;
+                            yystate = 79;
                             continue 'yyl;
                         }
                         _ => {
@@ -2797,30 +2865,16 @@ let mut t5;
                         }
                     }
                 }
-                76 => {
+                77 => {
                     yych = buf.read();
                     match yych {
                         0x64 => {
                             buf.advance();
-                            yystate = 103;
+                            yystate = 106;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
-                }
-                77 => {
-                    yych = buf.read();
-                    match yych {
-                        0x74 => {
-                            buf.advance();
-                            yystate = 103;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
@@ -2828,13 +2882,13 @@ let mut t5;
                 78 => {
                     yych = buf.read();
                     match yych {
-                        0x68 => {
+                        0x74 => {
                             buf.advance();
-                            yystate = 103;
+                            yystate = 106;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
@@ -2842,18 +2896,32 @@ let mut t5;
                 79 => {
                     yych = buf.read();
                     match yych {
-                        0x30 => {
+                        0x68 => {
                             buf.advance();
-                            yystate = 104;
+                            yystate = 106;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
                 80 => {
+                    yych = buf.read();
+                    match yych {
+                        0x30 => {
+                            buf.advance();
+                            yystate = 107;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                81 => {
                     yyaccept = 8;
                     yymarker = buf.getcurs();
                     yych = buf.read();
@@ -2861,7 +2929,7 @@ let mut t5;
                         0x4D |
                         0x6D => {
                             buf.advance();
-                            yystate = 106;
+                            yystate = 109;
                             continue 'yyl;
                         }
                         _ => {
@@ -2870,7 +2938,7 @@ let mut t5;
                         }
                     }
                 }
-                81 => {
+                82 => {
                     {
 				if measure_only { break; }
 			}
@@ -2884,11 +2952,11 @@ let mut t5;
 				break;
 			}
                 }
-                82 => {
+                83 => {
                     yystate = 31;
                     continue 'yyl;
                 }
-                83 => {
+                84 => {
                     yyaccept = 8;
                     yymarker = buf.getcurs();
                     yych = buf.read();
@@ -2896,7 +2964,7 @@ let mut t5;
                         0x4D |
                         0x6D => {
                             buf.advance();
-                            yystate = 107;
+                            yystate = 110;
                             continue 'yyl;
                         }
                         _ => {
@@ -2905,7 +2973,7 @@ let mut t5;
                         }
                     }
                 }
-                84 => {
+                85 => {
                     {
 				if measure_only { break; }
 			}
@@ -2919,7 +2987,7 @@ let mut t5;
 				break;
 			}
                 }
-                85 => {
+                86 => {
                     {
 				if measure_only { break; }
 			}
@@ -2928,41 +2996,79 @@ let mut t5;
 				break;
 			}
                 }
-                86 => {
-                    yych = buf.read();
-                    match yych {
-                        0x61 => {
-                            buf.advance();
-                            yystate = 108;
-                            continue 'yyl;
-                        }
-                        0x62 => {
-                            buf.advance();
-                            yystate = 109;
-                            continue 'yyl;
-                        }
-                        0x76 => {
-                            buf.advance();
-                            yystate = 110;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
-                }
                 87 => {
                     yych = buf.read();
                     match yych {
-                        0x4D |
-                        0x6D => {
+                        0x03 ..= 0x08 |
+                        0x0B ..= 0x1F |
+                        0x21 ..= 0x52 |
+                        0x54 ..= 0x5A |
+                        0x5C |
+                        0x5E ..= 0x72 |
+                        0x74 ..= 0x7F => {
+                            yyt1 = buf.getcurs();
                             buf.advance();
-                            yystate = 106;
+                            yystate = 111;
+                            continue 'yyl;
+                        }
+                        0x09 ..= 0x0A |
+                        0x20 => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 113;
+                            continue 'yyl;
+                        }
+                        0x53 |
+                        0x73 => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 114;
+                            continue 'yyl;
+                        }
+                        0x5D => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 115;
+                            continue 'yyl;
+                        }
+                        0xC2 ..= 0xDF => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 116;
+                            continue 'yyl;
+                        }
+                        0xE0 => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 117;
+                            continue 'yyl;
+                        }
+                        0xE1 ..= 0xEF => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 118;
+                            continue 'yyl;
+                        }
+                        0xF0 => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 119;
+                            continue 'yyl;
+                        }
+                        0xF1 ..= 0xF3 => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 120;
+                            continue 'yyl;
+                        }
+                        0xF4 => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 121;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
@@ -2970,19 +3076,72 @@ let mut t5;
                 88 => {
                     yych = buf.read();
                     match yych {
-                        0x4D |
-                        0x6D => {
+                        0x5B => {
                             buf.advance();
-                            yystate = 107;
+                            yystate = 122;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
                 89 => {
+                    yych = buf.read();
+                    match yych {
+                        0x61 => {
+                            buf.advance();
+                            yystate = 123;
+                            continue 'yyl;
+                        }
+                        0x62 => {
+                            buf.advance();
+                            yystate = 124;
+                            continue 'yyl;
+                        }
+                        0x76 => {
+                            buf.advance();
+                            yystate = 125;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                90 => {
+                    yych = buf.read();
+                    match yych {
+                        0x4D |
+                        0x6D => {
+                            buf.advance();
+                            yystate = 109;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                91 => {
+                    yych = buf.read();
+                    match yych {
+                        0x4D |
+                        0x6D => {
+                            buf.advance();
+                            yystate = 110;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                92 => {
                     {
 				if measure_only { break; }
 			}
@@ -2991,23 +3150,23 @@ let mut t5;
 				break;
 			}
                 }
-                90 => {
+                93 => {
                     yyaccept = 9;
                     yymarker = buf.getcurs();
                     yych = buf.read();
                     match yych {
                         0xC2 => {
                             buf.advance();
-                            yystate = 111;
+                            yystate = 126;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 91;
+                            yystate = 94;
                             continue 'yyl;
                         }
                     }
                 }
-                91 => {
+                94 => {
                     {
 				if measure_only { break; }
 			}
@@ -3016,17 +3175,17 @@ let mut t5;
 				break;
 			}
                 }
-                92 => {
+                95 => {
                     yych = buf.read();
                     match yych {
                         0x94 => {
                             buf.advance();
-                            yystate = 112;
+                            yystate = 127;
                             continue 'yyl;
                         }
                         0x98 ..= 0x9B => {
                             buf.advance();
-                            yystate = 114;
+                            yystate = 129;
                             continue 'yyl;
                         }
                         0x9C ..= 0x9F => {
@@ -3040,12 +3199,12 @@ let mut t5;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                93 => {
+                96 => {
                     yych = buf.read();
                     match yych {
                         0x87 ..= 0x88 => {
@@ -3059,12 +3218,12 @@ let mut t5;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                94 => {
+                97 => {
                     {
 				if measure_only { break; }
 			}
@@ -3083,78 +3242,31 @@ let mut t5;
 				break;
 			}
                 }
-                95 => {
+                98 => {
                     yych = buf.read();
                     match yych {
                         0x94 => {
                             buf.advance();
-                            yystate = 112;
+                            yystate = 127;
                             continue 'yyl;
                         }
                         0x98 ..= 0x9B => {
                             buf.advance();
-                            yystate = 47;
+                            yystate = 48;
                             continue 'yyl;
                         }
                         0x9C ..= 0x9F => {
                             buf.advance();
-                            yystate = 46;
+                            yystate = 47;
                             continue 'yyl;
                         }
                         0xBC ..= 0xBD => {
                             buf.advance();
-                            yystate = 45;
+                            yystate = 46;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
-                }
-                96 => {
-                    yych = buf.read();
-                    match yych {
-                        0x87 ..= 0x88 => {
-                            buf.advance();
-                            yystate = 56;
-                            continue 'yyl;
-                        }
-                        0x89 => {
-                            buf.advance();
-                            yystate = 45;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
-                }
-                97 => {
-                    yych = buf.read();
-                    match yych {
-                        0x72 => {
-                            buf.advance();
-                            yystate = 115;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
-                }
-                98 => {
-                    yych = buf.read();
-                    match yych {
-                        0x65 => {
-                            buf.advance();
-                            yystate = 116;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
@@ -3162,13 +3274,18 @@ let mut t5;
                 99 => {
                     yych = buf.read();
                     match yych {
-                        0x30 ..= 0x39 => {
+                        0x87 ..= 0x88 => {
                             buf.advance();
-                            yystate = 117;
+                            yystate = 57;
+                            continue 'yyl;
+                        }
+                        0x89 => {
+                            buf.advance();
+                            yystate = 46;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
@@ -3176,14 +3293,13 @@ let mut t5;
                 100 => {
                     yych = buf.read();
                     match yych {
-                        0x41 ..= 0x5A |
-                        0x61 ..= 0x7A => {
+                        0x72 => {
                             buf.advance();
-                            yystate = 118;
+                            yystate = 130;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
@@ -3191,9 +3307,52 @@ let mut t5;
                 101 => {
                     yych = buf.read();
                     match yych {
+                        0x65 => {
+                            buf.advance();
+                            yystate = 131;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                102 => {
+                    yych = buf.read();
+                    match yych {
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 101;
+                            yystate = 132;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                103 => {
+                    yych = buf.read();
+                    match yych {
+                        0x41 ..= 0x5A |
+                        0x61 ..= 0x7A => {
+                            buf.advance();
+                            yystate = 133;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                104 => {
+                    yych = buf.read();
+                    match yych {
+                        0x30 ..= 0x39 => {
+                            buf.advance();
+                            yystate = 104;
                             continue 'yyl;
                         }
                         _ => {
@@ -3202,34 +3361,34 @@ let mut t5;
                         }
                     }
                 }
-                102 => {
+                105 => {
                     yyaccept = 6;
                     yymarker = buf.getcurs();
                     yych = buf.read();
                     match yych {
                         0x29 => {
                             buf.advance();
-                            yystate = 119;
+                            yystate = 134;
                             continue 'yyl;
                         }
                         0x2D => {
                             buf.advance();
-                            yystate = 120;
+                            yystate = 135;
                             continue 'yyl;
                         }
                         0x2E => {
                             yyt4 = buf.getcurs();
                             buf.advance();
-                            yystate = 121;
+                            yystate = 136;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 65;
+                            yystate = 66;
                             continue 'yyl;
                         }
                     }
                 }
-                103 => {
+                106 => {
                     t1 = yyt1;
                     {
 				if measure_only { break; }
@@ -3248,35 +3407,35 @@ let mut t5;
 				break;
 			}
                 }
-                104 => {
+                107 => {
                     yyaccept = 10;
                     yymarker = buf.getcurs();
                     yych = buf.read();
                     match yych {
                         0x20 => {
                             buf.advance();
-                            yystate = 122;
+                            yystate = 137;
                             continue 'yyl;
                         }
                         0x41 |
                         0x61 => {
                             buf.advance();
-                            yystate = 123;
+                            yystate = 138;
                             continue 'yyl;
                         }
                         0x50 |
                         0x70 => {
                             buf.advance();
-                            yystate = 124;
+                            yystate = 139;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 105;
+                            yystate = 108;
                             continue 'yyl;
                         }
                     }
                 }
-                105 => {
+                108 => {
                     {
 				if measure_only { break; }
 			}
@@ -3285,58 +3444,16 @@ let mut t5;
 				break;
 			}
                 }
-                106 => {
-                    yych = buf.read();
-                    match yych {
-                        0x2E => {
-                            buf.advance();
-                            yystate = 125;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
-                }
-                107 => {
-                    yych = buf.read();
-                    match yych {
-                        0x2E => {
-                            buf.advance();
-                            yystate = 126;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
-                }
-                108 => {
-                    yych = buf.read();
-                    match yych {
-                        0x75 => {
-                            buf.advance();
-                            yystate = 127;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
-                }
                 109 => {
                     yych = buf.read();
                     match yych {
-                        0x75 => {
+                        0x2E => {
                             buf.advance();
-                            yystate = 128;
+                            yystate = 140;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
@@ -3344,47 +3461,334 @@ let mut t5;
                 110 => {
                     yych = buf.read();
                     match yych {
-                        0x65 => {
+                        0x2E => {
                             buf.advance();
-                            yystate = 129;
+                            yystate = 141;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
                 111 => {
                     yych = buf.read();
-                    match yych {
-                        0xA7 => {
-                            buf.advance();
-                            yystate = 130;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
+                    yystate = 112;
+                    continue 'yyl;
                 }
                 112 => {
-                    yych = buf.read();
                     match yych {
-                        0x09 ..= 0x0A |
-                        0x20 => {
+                        0x03 ..= 0x5A |
+                        0x5C |
+                        0x5E ..= 0x7F => {
                             buf.advance();
-                            yystate = 132;
+                            yystate = 111;
+                            continue 'yyl;
+                        }
+                        0x5D => {
+                            buf.advance();
+                            yystate = 115;
+                            continue 'yyl;
+                        }
+                        0xC2 ..= 0xDF => {
+                            buf.advance();
+                            yystate = 116;
+                            continue 'yyl;
+                        }
+                        0xE0 => {
+                            buf.advance();
+                            yystate = 117;
+                            continue 'yyl;
+                        }
+                        0xE1 ..= 0xEF => {
+                            buf.advance();
+                            yystate = 118;
+                            continue 'yyl;
+                        }
+                        0xF0 => {
+                            buf.advance();
+                            yystate = 119;
+                            continue 'yyl;
+                        }
+                        0xF1 ..= 0xF3 => {
+                            buf.advance();
+                            yystate = 120;
+                            continue 'yyl;
+                        }
+                        0xF4 => {
+                            buf.advance();
+                            yystate = 121;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 113;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
                 113 => {
+                    yych = buf.read();
+                    match yych {
+                        0x03 ..= 0x08 |
+                        0x0B ..= 0x1F |
+                        0x21 ..= 0x52 |
+                        0x54 ..= 0x5A |
+                        0x5C |
+                        0x5E ..= 0x72 |
+                        0x74 ..= 0x7F => {
+                            buf.advance();
+                            yystate = 111;
+                            continue 'yyl;
+                        }
+                        0x09 ..= 0x0A |
+                        0x20 => {
+                            buf.advance();
+                            yystate = 113;
+                            continue 'yyl;
+                        }
+                        0x53 |
+                        0x73 => {
+                            buf.advance();
+                            yystate = 114;
+                            continue 'yyl;
+                        }
+                        0x5D => {
+                            buf.advance();
+                            yystate = 115;
+                            continue 'yyl;
+                        }
+                        0xC2 ..= 0xDF => {
+                            buf.advance();
+                            yystate = 116;
+                            continue 'yyl;
+                        }
+                        0xE0 => {
+                            buf.advance();
+                            yystate = 117;
+                            continue 'yyl;
+                        }
+                        0xE1 ..= 0xEF => {
+                            buf.advance();
+                            yystate = 118;
+                            continue 'yyl;
+                        }
+                        0xF0 => {
+                            buf.advance();
+                            yystate = 119;
+                            continue 'yyl;
+                        }
+                        0xF1 ..= 0xF3 => {
+                            buf.advance();
+                            yystate = 120;
+                            continue 'yyl;
+                        }
+                        0xF4 => {
+                            buf.advance();
+                            yystate = 121;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                114 => {
+                    yych = buf.read();
+                    match yych {
+                        0x50 |
+                        0x70 => {
+                            buf.advance();
+                            yystate = 142;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 112;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                115 => {
+                    yych = buf.read();
+                    match yych {
+                        0x5D => {
+                            buf.advance();
+                            yystate = 143;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                116 => {
+                    yych = buf.read();
+                    match yych {
+                        0x80 ..= 0xBF => {
+                            buf.advance();
+                            yystate = 111;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                117 => {
+                    yych = buf.read();
+                    match yych {
+                        0xA0 ..= 0xBF => {
+                            buf.advance();
+                            yystate = 116;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                118 => {
+                    yych = buf.read();
+                    match yych {
+                        0x80 ..= 0xBF => {
+                            buf.advance();
+                            yystate = 116;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                119 => {
+                    yych = buf.read();
+                    match yych {
+                        0x90 ..= 0xBF => {
+                            buf.advance();
+                            yystate = 118;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                120 => {
+                    yych = buf.read();
+                    match yych {
+                        0x80 ..= 0xBF => {
+                            buf.advance();
+                            yystate = 118;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                121 => {
+                    yych = buf.read();
+                    match yych {
+                        0x80 ..= 0x8F => {
+                            buf.advance();
+                            yystate = 118;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                122 => {
+                    {
+				if measure_only { break; }
+			}
+                    {
+				// an escaped "[[" starts no command, and a bracket not followed by a space is silent
+				self.scratch_pad.write_text(" ");
+				break;
+			}
+                }
+                123 => {
+                    yych = buf.read();
+                    match yych {
+                        0x75 => {
+                            buf.advance();
+                            yystate = 144;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                124 => {
+                    yych = buf.read();
+                    match yych {
+                        0x75 => {
+                            buf.advance();
+                            yystate = 145;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                125 => {
+                    yych = buf.read();
+                    match yych {
+                        0x65 => {
+                            buf.advance();
+                            yystate = 146;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                126 => {
+                    yych = buf.read();
+                    match yych {
+                        0xA7 => {
+                            buf.advance();
+                            yystate = 147;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                127 => {
+                    yych = buf.read();
+                    match yych {
+                        0x09 ..= 0x0A |
+                        0x20 => {
+                            buf.advance();
+                            yystate = 149;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 128;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                128 => {
                     {
 				if measure_only { break; }
 			}
@@ -3394,181 +3798,181 @@ let mut t5;
 				break;
 			}
                 }
-                114 => {
+                129 => {
                     yystate = 13;
                     continue 'yyl;
                 }
-                115 => {
+                130 => {
                     yych = buf.read();
                     match yych {
                         0x20 => {
                             buf.advance();
-                            yystate = 133;
+                            yystate = 150;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                116 => {
+                131 => {
                     yych = buf.read();
                     match yych {
                         0x20 => {
                             buf.advance();
-                            yystate = 134;
+                            yystate = 151;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                117 => {
+                132 => {
                     yych = buf.read();
                     match yych {
                         0x29 => {
                             buf.advance();
-                            yystate = 119;
+                            yystate = 134;
                             continue 'yyl;
                         }
                         0x2D ..= 0x2E => {
                             buf.advance();
-                            yystate = 135;
+                            yystate = 152;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                118 => {
+                133 => {
                     yych = buf.read();
                     match yych {
                         0x09 ..= 0x0A |
                         0x20 => {
                             buf.advance();
-                            yystate = 136;
+                            yystate = 153;
                             continue 'yyl;
                         }
                         0x2E => {
                             buf.advance();
-                            yystate = 137;
+                            yystate = 154;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                119 => {
+                134 => {
                     yych = buf.read();
                     match yych {
                         0x20 => {
                             buf.advance();
-                            yystate = 135;
+                            yystate = 152;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                120 => {
+                135 => {
                     yych = buf.read();
                     match yych {
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 138;
+                            yystate = 155;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                121 => {
+                136 => {
                     yych = buf.read();
                     match yych {
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 139;
+                            yystate = 156;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                122 => {
+                137 => {
                     yych = buf.read();
                     match yych {
                         0x41 |
                         0x61 => {
                             buf.advance();
-                            yystate = 123;
+                            yystate = 138;
                             continue 'yyl;
                         }
                         0x50 |
                         0x70 => {
                             buf.advance();
-                            yystate = 124;
+                            yystate = 139;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                123 => {
+                138 => {
                     yych = buf.read();
                     match yych {
                         0x2E => {
                             buf.advance();
-                            yystate = 140;
+                            yystate = 157;
                             continue 'yyl;
                         }
                         0x4D |
                         0x6D => {
                             buf.advance();
-                            yystate = 141;
+                            yystate = 158;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                124 => {
+                139 => {
                     yych = buf.read();
                     match yych {
                         0x2E => {
                             buf.advance();
-                            yystate = 143;
+                            yystate = 160;
                             continue 'yyl;
                         }
                         0x4D |
                         0x6D => {
                             buf.advance();
-                            yystate = 144;
+                            yystate = 161;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                125 => {
+                140 => {
                     {
 				if measure_only { break; }
 			}
@@ -3580,7 +3984,7 @@ let mut t5;
 				break;
 			}
                 }
-                126 => {
+                141 => {
                     {
 				if measure_only { break; }
 			}
@@ -3591,65 +3995,90 @@ let mut t5;
 				break;
 			}
                 }
-                127 => {
+                142 => {
+                    yych = buf.read();
+                    match yych {
+                        0x45 |
+                        0x65 => {
+                            buf.advance();
+                            yystate = 163;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 112;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                143 => {
+                    t1 = yyt1;
+                    {
+				if measure_only { break; }
+			}
+                    {
+				self.pass_command(buf, t1);
+				break;
+			}
+                }
+                144 => {
                     yych = buf.read();
                     match yych {
                         0x74 => {
                             buf.advance();
-                            yystate = 146;
+                            yystate = 164;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                128 => {
+                145 => {
                     yych = buf.read();
                     match yych {
                         0x69 => {
                             buf.advance();
-                            yystate = 147;
+                            yystate = 165;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                129 => {
+                146 => {
                     yych = buf.read();
                     match yych {
                         0x72 => {
                             buf.advance();
-                            yystate = 148;
+                            yystate = 166;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                130 => {
+                147 => {
                     yyaccept = 11;
                     yymarker = buf.getcurs();
                     yych = buf.read();
                     match yych {
                         0xC2 => {
                             buf.advance();
-                            yystate = 111;
+                            yystate = 126;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 131;
+                            yystate = 148;
                             continue 'yyl;
                         }
                     }
                 }
-                131 => {
+                148 => {
                     {
 				if measure_only { break; }
 			}
@@ -3658,71 +4087,71 @@ let mut t5;
 				break;
 			}
                 }
-                132 => {
-                    yystate = 113;
+                149 => {
+                    yystate = 128;
                     continue 'yyl;
                 }
-                133 => {
+                150 => {
                     yych = buf.read();
                     match yych {
                         0x20 => {
-                            buf.advance();
-                            yystate = 133;
-                            continue 'yyl;
-                        }
-                        0x61 |
-                        0x65 |
-                        0x69 |
-                        0x6F |
-                        0x75 => {
-                            buf.advance();
-                            yystate = 149;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
-                }
-                134 => {
-                    yych = buf.read();
-                    match yych {
-                        0x20 => {
-                            buf.advance();
-                            yystate = 134;
-                            continue 'yyl;
-                        }
-                        0x61 |
-                        0x65 |
-                        0x69 |
-                        0x6F |
-                        0x75 => {
                             buf.advance();
                             yystate = 150;
                             continue 'yyl;
                         }
+                        0x61 |
+                        0x65 |
+                        0x69 |
+                        0x6F |
+                        0x75 => {
+                            buf.advance();
+                            yystate = 167;
+                            continue 'yyl;
+                        }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                135 => {
+                151 => {
                     yych = buf.read();
                     match yych {
-                        0x30 ..= 0x39 => {
+                        0x20 => {
                             buf.advance();
                             yystate = 151;
                             continue 'yyl;
                         }
+                        0x61 |
+                        0x65 |
+                        0x69 |
+                        0x6F |
+                        0x75 => {
+                            buf.advance();
+                            yystate = 168;
+                            continue 'yyl;
+                        }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                136 => {
+                152 => {
+                    yych = buf.read();
+                    match yych {
+                        0x30 ..= 0x39 => {
+                            buf.advance();
+                            yystate = 169;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                153 => {
                     t1 = yyt1;
                     t2 = yyt2;
                     {
@@ -3765,41 +4194,41 @@ let mut t5;
 				break;
 			}
                 }
-                137 => {
+                154 => {
                     yych = buf.read();
                     match yych {
                         0x09 ..= 0x0A |
                         0x20 => {
                             buf.advance();
-                            yystate = 136;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
-                }
-                138 => {
-                    yych = buf.read();
-                    match yych {
-                        0x30 ..= 0x39 => {
-                            buf.advance();
-                            yystate = 152;
-                            continue 'yyl;
-                        }
-                        _ => {
-                            yystate = 52;
-                            continue 'yyl;
-                        }
-                    }
-                }
-                139 => {
-                    yych = buf.read();
-                    match yych {
-                        0x30 ..= 0x39 => {
-                            buf.advance();
                             yystate = 153;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                155 => {
+                    yych = buf.read();
+                    match yych {
+                        0x30 ..= 0x39 => {
+                            buf.advance();
+                            yystate = 170;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                156 => {
+                    yych = buf.read();
+                    match yych {
+                        0x30 ..= 0x39 => {
+                            buf.advance();
+                            yystate = 171;
                             continue 'yyl;
                         }
                         _ => {
@@ -3808,36 +4237,36 @@ let mut t5;
                         }
                     }
                 }
-                140 => {
+                157 => {
                     yych = buf.read();
                     match yych {
                         0x4D |
                         0x6D => {
                             buf.advance();
-                            yystate = 141;
+                            yystate = 158;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                141 => {
+                158 => {
                     yych = buf.read();
                     match yych {
                         0x2E => {
                             buf.advance();
-                            yystate = 154;
+                            yystate = 172;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 142;
+                            yystate = 159;
                             continue 'yyl;
                         }
                     }
                 }
-                142 => {
+                159 => {
                     {
 				if measure_only { break; }
 			}
@@ -3847,36 +4276,36 @@ let mut t5;
 				break;
 			}
                 }
-                143 => {
+                160 => {
                     yych = buf.read();
                     match yych {
                         0x4D |
                         0x6D => {
                             buf.advance();
-                            yystate = 144;
+                            yystate = 161;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                144 => {
+                161 => {
                     yych = buf.read();
                     match yych {
                         0x2E => {
                             buf.advance();
-                            yystate = 155;
+                            yystate = 173;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 145;
+                            yystate = 162;
                             continue 'yyl;
                         }
                     }
                 }
-                145 => {
+                162 => {
                     {
 				if measure_only { break; }
 			}
@@ -3886,49 +4315,64 @@ let mut t5;
 				break;
 			}
                 }
-                146 => {
+                163 => {
+                    yych = buf.read();
+                    match yych {
+                        0x4C |
+                        0x6C => {
+                            buf.advance();
+                            yystate = 174;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 112;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                164 => {
                     yych = buf.read();
                     match yych {
                         0x68 => {
                             buf.advance();
-                            yystate = 156;
+                            yystate = 175;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                147 => {
+                165 => {
                     yych = buf.read();
                     match yych {
                         0x6C => {
                             buf.advance();
-                            yystate = 157;
+                            yystate = 176;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                148 => {
+                166 => {
                     yych = buf.read();
                     match yych {
                         0x73 => {
                             buf.advance();
-                            yystate = 158;
+                            yystate = 177;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                149 => {
+                167 => {
                     {
 				if measure_only { break; }
 			}
@@ -3939,7 +4383,7 @@ let mut t5;
 				break;
 			}
                 }
-                150 => {
+                168 => {
                     {
 				if measure_only { break; }
 			}
@@ -3950,40 +4394,40 @@ let mut t5;
 				break;
 			}
                 }
-                151 => {
+                169 => {
                     yych = buf.read();
                     match yych {
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 159;
+                            yystate = 178;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                152 => {
+                170 => {
                     yych = buf.read();
                     match yych {
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 160;
+                            yystate = 179;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                153 => {
+                171 => {
                     yych = buf.read();
                     match yych {
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 161;
+                            yystate = 180;
                             continue 'yyl;
                         }
                         _ => {
@@ -3992,102 +4436,117 @@ let mut t5;
                         }
                     }
                 }
-                154 => {
-                    yystate = 142;
+                172 => {
+                    yystate = 159;
                     continue 'yyl;
                 }
-                155 => {
-                    yystate = 145;
+                173 => {
+                    yystate = 162;
                     continue 'yyl;
                 }
-                156 => {
+                174 => {
+                    yych = buf.read();
+                    match yych {
+                        0x4C |
+                        0x6C => {
+                            buf.advance();
+                            yystate = 181;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 112;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                175 => {
                     yych = buf.read();
                     match yych {
                         0x6F => {
                             buf.advance();
-                            yystate = 162;
+                            yystate = 182;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                157 => {
+                176 => {
                     yych = buf.read();
                     match yych {
                         0x64 => {
                             buf.advance();
-                            yystate = 163;
+                            yystate = 183;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                158 => {
+                177 => {
                     yych = buf.read();
                     match yych {
                         0x69 => {
                             buf.advance();
-                            yystate = 164;
+                            yystate = 184;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                159 => {
+                178 => {
                     yych = buf.read();
                     match yych {
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 165;
+                            yystate = 185;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                160 => {
+                179 => {
                     yych = buf.read();
                     match yych {
                         0x2D ..= 0x2E => {
                             buf.advance();
-                            yystate = 166;
+                            yystate = 186;
                             continue 'yyl;
                         }
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 167;
+                            yystate = 187;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                161 => {
+                180 => {
                     yyaccept = 12;
                     yymarker = buf.getcurs();
                     yych = buf.read();
                     match yych {
                         0x2D ..= 0x2E => {
                             buf.advance();
-                            yystate = 166;
+                            yystate = 186;
                             continue 'yyl;
                         }
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 169;
+                            yystate = 189;
                             continue 'yyl;
                         }
                         _ => {
@@ -4096,81 +4555,96 @@ let mut t5;
                         }
                     }
                 }
-                162 => {
+                181 => {
+                    yych = buf.read();
+                    match yych {
+                        0x09 ..= 0x0A |
+                        0x20 => {
+                            buf.advance();
+                            yystate = 190;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 112;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                182 => {
                     yych = buf.read();
                     match yych {
                         0x72 => {
                             buf.advance();
-                            yystate = 170;
+                            yystate = 191;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                163 => {
+                183 => {
                     yych = buf.read();
                     match yych {
                         0x5F => {
                             buf.advance();
-                            yystate = 171;
+                            yystate = 192;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                164 => {
+                184 => {
                     yych = buf.read();
                     match yych {
                         0x6F => {
                             buf.advance();
-                            yystate = 172;
+                            yystate = 193;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                165 => {
+                185 => {
                     yych = buf.read();
                     match yych {
                         0x2D ..= 0x2E => {
                             buf.advance();
-                            yystate = 166;
+                            yystate = 186;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                166 => {
+                186 => {
                     yych = buf.read();
                     match yych {
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 173;
+                            yystate = 194;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                167 => {
-                    yystate = 168;
+                187 => {
+                    yystate = 188;
                     continue 'yyl;
                 }
-                168 => {
+                188 => {
                     t1 = yyt1;
                     {
 				if measure_only { break; }
@@ -4192,133 +4666,359 @@ let mut t5;
 				break;
 			}
                 }
-                169 => {
+                189 => {
                     yych = buf.read();
                     match yych {
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 101;
+                            yystate = 104;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 168;
+                            yystate = 188;
                             continue 'yyl;
                         }
                     }
                 }
-                170 => {
+                190 => {
+                    yych = buf.read();
+                    match yych {
+                        0x03 ..= 0x08 |
+                        0x0B ..= 0x1F |
+                        0x21 ..= 0x5A |
+                        0x5C |
+                        0x5E ..= 0x7F => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 195;
+                            continue 'yyl;
+                        }
+                        0x09 ..= 0x0A |
+                        0x20 => {
+                            buf.advance();
+                            yystate = 190;
+                            continue 'yyl;
+                        }
+                        0x5D => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 196;
+                            continue 'yyl;
+                        }
+                        0xC2 ..= 0xDF => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 197;
+                            continue 'yyl;
+                        }
+                        0xE0 => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 198;
+                            continue 'yyl;
+                        }
+                        0xE1 ..= 0xEF => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 199;
+                            continue 'yyl;
+                        }
+                        0xF0 => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 200;
+                            continue 'yyl;
+                        }
+                        0xF1 ..= 0xF3 => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 201;
+                            continue 'yyl;
+                        }
+                        0xF4 => {
+                            yyt1 = buf.getcurs();
+                            buf.advance();
+                            yystate = 202;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                191 => {
                     yych = buf.read();
                     match yych {
                         0x5F => {
                             buf.advance();
-                            yystate = 174;
+                            yystate = 203;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                171 => {
+                192 => {
                     yych = buf.read();
                     match yych {
                         0x64 => {
                             buf.advance();
-                            yystate = 175;
+                            yystate = 204;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                172 => {
+                193 => {
                     yych = buf.read();
                     match yych {
                         0x6E => {
                             buf.advance();
-                            yystate = 176;
+                            yystate = 205;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                173 => {
+                194 => {
                     yych = buf.read();
                     match yych {
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 177;
+                            yystate = 206;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                174 => {
+                195 => {
+                    yych = buf.read();
+                    match yych {
+                        0x03 ..= 0x5A |
+                        0x5C |
+                        0x5E ..= 0x7F => {
+                            buf.advance();
+                            yystate = 195;
+                            continue 'yyl;
+                        }
+                        0x5D => {
+                            buf.advance();
+                            yystate = 196;
+                            continue 'yyl;
+                        }
+                        0xC2 ..= 0xDF => {
+                            buf.advance();
+                            yystate = 197;
+                            continue 'yyl;
+                        }
+                        0xE0 => {
+                            buf.advance();
+                            yystate = 198;
+                            continue 'yyl;
+                        }
+                        0xE1 ..= 0xEF => {
+                            buf.advance();
+                            yystate = 199;
+                            continue 'yyl;
+                        }
+                        0xF0 => {
+                            buf.advance();
+                            yystate = 200;
+                            continue 'yyl;
+                        }
+                        0xF1 ..= 0xF3 => {
+                            buf.advance();
+                            yystate = 201;
+                            continue 'yyl;
+                        }
+                        0xF4 => {
+                            buf.advance();
+                            yystate = 202;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                196 => {
+                    yych = buf.read();
+                    match yych {
+                        0x5D => {
+                            buf.advance();
+                            yystate = 207;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                197 => {
+                    yych = buf.read();
+                    match yych {
+                        0x80 ..= 0xBF => {
+                            buf.advance();
+                            yystate = 195;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                198 => {
+                    yych = buf.read();
+                    match yych {
+                        0xA0 ..= 0xBF => {
+                            buf.advance();
+                            yystate = 197;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                199 => {
+                    yych = buf.read();
+                    match yych {
+                        0x80 ..= 0xBF => {
+                            buf.advance();
+                            yystate = 197;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                200 => {
+                    yych = buf.read();
+                    match yych {
+                        0x90 ..= 0xBF => {
+                            buf.advance();
+                            yystate = 199;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                201 => {
+                    yych = buf.read();
+                    match yych {
+                        0x80 ..= 0xBF => {
+                            buf.advance();
+                            yystate = 199;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                202 => {
+                    yych = buf.read();
+                    match yych {
+                        0x80 ..= 0x8F => {
+                            buf.advance();
+                            yystate = 199;
+                            continue 'yyl;
+                        }
+                        _ => {
+                            yystate = 53;
+                            continue 'yyl;
+                        }
+                    }
+                }
+                203 => {
                     yych = buf.read();
                     match yych {
                         0x5F => {
                             buf.advance();
-                            yystate = 178;
+                            yystate = 208;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                175 => {
+                204 => {
                     yych = buf.read();
                     match yych {
                         0x61 => {
                             buf.advance();
-                            yystate = 179;
+                            yystate = 209;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                176 => {
+                205 => {
                     yych = buf.read();
                     match yych {
                         0x5F => {
                             buf.advance();
-                            yystate = 180;
+                            yystate = 210;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                177 => {
+                206 => {
                     yych = buf.read();
                     match yych {
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 181;
+                            yystate = 211;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                178 => {
+                207 => {
+                    t1 = yyt1;
+                    {
+				if measure_only { break; }
+			}
+                    {
+				self.spell(buf, t1);
+				break;
+			}
+                }
+                208 => {
                     {
 				if measure_only { break; }
 			}
@@ -4327,63 +5027,63 @@ let mut t5;
 				break;
 			}
                 }
-                179 => {
+                209 => {
                     yych = buf.read();
                     match yych {
                         0x74 => {
                             buf.advance();
-                            yystate = 182;
+                            yystate = 212;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                180 => {
+                210 => {
                     yych = buf.read();
                     match yych {
                         0x5F => {
                             buf.advance();
-                            yystate = 183;
+                            yystate = 213;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                181 => {
+                211 => {
                     yych = buf.read();
                     match yych {
                         0x30 ..= 0x39 => {
                             buf.advance();
-                            yystate = 167;
+                            yystate = 187;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                182 => {
+                212 => {
                     yych = buf.read();
                     match yych {
                         0x65 => {
                             buf.advance();
-                            yystate = 184;
+                            yystate = 214;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                183 => {
+                213 => {
                     {
 				if measure_only { break; }
 			}
@@ -4392,35 +5092,35 @@ let mut t5;
 				break;
 			}
                 }
-                184 => {
+                214 => {
                     yych = buf.read();
                     match yych {
                         0x5F => {
                             buf.advance();
-                            yystate = 185;
+                            yystate = 215;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                185 => {
+                215 => {
                     yych = buf.read();
                     match yych {
                         0x5F => {
                             buf.advance();
-                            yystate = 186;
+                            yystate = 216;
                             continue 'yyl;
                         }
                         _ => {
-                            yystate = 52;
+                            yystate = 53;
                             continue 'yyl;
                         }
                     }
                 }
-                186 => {
+                216 => {
                     {
 				if measure_only { break; }
 			}

@@ -95,6 +95,18 @@ words, timing and vowels.
   - Sentences end at ".", "?" or "!". A question mark gives a yes/no rising
     ending (questions starting with a question word fall), "!" a livelier
     contour, and commas a rise and a short pause.
+  - Inline commands in double square brackets change the speech where they
+    stand, and hold until changed (into later calls too):
+
+      [[pause 300]]           silence in ms; inside a sentence a phrase break
+      [[rate 1.5]]            speaking rate, 0.5 to 2, from the next word on
+      [[voice 2]]             voice 0 to 7, from the next word on
+      [[f1 110]] to [[f4 90]] a formant (f4: F4 and up) at this percent of
+                              the table voice's, 50 to 200
+      [[spell NASA]]          letters and digits one by one
+
+    A command that can't be read is left out (trace reports it); \[[ writes
+    a [[ that starts none.
 
 ## 5. FLOAT SAMPLES AND TIMING (LIP SYNC)
 Speaker::speak with your own SpeechSink gives more than 16-bit samples: each

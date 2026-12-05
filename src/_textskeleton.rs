@@ -16,6 +16,10 @@ use crate::_text_rules::{RULES, FIRST};
 use crate::_dread::dictreader;
 use alloc::{format, string::{String, ToString}, vec, vec::Vec};
 
+// an inline command ("[[rate 1.5]]") comes out between these, for the speaker to read
+pub const COMMAND_START: u8 = 0x01;
+pub const COMMAND_END:   u8 = 0x02;
+
 // a Roman numeral from II to XXXIX written the standard way
 fn roman(s: &str) -> Option<u64> {
 	if s.len() < 2 || !s.bytes().all(|c| matches!(c, b'I' | b'V' | b'X')) { return None; }
@@ -94,6 +98,43 @@ impl engine {
 			}
 			buf.advance();
 		}
+	}
+	// a capital letter starting a word; "A" stays a capital, the letter, not the article
+	fn say_letter(&mut self, c: u8) {
+		self.scratch_pad.write_text(" ");
+		self.scratch_pad.write(if c == b'A' { c } else { c.to_ascii_lowercase() });
+	}
+	// [[spell ...]]: the letters and digits from the cursor to the "]]" one by one, anything else left out
+	fn spell(&mut self, buf: &mut cbuf, from: usize) {
+		let end = buf.getcurs();
+		buf.setcurs(from);
+		while buf.read() != b']' {
+			let c = buf.read();
+			if c.is_ascii_alphabetic() {
+				self.say_letter(c.to_ascii_uppercase());
+				self.scratch_pad.write_text(" ");
+			} else if c.is_ascii_digit() {
+				self.reset_ntw();
+				self.consume_digit(c);
+				self.ntw(false, false);
+			}
+			buf.advance();
+		}
+		buf.setcurs(end);
+	}
+	// pass a command's text from the cursor to the "]]" on between the command marks
+	fn pass_command(&mut self, buf: &mut cbuf, from: usize) {
+		let end = buf.getcurs();
+		buf.setcurs(from);
+		self.scratch_pad.write_text(" ");
+		self.scratch_pad.write(COMMAND_START);
+		while buf.read() != b']' {
+			self.scratch_pad.write(buf.read());
+			buf.advance();
+		}
+		self.scratch_pad.write(COMMAND_END);
+		self.scratch_pad.write_text(" ");
+		buf.setcurs(end);
 	}
 	fn consume_digit(&mut self, x: u8) {
 		// saturates past u64 (20+ digits), which then reads the wrong digits; keep the digit text if that matters
@@ -1150,6 +1191,7 @@ impl engine {
 			letter      = [a-zA-Z];
 			vowel       = [aeiou];
 			wbound      = space;
+			command_text = [^[\]\x00\x01\x02]*;
 
 			/* GRAMMAR FOR NUMBERS */
 			digit       = [0-9];
@@ -1294,6 +1336,24 @@ impl engine {
 				self.scratch_pad.write_text(" question mark ");
 				break;
 			}
+			/*-----------------*/
+			/* INLINE COMMANDS */
+			/*-----------------*/
+
+			<text> "[[" space* 'spell' space+ @t1 command_text "]]" {
+				self.spell(buf, t1);
+				break;
+			}
+			<text> "[[" @t1 command_text "]]" {
+				self.pass_command(buf, t1);
+				break;
+			}
+			<text> "\\[[" {
+				// an escaped "[[" starts no command, and a bracket not followed by a space is silent
+				self.scratch_pad.write_text(" ");
+				break;
+			}
+
 			<text> "[" space {
 				self.scratch_pad.write_text(" left square bracket ");
 				break;
@@ -1457,8 +1517,7 @@ impl engine {
 				if dot { buf.recede(); }
 				let c = Self::prev_byte(buf);
 				if dot { buf.advance(); }
-				self.scratch_pad.write_text(" ");
-				self.scratch_pad.write(if c == b'A' { c } else { c.to_ascii_lowercase() });
+				self.say_letter(c);
 				if dot { let initial = Self::initial(buf); self.end_after_period(buf, !initial); }
 				break;
 			}

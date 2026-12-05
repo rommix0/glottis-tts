@@ -17,6 +17,8 @@ use alloc::vec::Vec;
 pub struct PhoneDur { pub inherent: f32, pub min: f32 }
 
 const TEMPO: f32 = 1.165;					// the pace at rate 1
+pub const MIN_RATE: f32 = 0.5;				// the speaking rate's range
+pub const MAX_RATE: f32 = 2.0;
 pub const START_PAUSE_MS: f32 = 50.0;		// silence before the first phone of the input
 pub const RELEASE_MS:     f32 = 80.0;		// phrase-end release phone (AXP/IXP)
 const COMMA_PAUSE_MS:     f32 = 160.0;
@@ -105,10 +107,11 @@ pub fn pause_after(end: Boundary, rate: f32) -> f32 {
 	ms / tempo(rate)
 }
 
-// speaking rate times TEMPO, rate clamped to 0.5..2 (NaN means the normal rate)
-fn tempo(rate: f32) -> f32 { if rate.is_nan() { TEMPO } else { rate.clamp(0.5, 2.0) * TEMPO } }
+// speaking rate times TEMPO, rate clamped to MIN_RATE..MAX_RATE (NaN means the normal rate)
+fn tempo(rate: f32) -> f32 { if rate.is_nan() { TEMPO } else { rate.clamp(MIN_RATE, MAX_RATE) * TEMPO } }
 
-pub fn assign(utt: &mut Utterance, rate: f32) {
+// each segment's length, at its word's rate
+pub fn assign(utt: &mut Utterance) {
 	let mut accented = vec![false; utt.segs.len()];
 	for k in 0..utt.phrases.len() {
 		for n in utt.accented_vowels(k) { accented[n] = true; }
@@ -116,6 +119,7 @@ pub fn assign(utt: &mut Utterance, rate: f32) {
 	for i in 0..utt.segs.len() {
 		let (factor, rules) = rule_factor(utt, i, accented[i]);
 		let pd = phone_dur(utt.segs[i].phone);
+		let rate = utt.words[utt.segs[i].word].rate;
 		utt.segs[i].dur_ms = pd.min + (pd.inherent - pd.min) * factor / tempo(rate);
 		utt.segs[i].rules = rules;
 	}
@@ -213,8 +217,9 @@ mod tests {
 		let toks = [CW, 56, 16, 76, CW, 72, 16, 76, PERIOD];
 		let mut a = build(&toks);
 		let mut b = build(&toks);
-		assign(&mut a, 1.0);
-		assign(&mut b, 1.5);
+		assign(&mut a);
+		for w in &mut b.words { w.rate = 1.5; }
+		assign(&mut b);
 		// the stretchable part above min shrinks by the rate, the min stays
 		for i in 0..a.segs.len() {
 			let pd = phone_dur(a.segs[i].phone);
@@ -235,8 +240,8 @@ mod tests {
 		for c in [72, 46] {
 			let mut th = build(&[CW, 72, 25, 56, c, 77, 72, PERIOD]);
 			let mut t = build(&[CW, 72, 25, 56, c, 76, 72, PERIOD]);
-			assign(&mut th, 1.0);
-			assign(&mut t, 1.0);
+			assign(&mut th);
+			assign(&mut t);
 			let ratio = stretch(&th, 3) / stretch(&t, 3);
 			assert!((ratio - BEFORE_DENTAL).abs() < 0.01, "{}: ratio {}", c, ratio);
 		}
@@ -246,7 +251,7 @@ mod tests {
 	fn phrase_final_vowel_longer() {
 		// k 'ae t  k 'ae t .
 		let mut u = build(&[CW, 56, 16, 76, CW, 56, 16, 76, PERIOD]);
-		assign(&mut u, 1.0);
+		assign(&mut u);
 		let ratio = stretch(&u, 4) / stretch(&u, 1);
 		let voicing = FINAL_BEFORE_VOICELESS / BEFORE_VOICELESS_OBS;
 		assert!((ratio - PHRASE_FINAL_VOWEL * SENTENCE_FINAL * voicing).abs() < 0.01, "ratio {}", ratio);
@@ -257,8 +262,8 @@ mod tests {
 		// k 'ae k t .: the t is only phrase-final, the k before it gets both; after an s, the t gets both
 		let mut kt = build(&[CW, 56, 16, 56, 76, PERIOD]);
 		let mut st = build(&[CW, 56, 16, 72, 76, PERIOD]);
-		assign(&mut kt, 1.0);
-		assign(&mut st, 1.0);
+		assign(&mut kt);
+		assign(&mut st);
 		let has = |u: &Utterance, i: usize, rule| u.segs[i].rules.contains(&rule);
 		assert!(has(&kt, 2, "sentence-final"), "{:?}", kt.segs[2].rules);
 		assert!(has(&kt, 3, "phrase-final") && !has(&kt, 3, "sentence-final"), "{:?}", kt.segs[3].rules);
@@ -270,7 +275,7 @@ mod tests {
 		// k 'ae t , k 'ae t . with the comma taken as a minor break
 		let mut u = build(&[CW, 56, 16, 76, COMMA, CW, 56, 16, 76, PERIOD]);
 		u.phrases[0].end = Boundary::Minor;
-		assign(&mut u, 1.0);
+		assign(&mut u);
 		assert!(u.segs[1].rules.contains(&"phrase-final"));
 		assert!(!u.segs[1].rules.contains(&"sentence-final"));
 		assert_eq!(pause_after(Boundary::Minor, 1.0), MINOR_PAUSE_MS / TEMPO);
@@ -280,7 +285,7 @@ mod tests {
 	fn unstressed_shorter_than_stressed() {
 		// p 'aa p  p aa p  b 'iy .
 		let mut u = build(&[CW, 68, 15, 68, CW, 68, 32, 68, CW, 39, 26, PERIOD]);
-		assign(&mut u, 1.0);
+		assign(&mut u);
 		let ratio = unaccented_factor(&u, 4) / unaccented_factor(&u, 1);
 		assert!((ratio - 0.7).abs() < 0.01, "ratio {}", ratio);
 	}
@@ -289,7 +294,7 @@ mod tests {
 	fn tense_vowel_longer_than_lax() {
 		// b 'iy t  b 'ih t  b 'iy .
 		let mut u = build(&[CW, 39, 26, 76, CW, 39, 25, 76, CW, 39, 26, PERIOD]);
-		assign(&mut u, 1.0);
+		assign(&mut u);
 		let ratio = unaccented_factor(&u, 1) / unaccented_factor(&u, 4);
 		assert!((ratio - TENSE_VOWEL).abs() < 0.01, "ratio {}", ratio);
 	}
@@ -298,7 +303,7 @@ mod tests {
 	fn before_voiced_longer() {
 		// b 'ah z  b 'ah s  b 'iy .
 		let mut u = build(&[CW, 39, 17, 87, CW, 39, 17, 72, CW, 39, 26, PERIOD]);
-		assign(&mut u, 1.0);
+		assign(&mut u);
 		let ratio = unaccented_factor(&u, 1) / unaccented_factor(&u, 4);
 		assert!((ratio - BEFORE_VOICED_OBS / BEFORE_VOICELESS_OBS).abs() < 0.01, "ratio {}", ratio);
 	}
@@ -308,8 +313,8 @@ mod tests {
 		// b 'ah z .  against  b 'ah s .
 		let mut z = build(&[CW, 39, 17, 87, PERIOD]);
 		let mut s = build(&[CW, 39, 17, 72, PERIOD]);
-		assign(&mut z, 1.0);
-		assign(&mut s, 1.0);
+		assign(&mut z);
+		assign(&mut s);
 		let ratio = stretch(&z, 1) / stretch(&s, 1);
 		assert!((ratio - FINAL_BEFORE_VOICED / FINAL_BEFORE_VOICELESS).abs() < 0.01, "ratio {}", ratio);
 	}
@@ -318,7 +323,7 @@ mod tests {
 	fn an_accented_vowel_is_longer_than_a_deaccented_one() {
 		// k 'ae t  k 'ae t  k 'ae t .  the middle word follows an accented one and isn't last, so goes without
 		let mut u = build(&[CW, 56, 16, 76, CW, 56, 16, 76, CW, 56, 16, 76, PERIOD]);
-		assign(&mut u, 1.0);
+		assign(&mut u);
 		let ratio = stretch(&u, 1) / stretch(&u, 4);
 		assert!((ratio - ACCENTED_VOWEL).abs() < 0.01, "ratio {}", ratio);
 		assert!((stretch(&u, 0) - stretch(&u, 3)).abs() < 0.01, "the consonants keep their length");
