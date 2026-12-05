@@ -16,7 +16,7 @@ use alloc::{string::String, vec, vec::Vec};
 pub fn is_vowel(p: u8) -> bool {
 	matches!(p, AA | AE | AH | AO | AW | AX | AXR | AY | EH | ER | EY | IH | IX | IY | OW | OY | UH | UW | AXP | IXP)
 }
-fn is_stop(p: u8)      -> bool { matches!(p, B | D | G | K | P | T | DX) }
+pub fn is_stop(p: u8)  -> bool { matches!(p, B | D | G | K | P | T | DX) }
 fn is_fricative(p: u8) -> bool { matches!(p, CH | DH | F | HH | JH | S | SH | TH | V | Z | ZH) }
 pub fn is_voiced(p: u8) -> bool {
 	is_vowel(p) || matches!(p, B | D | DH | G | JH | L | LX | M | N | NG | R | RX | V | W | Y | Z | ZH | DX)

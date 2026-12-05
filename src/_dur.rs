@@ -9,7 +9,7 @@ each segment's duration is
 so only the stretchable part above the minimum is scaled.
 
 */
-use crate::_utt::{Utterance, Boundary, is_vowel, is_voiced, is_obstruent};
+use crate::_utt::{Utterance, Boundary, is_vowel, is_voiced, is_obstruent, is_stop};
 use crate::_phone::*;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -138,9 +138,12 @@ fn rule_factor(utt: &Utterance, i: usize, accented: bool) -> (f32, Vec<&'static 
 		let nucleus = utt.syls[syl].nucleus;
 		let is_nucleus = nucleus == Some(i);
 		let is_coda = !vowel && nucleus.is_some_and(|n| i > n);
+		// the second stop of a final stop cluster ("worked", "act") is all silent closure:
+		// lengthened, it sounds like a gap before the release
+		let second_stop = is_coda && is_stop(p) && is_stop(utt.segs[i - 1].phone);
 		if is_nucleus || is_coda {
 			apply("phrase-final", if is_nucleus { PHRASE_FINAL_VOWEL } else { PHRASE_FINAL_CODA });
-			if !matches!(utt.phrases[word.phrase].end, Boundary::Comma | Boundary::Minor) {
+			if !second_stop && !matches!(utt.phrases[word.phrase].end, Boundary::Comma | Boundary::Minor) {
 				apply("sentence-final", SENTENCE_FINAL);
 			}
 		}
@@ -247,6 +250,19 @@ mod tests {
 		let ratio = stretch(&u, 4) / stretch(&u, 1);
 		let voicing = FINAL_BEFORE_VOICELESS / BEFORE_VOICELESS_OBS;
 		assert!((ratio - PHRASE_FINAL_VOWEL * SENTENCE_FINAL * voicing).abs() < 0.01, "ratio {}", ratio);
+	}
+
+	#[test]
+	fn the_second_stop_of_a_final_cluster_skips_sentence_final() {
+		// k 'ae k t .: the t is only phrase-final, the k before it gets both; after an s, the t gets both
+		let mut kt = build(&[CW, 56, 16, 56, 76, PERIOD]);
+		let mut st = build(&[CW, 56, 16, 72, 76, PERIOD]);
+		assign(&mut kt, 1.0);
+		assign(&mut st, 1.0);
+		let has = |u: &Utterance, i: usize, rule| u.segs[i].rules.contains(&rule);
+		assert!(has(&kt, 2, "sentence-final"), "{:?}", kt.segs[2].rules);
+		assert!(has(&kt, 3, "phrase-final") && !has(&kt, 3, "sentence-final"), "{:?}", kt.segs[3].rules);
+		assert!(has(&st, 3, "sentence-final"), "{:?}", st.segs[3].rules);
 	}
 
 	#[test]
