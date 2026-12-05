@@ -103,6 +103,11 @@ fn bw_widen3(f1: f32, f2: f32, f3: f32, f4: f32) -> [f32; 3] {
 fn upper_formant(v: &Voice, hz: f32, bw: f32) -> (f32, f32) {
 	((hz * (v.fhi / 100.0)).min(F_MAX_SR * RES_SR), bw * (v.fhi / 100.0))
 }
+// the filters for the hiss above the low-pass, its roll-off at the voice's scale (it is only played at 44100 Hz)
+fn air_band(v: &Voice) -> [Biquad; 3] {
+	let lp = (AIR_LP_HZ * v.fhi / 100.0).min(F_MAX_SR * m_sr as f32);
+	[Biquad::highpass(OUT_LP_HZ, AIR_HP_Q[0]), Biquad::highpass(OUT_LP_HZ, AIR_HP_Q[1]), Biquad::lowpass(lp, 0.7071)]
+}
 // the cascade's F4 and F5 for an F3 in the table's Hz, at the voice's scale: they follow F3 as in recorded speech
 fn moving_upper(v: &Voice, table_f3: f32) -> [(f32, f32); 2] {
 	[
@@ -166,6 +171,14 @@ const RES_SR: f32 = 22050.0;
 const OUT_LP_HZ: f32 = 11000.0;
 // the low-pass is 6th order: three sections at these Q
 const OUT_LP_Q: [f32; 3] = [0.5176, 0.7071, 1.9319];
+// at 44100 Hz a fricative's hiss goes on above the low-pass, as recorded sibilants do: noise between a high-pass
+// where the low-pass cuts (4th order, these Q) and a gentle roll-off at AIR_LP_HZ, as loud as the parallel branch's
+// top formant (A10) makes it, so only sounds with a bright top get it
+const AIR_HP_Q: [f32; 2] = [0.5412, 1.3066];
+const AIR_LP_HZ: f32 = 12000.0;
+// its level, set by ear: as bright as recorded speech sounded too much
+const AIR_GAIN: f32 = 12.0;
+const AIR_K: i64 = (AIR_GAIN * 65536.0) as i64;
 
 // a voice profile: scales in percent of the formant table's voice (100 leaves it alone), plus source changes
 #[derive(Clone, Copy)]
@@ -692,6 +705,16 @@ impl Biquad {
 		f.set((1.0 - cw) / 2.0 / a0, (1.0 - cw) / a0, (1.0 - cw) / 2.0 / a0, -2.0 * cw / a0, (1.0 - alpha) / a0);
 		f
 	}
+	// a high-pass section at hz with this Q
+	fn highpass(hz: f32, q: f32) -> Biquad {
+		let w = 2.0 * PI * hz / m_sr as f32;
+		let alpha = libm::sinf(w) / (2.0 * q);
+		let cw = libm::cosf(w);
+		let a0 = 1.0 + alpha;
+		let mut f = Biquad::default();
+		f.set((1.0 + cw) / 2.0 / a0, -(1.0 + cw) / a0, (1.0 + cw) / 2.0 / a0, -2.0 * cw / a0, (1.0 - alpha) / a0);
+		f
+	}
 	fn set(&mut self, b0: f32, b1: f32, b2: f32, a1: f32, a2: f32) {
 		self.b0 = to_q(b0, COEF_BITS);
 		self.b1 = to_q(b1, COEF_BITS);
@@ -978,6 +1001,7 @@ pub struct vtm {
 	FR8:      fixed_res,
 	FR9:      fixed_res,
 	FR10:     fixed_res,
+	AIR:      [Biquad; 3],	// shapes the hiss above the low-pass at 44100 Hz
 	av:       Glide,		// the gains as the DSP plays them (Q28)
 	ah:       Glide,		// aspiration, with its level match
 	af:       Glide,
@@ -1063,6 +1087,7 @@ impl vtm {
 			FR8      : fixed_res::new(F8_INIT,  B8_INIT, RES_STRIDE),				//    |
 			FR9      : fixed_res::new(F9_INIT,  B9_INIT, RES_STRIDE),				//    |
 			FR10     : fixed_res::new(F10_INIT, B10_INIT, RES_STRIDE),				//    V
+			AIR      : air_band(&VOICES[0]),
 			av: g,
 			ah: g,
 			af: g,
@@ -1121,6 +1146,7 @@ impl vtm {
 		self.FR8  = upper(F8_INIT,  B8_INIT);
 		self.FR9  = upper(F9_INIT,  B9_INIT);
 		self.FR10 = upper(F10_INIT, B10_INIT);
+		self.AIR  = air_band(&v);
 	}
 	fn apply_voice(&mut self) {
 		// scale this frame's pitch, formants and source by the voice profile
@@ -1324,6 +1350,7 @@ impl vtm {
 		let av = self.av.next();
 		let white = self.noisegen.step();
 		let mut white = if cfg!(feature = "rate-44100") { mul(NOISE_44100_K, white) } else { white };
+		let full_white = white;		// the noise over the whole band, for the hiss above the low-pass
 		if RES_STRIDE > 1 {
 			for f in self.noise_lp.iter_mut() { white = f.step(white); }
 		}
@@ -1348,8 +1375,9 @@ impl vtm {
 		// with the glottal flow, from half level with the glottis shut to full level at its widest; a step would
 		// chop a loud hiss at the pitch
 		self.fric_y1 = mul(ONE - self.fric_a, white) + mul(self.fric_a, self.fric_y1);
-		let mut parr_in = mul(self.af.next(), self.fric_y1);
-		if av > 0 { parr_in = mul(ONE / 2 + (open << (COEF_BITS - 15)), parr_in); }
+		let af = self.af.next();
+		let swell = if av > 0 { ONE / 2 + (open << (COEF_BITS - 15)) } else { ONE };
+		let parr_in = mul(swell, mul(af, self.fric_y1));
 
 		let casc_out = sat((self.cascade(casc_in) as i64 * CASC_K) >> 16);
 		let parr_out = mul(PARR_K, self.parallel(parr_in));
@@ -1357,6 +1385,10 @@ impl vtm {
 		let mut out = mul(self.out_k, self.radiate(casc_out.saturating_add(parr_out)));
 		if RES_STRIDE > 1 {
 			for f in self.out_lp.iter_mut() { out = f.step(out); }
+			let air_in = mul(swell, mul(af, full_white));
+			let mut air = mul(self.amps[8].now, air_in);
+			for f in self.AIR.iter_mut() { air = f.step(air); }
+			out = out.saturating_add(mul(self.out_k, sat((air as i64 * AIR_K) >> 16)));
 		}
 		Self::softclip(out) as f32 * OUT_SCALE
 	}
@@ -1602,6 +1634,25 @@ mod tests {
 		let tail = &x[x.len() - span..];
 		let gap = density_db(tail, 12000.0, 16000.0) - density_db(tail, 2000.0, 4000.0);
 		assert!(gap < -20.0, "12-16 kHz only {} dB under 2-4 kHz", gap);
+	}
+
+	#[test]
+	#[cfg(feature = "rate-44100")]
+	fn bright_frication_hisses_above_the_low_pass() {
+		// a top formant (A10) carries the hiss on past 11 kHz; without one nothing gets there
+		let hiss = |a10: f32| {
+			let mut v = vtm::new();
+			let span = 16384 * (m_sr / 22050) as usize;
+			let x: Vec<f32> = (0..m_sr as usize / 4 + span).map(|_| {
+				v.AV = 0.0; v.AH = 0.0; v.AF = DB_GAIN[60]; v.A9 = DB_GAIN[50]; v.A10 = a10;
+				v.step()
+			}).collect();
+			let tail = &x[x.len() - span..];
+			density_db(tail, 12000.0, 16000.0) - density_db(tail, 8000.0, 10000.0)
+		};
+		let (bright, dull) = (hiss(DB_GAIN[50]), hiss(0.0));
+		assert!(bright > -15.0, "with A10 12-16 kHz is {} dB under 8-10 kHz", bright);
+		assert!(dull < bright - 15.0, "without A10 12-16 kHz is {} dB under 8-10 kHz, with it {}", dull, bright);
 	}
 
 	#[test]
