@@ -43,7 +43,7 @@ const MAX_HZ: f32 = 250.0;
 const BASELINE_FALL_ST:     f32 = 3.5;
 const PHRASE_RESET_ST:      f32 = 1.0;
 const PHRASE_RESET_MAX_ST:  f32 = 2.0;
-const ACCENT_ST:            f32 = 6.0;
+const ACCENT_ST:            f32 = 5.0;
 const DOWNSTEP:             f32 = 0.8;
 // each syllable between two accents past one steps the later one down this much more, fewer steps it less
 const GAP_STEP:             f32 = 0.1;
@@ -632,11 +632,11 @@ mod tests {
 		let (_, c) = utt(&[BAA, IT, DEE, IT, GO, MA, IT, NEE], &[(4, COMMA), (7, PERIOD)], "w");
 		let h: Vec<f32> = c.targets.iter().filter(|t| t.kind == TargetKind::Accent).map(|t| t.st - t.base).collect();
 		assert_eq!(h.len(), 5);
-		assert!((h[0] - 6.0).abs() < 0.01);
-		assert!((h[1] - 4.8).abs() < 0.01);
-		assert!((h[2] - 3.84).abs() < 0.01);
-		assert!((h[3] - 5.4).abs() < 0.01);
-		assert!((h[4] - 4.32).abs() < 0.01);
+		let restart = ACCENT_ST * PHRASE_ACCENT_RATIO;
+		let want = [ACCENT_ST, ACCENT_ST * DOWNSTEP, ACCENT_ST * DOWNSTEP * DOWNSTEP, restart, restart * DOWNSTEP];
+		for (got, want) in h.iter().zip(want) {
+			assert!((got - want).abs() < 0.01, "accents {:?}, want {:?}", h, want);
+		}
 	}
 
 	#[test]
