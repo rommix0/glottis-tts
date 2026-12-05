@@ -40,7 +40,7 @@ const MIN_HZ: f32 = 70.0;
 const MAX_HZ: f32 = 250.0;
 
 // targets, tuned by ear
-const BASELINE_FALL_ST:     f32 = 2.0;
+const BASELINE_FALL_ST:     f32 = 3.5;
 const PHRASE_RESET_ST:      f32 = 1.0;
 const PHRASE_RESET_MAX_ST:  f32 = 2.0;
 const ACCENT_ST:            f32 = 6.0;
@@ -52,10 +52,11 @@ const ACCENT_FLOOR_ST:      f32 = 2.0;
 const PHRASE_ACCENT_RATIO:  f32 = 0.9;
 const ACCENT_FRAC:          f32 = 0.55;
 const TROUGH_GAP_MS:        f32 = 250.0;
-const FINAL_FALL_ST:        f32 = -4.0;
+const FINAL_FALL_ST:        f32 = -2.5;
 const EXCLAIM_BOOST_ST:     f32 = 2.0;
-const EXCLAIM_RANGE:        f32 = 1.4;		// an exclamation's accents and final fall, widened
-const QUESTION_RISE_ST:     f32 = 8.0;
+const EXCLAIM_RANGE:        f32 = 1.4;		// an exclamation's accents, widened
+const EXCLAIM_FALL:         f32 = 1.64;		// and its final fall
+const QUESTION_RISE_ST:     f32 = 9.5;
 const LOW_ACCENT_ST:        f32 = -1.0;
 const LOW_ACCENT_FRAC:      f32 = 0.3;
 const NUCLEAR_FRAC:         f32 = 0.2;		// the last accent peaks early, so the final fall runs through its vowel
@@ -343,7 +344,7 @@ impl<'a> Layout<'a> {
 			(Boundary::Comma, _)   => CONTINUATION_RISE_ST,
 			(Boundary::Minor, _)   => MINOR_RISE_ST,
 			(_, Kind::YesNo)       => QUESTION_RISE_ST,
-			(_, Kind::Exclamation) => FINAL_FALL_ST * EXCLAIM_RANGE,
+			(_, Kind::Exclamation) => FINAL_FALL_ST * EXCLAIM_FALL,
 			_                      => FINAL_FALL_ST,
 		};
 		self.push(last_v, 1.0, be + end_st, be, TargetKind::End);
@@ -623,7 +624,7 @@ mod tests {
 		let t = c.targets.iter().find(|t| t.kind == TargetKind::End && t.seg == end).unwrap();
 		assert!((t.st - (t.base + CONTINUATION_RISE_ST)).abs() < 0.01);
 		assert!((t.base - (0.0 - BASELINE_FALL_ST)).abs() < 0.01);
-		assert!((st(c.hz_at(end, 1.0)) - 1.0).abs() < 0.5);
+		assert!((st(c.hz_at(end, 1.0)) - (CONTINUATION_RISE_ST - BASELINE_FALL_ST)).abs() < 0.5);
 	}
 
 	#[test]
@@ -727,7 +728,7 @@ mod tests {
 		assert!(rise(&ce, TargetKind::Accent) > rise(&cs, TargetKind::Accent) + 1.0);
 		assert!(rise(&ce, TargetKind::End) < rise(&cs, TargetKind::End) - 1.0);
 		assert!((rise(&ce, TargetKind::Accent) - EXCLAIM_RANGE * rise(&cs, TargetKind::Accent)).abs() < 0.01);
-		assert!((rise(&ce, TargetKind::End) - EXCLAIM_RANGE * rise(&cs, TargetKind::End)).abs() < 0.01);
+		assert!((rise(&ce, TargetKind::End) - EXCLAIM_FALL * rise(&cs, TargetKind::End)).abs() < 0.01);
 	}
 
 	#[test]
