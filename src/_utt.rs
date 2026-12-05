@@ -245,11 +245,12 @@ impl Utterance {
 			let text = self.words[j].text.to_lowercase();
 			let prev = self.words[j - 1].text.to_lowercase();
 			if NUMBER_WORDS.contains(&prev.as_str()) { continue; }
-			let score = if BREAK_BEFORE.contains(&text.as_str()) {
+			let score = if BREAK_BEFORE.contains(&text.as_str()) && !self.joins_modified_words(j) {
 				3.0
-			} else if PREPOSITIONS.contains(&text.as_str()) && !prev.ends_with("ed")
+			} else if PREPOSITIONS.contains(&text.as_str()) && !prev.ends_with("ed") && !prev.ends_with("ly")
 				&& !PREPOSITION_VERBS.contains(&prev.as_str()) {
-				// not after a verb that takes the preposition ("carried | on", "believe | in")
+				// not after a verb that takes the preposition ("carried | on", "believe | in"),
+				// nor after an adverb ("depends considerably | upon", "is currently | on")
 				2.0
 			} else {
 				continue
@@ -261,6 +262,13 @@ impl Utterance {
 		let mut out = self.pieces(words.start..j, Boundary::Minor);
 		out.extend(self.pieces(j..words.end, end));
 		out
+	}
+	// "and" or "or" at word j joins two words after a modifier, likely two adjectives:
+	// "a very resilient | and deadly", "a thoroughly handsome | and enjoyable"
+	fn joins_modified_words(&self, j: usize) -> bool {
+		if j < 2 || !matches!(self.words[j].text.to_lowercase().as_str(), "and" | "or") { return false; }
+		let modifier = self.words[j - 2].text.to_lowercase();
+		modifier == "very" || modifier.ends_with("ly")
 	}
 	fn flap(&mut self) {
 		// flap a t or d after a vowel or r when an unstressed vowel follows in its word ("city", "rider"),
@@ -540,6 +548,23 @@ mod tests {
 		let mut words = vec![c; 16];
 		words.insert(8, f("and"));
 		assert_eq!(sentence(&words).phrases.len(), 2);
+	}
+
+	#[test]
+	fn no_break_after_an_adverb_or_between_two_modified_words() {
+		// "is currently | on", "a very resilient | and deadly", "a thoroughly handsome | or enjoyable"
+		let (c, f) = ((false, "w"), |t| (true, t));
+		let cw = |t| (false, t);
+		let runs = [
+			vec![cw("currently"), f("on")],
+			vec![cw("very"), cw("resilient"), f("and")],
+			vec![cw("thoroughly"), cw("handsome"), f("or")],
+		];
+		for run in runs {
+			let mut words = vec![c; 15];
+			words.splice(6..6, run.iter().copied());
+			assert_eq!(sentence(&words).phrases.len(), 1, "a break in {:?}", run);
+		}
 	}
 
 	#[test]
