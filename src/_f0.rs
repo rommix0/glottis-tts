@@ -45,6 +45,9 @@ const PHRASE_RESET_ST:      f32 = 1.0;
 const PHRASE_RESET_MAX_ST:  f32 = 2.0;
 const ACCENT_ST:            f32 = 6.0;
 const DOWNSTEP:             f32 = 0.8;
+// each syllable between two accents past one steps the later one down this much more, fewer steps it less
+const GAP_STEP:             f32 = 0.1;
+const GAP_MAX_SYLLABLES:    usize = 3;
 const ACCENT_FLOOR_ST:      f32 = 2.0;
 const PHRASE_ACCENT_RATIO:  f32 = 0.9;
 const ACCENT_FRAC:          f32 = 0.55;
@@ -348,19 +351,29 @@ impl<'a> Layout<'a> {
 
 	// how long phrase k is, from 0 (LONG_PHRASE_FROM syllables or fewer) to 1 (LONG_PHRASE_SPAN more or longer)
 	fn length_share(&self, k: usize) -> f32 {
-		let syllables = self.phrase_segs(k).filter(|&i| is_vowel(self.phone(i)) && !matches!(self.phone(i), AXP | IXP));
+		let syllables = self.phrase_segs(k).filter(|&i| self.is_syllable(i));
 		((syllables.count() as f32 - LONG_PHRASE_FROM) / LONG_PHRASE_SPAN).clamp(0.0, 1.0)
+	}
+
+	fn is_syllable(&self, i: usize) -> bool {
+		is_vowel(self.phone(i)) && !matches!(self.phone(i), AXP | IXP)
+	}
+
+	// downstep from the accent on vowel prev to the one on vowel n
+	fn downstep(&self, prev: usize, n: usize) -> f32 {
+		let gap = (prev + 1..n).filter(|&i| self.is_syllable(i)).count().min(GAP_MAX_SYLLABLES);
+		DOWNSTEP - GAP_STEP * (gap as f32 - 1.0)
 	}
 
 	fn place_accents(&mut self, k: usize, first_height: f32, last_accent_seg: Option<usize>) {
 		let utt = self.utt;
 		let last_phrase = utt.phrases.len() - 1;
 		let mut h = first_height;
-		let mut n_acc = 0;
 		let mut prev_peak: Option<(usize, f32, f32)> = None;
 		for n in utt.accented_vowels(k) {
-			if n_acc > 0 { h = (h * DOWNSTEP).max(ACCENT_FLOOR_ST); }
-			n_acc += 1;
+			if let Some(prev) = prev_peak {
+				h = (h * self.downstep(prev.0, n)).max(ACCENT_FLOOR_ST);
+			}
 			let is_last = Some(n) == last_accent_seg && k == last_phrase;
 			let (frac, kind) = match (is_last, utt.kind) {
 				(true, Kind::YesNo) => (LOW_ACCENT_FRAC, TargetKind::Low),
@@ -626,6 +639,23 @@ mod tests {
 	}
 
 	#[test]
+	fn accents_further_apart_step_down_more() {
+		// second accent over the first, with n unstressed syllables between them
+		let step = |n: usize| {
+			let mut words = vec![BAA];
+			words.extend(core::iter::repeat_n(IT, n));
+			words.push(DEE);
+			let (_, c) = utt(&words, &[(n + 1, PERIOD)], "w");
+			let h: Vec<f32> = c.targets.iter().filter(|t| t.kind == TargetKind::Accent).map(|t| t.st - t.base).collect();
+			h[1] / h[0]
+		};
+		assert!((step(1) - DOWNSTEP).abs() < 0.01);
+		assert!((step(0) - (DOWNSTEP + GAP_STEP)).abs() < 0.01);
+		assert!((step(3) - (DOWNSTEP - 2.0 * GAP_STEP)).abs() < 0.01);
+		assert!((step(5) - step(3)).abs() < 0.01);
+	}
+
+	#[test]
 	fn downstep_floor() {
 		// 13 syllables, one phrase
 		let (_, c) = utt(&[BAA, IT, DEE, IT, GO, IT, MA, IT, NEE, IT, BAA, IT, DEE], &[(12, PERIOD)], "w");
@@ -751,9 +781,12 @@ mod tests {
 
 	#[test]
 	fn exclamation_boosts_last_accent() {
-		let (_, c) = utt(&[BAA, DEE], &[(1, BANG)], "w");
-		let h: Vec<f32> = c.targets.iter().filter(|t| t.kind == TargetKind::Accent).map(|t| t.st - t.base).collect();
-		assert!((h[1] - (4.8 + EXCLAIM_BOOST_ST) * EXCLAIM_RANGE).abs() < 0.01);
+		let heights = |end| {
+			let (_, c) = utt(&[BAA, DEE], &[(1, end)], "w");
+			c.targets.iter().filter(|t| t.kind == TargetKind::Accent).map(|t| t.st - t.base).collect::<Vec<f32>>()
+		};
+		let (said, exclaimed) = (heights(PERIOD), heights(BANG));
+		assert!((exclaimed[1] - (said[1] + EXCLAIM_BOOST_ST) * EXCLAIM_RANGE).abs() < 0.01);
 	}
 
 	#[test]
