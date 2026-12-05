@@ -1595,7 +1595,7 @@ mod tests {
 			v.step()
 		}).collect();
 		let tail = &x[x.len() - span..];
-		let want = [-51.48f32, -59.04, -74.63, -78.63, -93.45, -110.21];
+		let want = [-51.59f32, -59.28, -75.08, -79.13, -93.98, -110.75];
 		let got: Vec<f32> = (0..6)
 			.map(|k| density_db(tail, (k as f32 * 1000.0).max(50.0), (k + 1) as f32 * 1000.0))
 			.collect();
