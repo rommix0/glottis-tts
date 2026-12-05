@@ -77,4 +77,5 @@ Code is read far more often than it is written. Write it so a person can follow 
 
 ## Other Rules
 
-- keep bandwidths from going below 70 hz to prevent ringing. if they do go below, clamp it to 70 hz.
+- keep the cascade's F1 and F2 bandwidths from going below 60 hz (`CASC_MIN_BW`) to prevent ringing, and every other
+  formant's from going below 40 hz (`MIN_BW`). if they do go below, clamp them to those floors.
