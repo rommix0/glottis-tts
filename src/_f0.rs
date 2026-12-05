@@ -193,6 +193,22 @@ impl Contour {
 		self.bumps[k..].iter().take_while(|b| b.seg == seg).map(|b| b.shape.at(b.age0 + frac * b.dur)).sum()
 	}
 
+	// the contour's slope at target i (st per ms): it keeps moving through a target on the way up or down,
+	// and is level at a peak, a dip, a phrase's start and end, and wherever it holds
+	fn slope(&self, i: usize) -> f32 {
+		let t = &self.targets;
+		if i == 0 || i + 1 >= t.len() || t[i - 1].kind == TargetKind::End || t[i].kind == TargetKind::End {
+			return 0.0;
+		}
+		let (h0, h1) = (t[i].time - t[i - 1].time, t[i + 1].time - t[i].time);
+		if h0 <= 0.0 || h1 <= 0.0 { return 0.0; }
+		let (d0, d1) = ((t[i].st - t[i - 1].st) / h0, (t[i + 1].st - t[i].st) / h1);
+		if d0 * d1 <= 0.0 { return 0.0; }
+		// weighted harmonic mean of the two sides: never overshoots either neighbour
+		let (w0, w1) = (2.0 * h1 + h0, h1 + 2.0 * h0);
+		(w0 + w1) / (w0 / d0 + w1 / d1)
+	}
+
 	pub fn hz_at(&mut self, seg: usize, frac: f32) -> f32 {
 		// order by segment first, so the end of one segment comes before the start of the next
 		let j = find(&self.targets, &mut self.target_hint, |t| (t.seg, t.frac) <= (seg, frac));
@@ -212,7 +228,12 @@ impl Contour {
 							((start + frac * dur - a.time) / (b.time - a.time)).clamp(0.0, 1.0),
 						_ => 1.0,
 					};
-					a.st + (b.st - a.st) * (1.0 - libm::cosf(PI * x)) / 2.0
+					let h = b.time - a.time;
+					let (ma, mb) = (self.slope(j - 1) * h, self.slope(j) * h);
+					// cubic hermite from a to b, x in 0..1
+					let (x2, x3) = (x * x, x * x * x);
+					a.st * (2.0 * x3 - 3.0 * x2 + 1.0) + ma * (x3 - 2.0 * x2 + x)
+						+ b.st * (3.0 * x2 - 2.0 * x3) + mb * (x3 - x2)
 				}
 			},
 		};
@@ -525,6 +546,30 @@ mod tests {
 		let frac = 1.0 - (t - mid) / u.segs[i].dur_ms;
 		let got = st(c.hz_at(i, frac)) - c.bump_at(i, frac);
 		assert!((got - half).abs() < 0.05, "{} st halfway in time, want {}", got, half);
+	}
+
+	// a contour with a target at the start of each 100 ms segment, heights in st
+	fn even_targets(heights: &[f32]) -> Contour {
+		let mut c = Contour::new();
+		for (i, &st) in heights.iter().enumerate() {
+			let time = 100.0 * i as f32;
+			c.targets.push(Target { seg: i, frac: 0.0, st, base: 0.0, kind: TargetKind::Accent, time });
+			c.starts.push((i, time, 100.0));
+		}
+		c
+	}
+
+	#[test]
+	fn pitch_keeps_moving_through_a_target_on_a_fall_and_levels_at_a_peak() {
+		// st lost over the 5 ms before segment 1's target
+		let drop = |heights: &[f32]| {
+			let mut c = even_targets(heights);
+			st(c.hz_at(0, 0.95)) - st(c.hz_at(1, 0.0))
+		};
+		let falling = drop(&[6.0, 3.0, 0.0]);
+		assert!(falling > 0.1, "falls only {} st into the middle target", falling);
+		let peak = drop(&[0.0, 6.0, 0.0]).abs();
+		assert!(peak < 0.05, "moves {} st into a peak", peak);
 	}
 
 	// b 'aa, d 'iy, g 'ow, m 'aa, n 'iy
