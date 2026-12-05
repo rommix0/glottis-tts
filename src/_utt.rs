@@ -60,6 +60,7 @@ pub struct Seg {
 	pub dur_ms: f32,				// set by the duration rules
 	pub rules:  Vec<&'static str>,	// duration rules that fired (for --trace)
 	pub glide:  bool,				// a w or y put between two vowels
+	pub note:   Option<f32>,		// a note given in [[ph]]: the pitch input, semitones from REF_HZ
 }
 pub struct Syl {
 	pub segs:    Range<usize>,
@@ -201,12 +202,12 @@ impl Utterance {
 				.map(|x| x.phone);
 			if is_vowel(p) && let Some(g) = prev.and_then(offglide) {
 				self.segs.push(Seg {
-					phone: g, stress: 0, word: w, syl: 0, dur_ms: 0.0, rules: Vec::new(), glide: true,
+					phone: g, stress: 0, word: w, syl: 0, dur_ms: 0.0, rules: Vec::new(), glide: true, note: None,
 				});
 			}
 			self.segs.push(Seg {
 				phone: p, stress: if is_vowel(p) { s } else { 0 }, word: w, syl: 0, dur_ms: 0.0,
-				rules: Vec::new(), glide: false,
+				rules: Vec::new(), glide: false, note: None,
 			});
 			self.words[w].segs.end = self.segs.len();
 		}

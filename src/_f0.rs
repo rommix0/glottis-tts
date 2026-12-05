@@ -34,10 +34,15 @@ use crate::_utt::{Utterance, Kind, Boundary, is_vowel, is_voiced, is_obstruent, 
 use crate::_phone::*;
 use core::f32::consts::PI;
 use alloc::vec::Vec;
+use core::ops::Range;
+use crate::_sing::{glide_ms, GLIDE_MAX_MS};
 
 pub const REF_HZ: f32 = 110.0;
 const MIN_HZ: f32 = 70.0;
 const MAX_HZ: f32 = 250.0;
+// a note given in [[ph]] may go past the speech range
+const NOTE_MIN_HZ: f32 = 30.0;
+const NOTE_MAX_HZ: f32 = 1000.0;
 
 // targets, tuned by ear
 const BASELINE_FALL_ST:     f32 = 3.5;
@@ -86,7 +91,7 @@ const LONG_PHRASE_MAX_ST:   f32 = 1.5;
 const LONG_PHRASE_FALL_ST:  f32 = 1.0;
 
 #[derive(Debug, PartialEq)]
-pub enum TargetKind { Start, Accent, Low, Trough, End }
+pub enum TargetKind { Start, Accent, Low, Trough, End, Note }
 
 #[derive(Debug)]
 pub struct Target {
@@ -173,6 +178,7 @@ impl Contour {
 		self.drop_old(stream[0]);
 		let mut lay = Layout::new(utt, stream, self.clock, self.accent_max_ms);
 		lay.place_phrases();
+		lay.place_notes();
 		let kept = merge_close(core::mem::take(&mut lay.placed));
 		// time order is stream order, and a later utterance has later stream indices, so targets and starts stay sorted
 		self.targets.extend(kept.into_iter().map(|(_, _, tg)| tg));
@@ -247,8 +253,27 @@ impl Contour {
 				}
 			},
 		};
-		(REF_HZ * libm::exp2f((st + self.bump_at(seg, frac)) / 12.0)).clamp(MIN_HZ, MAX_HZ)
+		// a note on either side, the sung segments and the release after them among them, may leave the speech range
+		let is_note = |k: usize| self.targets.get(k).is_some_and(|t| t.kind == TargetKind::Note);
+		let sung = is_note(j) || (j > 0 && is_note(j - 1));
+		let (lo, hi) = if sung { (NOTE_MIN_HZ, NOTE_MAX_HZ) } else { (MIN_HZ, MAX_HZ) };
+		(REF_HZ * libm::exp2f((st + self.bump_at(seg, frac)) / 12.0)).clamp(lo, hi)
 	}
+}
+
+// the note each segment is sung on: in a word given notes, a phone without one
+// takes the note before it, or the word's first note if none comes before
+fn sung_notes(utt: &Utterance) -> Vec<Option<f32>> {
+	let mut notes: Vec<Option<f32>> = utt.segs.iter().map(|s| s.note).collect();
+	for w in &utt.words {
+		let Some(first) = notes[w.segs.clone()].iter().find_map(|&n| n) else { continue };
+		let mut carried = first;
+		for n in &mut notes[w.segs.clone()] {
+			carried = n.unwrap_or(carried);
+			*n = Some(carried);
+		}
+	}
+	notes
 }
 
 // merge targets closer than MERGE_MS, keeping the later one
@@ -274,6 +299,7 @@ struct Layout<'a> {
 	placed: Vec<(usize, f32, Target)>,	// (phrase, time, target)
 	bumps:  Vec<Bump>,
 	accent_max_ms: f32,					// an accent peaks no later than this into its vowel
+	notes:  Vec<Option<f32>>,			// the note each segment is sung on, if any
 }
 
 impl<'a> Layout<'a> {
@@ -286,7 +312,7 @@ impl<'a> Layout<'a> {
 			acc += s.dur_ms;
 		}
 		t0.push(acc);
-		Layout { utt, stream, t0, clock, placed: Vec::new(), bumps: Vec::new(), accent_max_ms }
+		Layout { utt, stream, t0, clock, placed: Vec::new(), bumps: Vec::new(), accent_max_ms, notes: sung_notes(utt) }
 	}
 
 	fn time(&self, i: usize, frac: f32) -> f32 { self.t0[i] + frac * self.utt.segs[i].dur_ms }
@@ -311,6 +337,74 @@ impl<'a> Layout<'a> {
 		let (ts, te) = (self.t0[segs.start], self.t0[segs.end]);
 		let fall = BASELINE_FALL_ST + LONG_PHRASE_FALL_ST * self.length_share(k);
 		b0 - fall * if te > ts { (t - ts) / (te - ts) } else { 0.0 }
+	}
+
+	// a run of segments sung on one note holds it in place of the rules' targets, and glides into the
+	// next note right after it as the singer does. the glide lands where the run's voicing ends,
+	// so it is heard: in a voiceless consonant closing the run it would be a jump
+	fn place_notes(&mut self) {
+		let runs = self.note_runs();
+		self.clear_around_notes(&runs);
+		for (k, &(ref run, st)) in runs.iter().enumerate() {
+			let start = self.t0[run.start];
+			self.push_note(run.clone(), start, st);
+			match runs.get(k + 1) {
+				Some(&(ref next, next_st)) if self.joined(run, next) => {
+					let last_voiced = run.clone().rfind(|&i| is_voiced(self.utt.segs[i].phone));
+					let land = last_voiced.map_or(self.t0[run.end], |i| self.t0[i + 1]);
+					self.push_note(run.clone(), land - glide_ms(next_st - st, land - start), st);
+					self.push_note(run.clone(), land, next_st);
+				},
+				_ => self.push_note(run.clone(), self.t0[run.end], st),
+			}
+		}
+	}
+
+	// clear the rules' targets off sung segments, and off speech within a glide of them in their phrase:
+	// speech is often far from the note, so the contour takes the longest glide into and out of it
+	fn clear_around_notes(&mut self, runs: &[(Range<usize>, f32)]) {
+		let mut near: Vec<(usize, f32, f32)> = Vec::new();		// (phrase, from, to) in utterance time
+		for (k, (run, _)) in runs.iter().enumerate() {
+			let phrase = self.utt.phrase_of_seg(run.start);
+			if k == 0 || !self.joined(&runs[k - 1].0, run) {
+				near.push((phrase, self.t0[run.start] - GLIDE_MAX_MS, self.t0[run.start]));
+			}
+			if runs.get(k + 1).is_none_or(|next| !self.joined(run, &next.0)) {
+				near.push((phrase, self.t0[run.end], self.t0[run.end] + GLIDE_MAX_MS));
+			}
+		}
+		let (stream, notes) = (self.stream, &self.notes);
+		self.placed.retain(|&(phrase, time, ref t)| {
+			let sung = stream.binary_search(&t.seg).is_ok_and(|i| notes[i].is_some());
+			!sung && !near.iter().any(|&(p, from, to)| p == phrase && from < time && time < to)
+		});
+	}
+
+	// whether one run of notes goes straight on into the next, in the same phrase
+	fn joined(&self, run: &Range<usize>, next: &Range<usize>) -> bool {
+		next.start == run.end && self.utt.phrase_of_seg(next.start) == self.utt.phrase_of_seg(run.start)
+	}
+
+	// the runs of segments sung on one note in a phrase, with their note
+	fn note_runs(&self) -> Vec<(Range<usize>, f32)> {
+		let mut runs: Vec<(Range<usize>, f32)> = Vec::new();
+		for (i, note) in self.notes.iter().enumerate() {
+			let Some(st) = *note else { continue };
+			if let Some((run, last)) = runs.last_mut() && *last == st && self.joined(run, &(i..i + 1)) {
+				run.end = i + 1;
+				continue;
+			}
+			runs.push((i..i + 1, st));
+		}
+		runs
+	}
+
+	// a note target at utterance time t, in the segment of segs it falls in
+	fn push_note(&mut self, segs: Range<usize>, t: f32, st: f32) {
+		let i = segs.clone().rfind(|&i| self.t0[i] <= t).unwrap_or(segs.start);
+		let ms = self.utt.segs[i].dur_ms;
+		let frac = if ms > 0.0 { ((t - self.t0[i]) / ms).clamp(0.0, 1.0) } else { 0.0 };
+		self.push(i, frac, st, st, TargetKind::Note);
 	}
 
 	fn place_phrases(&mut self) {
@@ -440,6 +534,9 @@ impl<'a> Layout<'a> {
 				self.draw(i..i + 1, self.t0[i], Shape::Hump { st: HIGH_VOWEL_ST, ms: s.dur_ms });
 			}
 		}
+		// a sung segment holds its note
+		let (stream, notes) = (self.stream, &self.notes);
+		self.bumps.retain(|b| stream.binary_search(&b.seg).map_or(true, |i| notes[i].is_none()));
 		self.bumps.sort_by_key(|b| b.seg);
 	}
 

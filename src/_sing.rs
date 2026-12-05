@@ -65,7 +65,7 @@ const SAMPLES_PER_MS:      f64 = m_sr as f64 / 1000.0;
 // pitch, tuned by ear
 const GLIDE_MS:         f32 = 60.0;			// a glide into the next note, plus GLIDE_MS_PER_ST a semitone
 const GLIDE_MS_PER_ST:  f32 = 8.0;
-const GLIDE_MAX_MS:     f32 = 160.0;
+pub(crate) const GLIDE_MAX_MS: f32 = 160.0;
 const GLIDE_MAX_SHARE:  f32 = 0.4;			// of the note it leaves
 const BEND_SHARE:       f32 = 0.15;			// the dip before a glide and the overshoot after it, of the interval
 const BEND_MAX_ST:      f32 = 0.5;
@@ -285,7 +285,8 @@ fn bump(x: f32) -> f32 {
 	s * s
 }
 
-fn glide_ms(interval: f32, note_ms: f32) -> f32 {
+// how long a glide into the next note takes, interval in semitones, out of a note this long
+pub(crate) fn glide_ms(interval: f32, note_ms: f32) -> f32 {
 	(GLIDE_MS + GLIDE_MS_PER_ST * interval.abs()).min(GLIDE_MAX_MS).min(GLIDE_MAX_SHARE * note_ms)
 }
 
@@ -298,10 +299,10 @@ fn fall(left: f32, note_ms: f32) -> f32 {
 	FALL_ST * ms / FALL_MS * ease(1.0 - left / ms)
 }
 
-fn key_hz(key: f32) -> f32 { 440.0 * libm::exp2f((key - 69.0) / 12.0) }
+pub(crate) fn key_hz(key: f32) -> f32 { 440.0 * libm::exp2f((key - 69.0) / 12.0) }
 
 // the pitch to give the synthesizer so the voice's pitch scaling lands on hz
-fn voice_input_hz(hz: f32, v: &Voice) -> f32 {
+pub(crate) fn voice_input_hz(hz: f32, v: &Voice) -> f32 {
 	REF_HZ * libm::powf(hz / (REF_HZ * v.f0 / 100.0), 100.0 / v.range)
 }
 
@@ -371,7 +372,9 @@ fn rap_utterance(spans: &[Span], first_seg: usize) -> (Utterance, Vec<usize>) {
 			if matches!(p.phone, AXP | IXP) { continue; }
 			let dur_ms = if i == syl.nucleus { span.ms } else { p.ms };
 			let s = utt.syls.len();
-			utt.segs.push(Seg { phone: p.phone, stress: p.stress, word: w, syl: s, dur_ms, rules: Vec::new(), glide: false });
+			utt.segs.push(Seg {
+				phone: p.phone, stress: p.stress, word: w, syl: s, dur_ms, rules: Vec::new(), glide: false, note: None,
+			});
 			stream.push(seg - 1);
 		}
 		let nucleus = Some(first + syl.nucleus).filter(|&n| is_vowel(utt.segs[n].phone));

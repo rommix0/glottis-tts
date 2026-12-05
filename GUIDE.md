@@ -104,9 +104,13 @@ words, timing and vowels.
       [[f1 110]] to [[f4 90]] a formant (f4: F4 and up) at this percent of
                               the table voice's, 50 to 200
       [[spell NASA]]          letters and digits one by one
+      [[ph hh ax0 l ow1]]     words in phones, a stress digit on vowels,
+                              "/" between words, "_" a pause
 
-    A command that can't be read is left out (trace reports it); \[[ writes
-    a [[ that starts none.
+    In [[ph]] a phone may take <ms>, <ms,key> or <,key>: its length, and a
+    MIDI key (60 is middle C) it is sung on:
+    [[ph hh<60,67> ae1<350,67> p<50,67> iy0<300,67>]]. A command that can't be
+    read is left out (trace reports it); \[[ writes a [[ that starts none.
 
 ## 5. FLOAT SAMPLES AND TIMING (LIP SYNC)
 Speaker::speak with your own SpeechSink gives more than 16-bit samples: each

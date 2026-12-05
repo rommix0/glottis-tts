@@ -45,7 +45,7 @@ use alloc::{format, string::String, vec, vec::Vec};
 use core::{fmt::Write, future::Future};
 use _utils::cbuf;
 use _dread::{dictreader, END_OF_PHONES};
-use _utt::{Utterance, Seg};
+use _utt::{Utterance, Boundary, Seg};
 use _phone::*;
 use _markup::Command;
 use _vtm::{Voice, VOICES};
@@ -125,8 +125,24 @@ fn release_phone(last_phone: u8) -> u8 {
 // token for a single phone, fully stressed if a vowel
 pub fn phone_token(p: u8) -> Option<u8> {
 	if p == SIL { return None; }
+	stressed_token(p, 2)
+}
+
+// a [[pause]]'s length, or a comma's for a pause given none
+fn given_pause(ms: Option<f32>, rate: f32) -> f32 {
+	ms.unwrap_or_else(|| _dur::pause_after(Boundary::Comma, rate))
+}
+
+// a MIDI key as the contour's pitch input (semitones from REF_HZ), for the voice's pitch scaling to land on it
+fn note_st(key: f32, v: &Voice) -> f32 {
+	12.0 * libm::log2f(_sing::voice_input_hz(_sing::key_hz(key), v) / _f0::REF_HZ)
+}
+
+// token for a single phone at a stress (0, 1 primary, 2 secondary); a vowel the tokens
+// lack at that stress gets its nearest one ("ax1" is ax)
+pub fn stressed_token(p: u8, stress: u8) -> Option<u8> {
 	(0..=255u8).filter(|&t| matches!(_utils::PHNIDToPhoneme(t), (a, 0, _, _) if a == p))
-		.max_by_key(|&t| _utils::PHNIDToPhoneme(t).2)
+		.min_by_key(|&t| _utils::PHNIDToPhoneme(t).2.abs_diff(stress))
 }
 
 // undo letters stretched for effect: 3+ of a vowel becomes 1 ("nooooo"), of a consonant becomes 2 ("shhhhh")
@@ -272,6 +288,7 @@ impl Speaker {
 		let mut utt = Utterance::build(tokens, texts);
 		self.apply_rates(&mut utt, marks);
 		_dur::assign(&mut utt);
+		self.give_phones(&mut utt, marks);
 
 		if self.trace {
 			Self::trace_words(&utt, out);
@@ -284,7 +301,7 @@ impl Speaker {
 		}
 		for (_, c) in marks.iter().filter(|m| m.0 == 0) {
 			if let Command::Pause(ms) = c {
-				self.play_pause(*ms, out).await?;
+				self.play_pause(given_pause(*ms, self.rate), out).await?;
 			}
 		}
 
@@ -323,6 +340,29 @@ impl Speaker {
 		}
 	}
 
+	// the lengths and notes [[ph]] gives its words, over what the duration rules gave
+	fn give_phones(&self, utt: &mut Utterance, marks: &[(usize, Command)]) {
+		// a note sounds as written in the voice it is sung in
+		let mut voice = self.voice_ahead();
+		for (at, c) in marks {
+			match c {
+				Command::Voice(n) => voice = VOICES[*n],
+				Command::Word(phones) if *at < utt.words.len() => {
+					// the phones as given: not the w or y the front end puts between two vowels
+					let given: Vec<usize> = utt.words[*at].segs.clone().filter(|&i| !utt.segs[i].glide).collect();
+					for (i, p) in given.into_iter().zip(phones) {
+						if let Some(ms) = p.ms {
+							utt.segs[i].dur_ms = ms;
+							utt.segs[i].rules = vec!["given"];
+						}
+						utt.segs[i].note = p.key.map(|k| note_st(k, &voice));
+					}
+				},
+				_ => {},
+			}
+		}
+	}
+
 	// the voice the last command chose, whether it is playing yet or not
 	fn voice_ahead(&self) -> Voice {
 		self.voice_next.or(self.voice_due).unwrap_or_else(|| self.synth.voice())
@@ -353,7 +393,7 @@ impl Speaker {
 			_ => None,
 		});
 		match given {
-			Some(ms) => ms,
+			Some(ms) => given_pause(ms, rate),
 			None => _dur::pause_after(ph.end, rate),
 		}
 	}
@@ -470,8 +510,8 @@ impl Speaker {
 	// read an inline command and place it in the sentence being gathered; a bad one is left out
 	fn place_command<O: SpeechSink>(&self, text: &[u8], draft: &mut Draft, out: &mut O) {
 		let text = String::from_utf8_lossy(text);
-		let c = match _markup::parse(&text) {
-			Ok(c) => c,
+		let commands = match _markup::parse(&text) {
+			Ok(commands) => commands,
 			Err(why) => {
 				if self.trace {
 					out.trace(&format!("COMMAND ignored [[{}]]: {}", text, why));
@@ -479,19 +519,29 @@ impl Speaker {
 				return;
 			},
 		};
-		let at = draft.texts.len();
-		// a pause inside a sentence ends a phrase there
-		if matches!(c, Command::Pause(_)) && at > 0 && draft.tokens.last() != Some(&TOKEN_COMMA) {
-			draft.tokens.push(TOKEN_COMMA);
+		for c in commands {
+			let at = draft.texts.len();
+			match &c {
+				// a pause inside a sentence ends a phrase there
+				Command::Pause(_) if at > 0 && draft.tokens.last() != Some(&TOKEN_COMMA) => {
+					draft.tokens.push(TOKEN_COMMA);
+				},
+				Command::Word(phones) => {
+					draft.tokens.push(TOKEN_CW);
+					draft.texts.push(String::new());
+					draft.tokens.extend(phones.iter().filter_map(|p| stressed_token(p.phone, p.stress)));
+				},
+				_ => {},
+			}
+			draft.marks.push((at, c));
 		}
-		draft.marks.push((at, c));
 	}
 
 	// commands after the last word of the text: a pause plays, the rest hold for what is said next
 	async fn loose_marks<O: SpeechSink>(&mut self, marks: &[(usize, Command)], out: &mut O) -> Result<(), O::Error> {
 		for (_, c) in marks {
 			match c {
-				Command::Pause(ms) => self.play_pause(*ms, out).await?,
+				Command::Pause(ms) => self.play_pause(given_pause(*ms, self.rate), out).await?,
 				Command::Rate(r) => self.rate = *r,
 				_ => {},
 			}
@@ -1241,5 +1291,34 @@ mod tests {
 		let at = changed.segs.iter().position(|&s| s == third).unwrap();
 		assert_eq!(plain.x[..at], changed.x[..at]);
 		assert_ne!(plain.x[at..at + 2000], changed.x[at..at + 2000]);
+	}
+
+	#[test]
+	fn a_note_change_glides_in_the_voicing_before_it() {
+		// the glide from 55 to 57 ends where the aa ends, before the voiceless s, and takes a singer's glide time
+		let t = speak_traced("[[ph aa1<400,55> s<80,55> iy1<400,57>]]");
+		let line = |phone: u8| t.lines.iter().find(|l| l.starts_with(&format!("TRACE {} ", phone))).unwrap();
+		let leave = format!("Note@{:.2}:+10.0", (400.0 - _sing::glide_ms(2.0, 400.0)) / 400.0);
+		assert!(line(AA).contains(&leave), "{}", line(AA));
+		assert!(line(S).contains("Note@0.00:+12.0"), "{}", line(S));
+	}
+
+	#[test]
+	fn the_release_after_a_high_note_stays_on_it() {
+		// G4, above the speech range: the release keeps it, not the speech range's top
+		let t = speak_traced("[[ph aa1<600,67>]]");
+		let (_, seg, _) = traced_segs(&t).into_iter().find(|s| s.0 == AXP).unwrap();
+		let start = t.segs.iter().position(|&s| s == seg).unwrap() as f32 * 1000.0 / m_sr as f32;
+		let hz = pitch_hz(&t.x, start, start + 40.0, 392.0);
+		assert!((hz - 392.0).abs() < 8.0, "{} Hz", hz);
+	}
+
+	#[test]
+	fn a_phone_given_a_key_is_sung_on_it() {
+		let t = speak_traced("[[ph aa1<600,57>]]");
+		let (_, seg, _) = traced_segs(&t).into_iter().find(|s| s.0 == AA).unwrap();
+		let start = t.segs.iter().position(|&s| s == seg).unwrap() as f32 * 1000.0 / m_sr as f32;
+		let hz = pitch_hz(&t.x, start + 200.0, start + 400.0, 220.0);
+		assert!((hz - 220.0).abs() < 2.0, "{} Hz", hz);
 	}
 }
