@@ -107,7 +107,7 @@ fn phone_words<'a>(args: impl Iterator<Item = &'a str>) -> Result<Vec<Command>, 
 		for (k, piece) in arg.split('/').enumerate() {
 			if k > 0 { end_word(&mut word, &mut commands); }
 			if piece.is_empty() { continue; }
-			let (name, (ms, key)) = split_timing(piece)?;
+			let (name, ms, key) = split_timing(piece)?;
 			if name == "_" {
 				if key.is_some() { return Err(String::from("a pause has no key")); }
 				end_word(&mut word, &mut commands);
@@ -126,14 +126,14 @@ fn end_word(word: &mut Vec<Phone>, commands: &mut Vec<Command>) {
 	if !word.is_empty() { commands.push(Command::Word(core::mem::take(word))); }
 }
 
-// "ah1<300,67>" as its name and its (ms, key)
-fn split_timing(piece: &str) -> Result<(&str, (Option<f32>, Option<f32>)), String> {
-	let Some((name, rest)) = piece.split_once('<') else { return Ok((piece, (None, None))) };
+// "ah1<300,67>" as its name, ms and key
+fn split_timing(piece: &str) -> Result<(&str, Option<f32>, Option<f32>), String> {
+	let Some((name, rest)) = piece.split_once('<') else { return Ok((piece, None, None)) };
 	let inner = rest.strip_suffix('>').ok_or(format!("{} has no closing >", piece))?;
 	let (ms, key) = inner.split_once(',').unwrap_or((inner, ""));
 	let ms = if ms.is_empty() { None } else { Some(number(ms, 1.0, MAX_PHONE_MS)?) };
 	let key = if key.is_empty() { None } else { Some(number(key, MIN_KEY, MAX_KEY)?) };
-	Ok((name, (ms, key)))
+	Ok((name, ms, key))
 }
 
 // "ah1" as a phone: its name and a stress digit if a vowel

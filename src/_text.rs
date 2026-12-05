@@ -184,7 +184,10 @@ impl engine {
 			// past the largest scale: digit by digit
 			let mut p = 1u64;
 			while x / p >= 10 { p *= 10; }
-			while p > 0 { self.process_number(x / p % 10, false, false); p /= 10; }
+			while p > 0 {
+				self.process_number(x / p % 10, false, false);
+				p /= 10;
+			}
 		}
 	}
 	fn ntw(&mut self, zero_oh: bool, is_ordinal: bool) {
@@ -232,10 +235,16 @@ impl engine {
 		let start = buf.getcurs();
 		buf.recede();
 		while buf.read() == b' ' { buf.recede(); }
-		for _ in 0..32 { if !buf.read().is_ascii_alphabetic() { break; } buf.recede(); }
+		for _ in 0..32 {
+			if !buf.read().is_ascii_alphabetic() { break; }
+			buf.recede();
+		}
 		while buf.read() == b' ' { buf.recede(); }
 		let mut n = 0;
-		while buf.read().is_ascii_digit() && n < 5 { n += 1; buf.recede(); }
+		while buf.read().is_ascii_digit() && n < 5 {
+			n += 1;
+			buf.recede();
+		}
 		let found = n == 4 && !buf.read().is_ascii_alphanumeric();
 		buf.setcurs(start);
 		found
@@ -290,7 +299,10 @@ impl engine {
 		let mut frac = Vec::new();
 		if at(k) == b'.' && at(k + 1).is_ascii_digit() {
 			k += 1;
-			while at(k).is_ascii_digit() { frac.push(at(k) - b'0'); k += 1; }
+			while at(k).is_ascii_digit() {
+				frac.push(at(k) - b'0');
+				k += 1;
+			}
 		}
 		(frac, k)
 	}
@@ -403,7 +415,12 @@ impl engine {
 			let mut k = from;
 			while is_space(at(k)) { k += 1; }
 			let mut w = String::new();
-			if k > from { while at(k).is_ascii_alphabetic() { w.push(at(k).to_ascii_lowercase() as char); k += 1; } }
+			if k > from {
+				while at(k).is_ascii_alphabetic() {
+					w.push(at(k).to_ascii_lowercase() as char);
+					k += 1;
+				}
+			}
 			(w, k)
 		};
 		let plural = |w: &str| PLURAL.contains(&w) || (w.len() >= 3 && w.ends_with('s')
@@ -446,7 +463,10 @@ impl engine {
 				if at(r).is_ascii_alphabetic() {
 					let mut w = String::from("'");
 					let mut k = r;
-					while at(k).is_ascii_alphabetic() { w.push(at(k).to_ascii_lowercase() as char); k += 1; }
+					while at(k).is_ascii_alphabetic() {
+						w.push(at(k).to_ascii_lowercase() as char);
+						k += 1;
+					}
 					if Self::is_word(&w) {
 						self.say(&w);
 						consume(buf, k);
@@ -482,10 +502,20 @@ impl engine {
 			let (mut k, mut marks, mut asks, mut double_mark) = (0, 0, false, false);
 			loop {
 				match (at(k), at(k + 1), at(k + 2)) {
-					(b'?', _, _) => { k += 1; asks = true; },
-					(b'!', _, _) => { k += 1; },
-					(0xE2, 0x80, 0xBC) => { k += 3; double_mark = true; },
-					(0xE2, 0x80, 0xBD) | (0xE2, 0x81, 0x87..=0x89) => { k += 3; asks = true; double_mark = true; },
+					(b'?', _, _) => {
+						k += 1;
+						asks = true;
+					},
+					(b'!', _, _) => k += 1,
+					(0xE2, 0x80, 0xBC) => {
+						k += 3;
+						double_mark = true;
+					},
+					(0xE2, 0x80, 0xBD) | (0xE2, 0x81, 0x87..=0x89) => {
+						k += 3;
+						asks = true;
+						double_mark = true;
+					},
 					_ => break,
 				}
 				marks += 1;
@@ -1066,7 +1096,10 @@ impl engine {
 			("ýÿ", "y"), ("ß", "ss"), ("Æ", "AE"), ("æ", "ae"), ("Œ", "OE"), ("œ", "oe")];
 		let start = buf.getcurs();
 		let mut text = Vec::new();
-		while buf.is_not_empty() { text.push(buf.read()); buf.advance(); }
+		while buf.is_not_empty() {
+			text.push(buf.read());
+			buf.advance();
+		}
 		buf.setcurs(start);
 		let Ok(s) = core::str::from_utf8(&text) else { return };
 		if s.is_ascii() { return; }
@@ -1967,7 +2000,10 @@ let mut t5;
 				buf.setcurs(t3);
 				let zero = buf.read() == b'0';
 				let mut digits = 0;
-				while buf.getcurs() != t4 { digits += buf.read().is_ascii_digit() as usize; buf.advance(); }
+				while buf.getcurs() != t4 {
+					digits += buf.read().is_ascii_digit() as usize;
+					buf.advance();
+				}
 				// (past quadrillions, a sign, "$" or "#" is still read with it)
 				let long = digits >= 19;
 				if t1 == t3 && t4 == t5 && ((zero && digits > 1) || long) {
@@ -2003,7 +2039,10 @@ let mut t5;
 						let was = value(&b[i..]);
 						buf.setcurs(t3);
 						let mut now = Vec::new();
-						while buf.getcurs() < t4 { now.push(buf.read()); buf.advance(); }
+						while buf.getcurs() < t4 {
+							now.push(buf.read());
+							buf.advance();
+						}
 						buf.setcurs(t1);
 						let score = whole && value(&now) <= was;
 						self.scratch_pad.write_text(if score { " to " } else { " through " });
@@ -2151,7 +2190,10 @@ let mut t5;
 				let c = Self::prev_byte(buf);
 				if dot { buf.advance(); }
 				self.say_letter(c);
-				if dot { let initial = Self::initial(buf); self.end_after_period(buf, !initial); }
+				if dot {
+					let initial = Self::initial(buf);
+					self.end_after_period(buf, !initial);
+				}
 				break;
 			}
                 }

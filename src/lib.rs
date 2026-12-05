@@ -594,7 +594,10 @@ impl Speaker {
 		let mut run: Vec<u8> = Vec::new();
 		for b in word_text.bytes().chain([0u8]) {
 			let code = _lts::letter_code(b);
-			if code != 0 { run.push(code); continue; }
+			if code != 0 {
+				run.push(code);
+				continue;
+			}
 
 			// a run of letters ends: say it, then the punctuation that ended it
 			if !run.is_empty() {

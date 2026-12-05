@@ -135,7 +135,10 @@ fn rule_factor(utt: &Utterance, i: usize, accented: bool) -> (f32, Vec<&'static 
 	let same_word = |j: usize| j < utt.segs.len() && utt.segs[j].word == w;
 	let mut factor: f32 = 1.0;
 	let mut rules: Vec<&'static str> = Vec::new();
-	let mut apply = |name: &'static str, x: f32| { factor *= x; rules.push(name); };
+	let mut apply = |name: &'static str, x: f32| {
+		factor *= x;
+		rules.push(name);
+	};
 
 	// phrase-final lengthening: the nucleus and coda of the last syllable of a phrase
 	if utt.is_last_syl_of_phrase(syl) {

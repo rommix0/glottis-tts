@@ -235,7 +235,9 @@ fn play(wav: &[u8]) -> Result<(), String> {
 	const SND_MEMORY: u32 = 0x0004;	// the sound is the WAV in memory, not a file name
 	// without SND_ASYNC the call returns once the sound has played
 	let played = unsafe { PlaySoundW(wav.as_ptr().cast(), std::ptr::null_mut(), SND_MEMORY | SND_NODEFAULT) };
-	if played == 0 { return Err("can't play on the output device; use --wav FILE to save the speech".to_string()); }
+	if played == 0 {
+		return Err("can't play on the output device; use --wav FILE to save the speech".to_string());
+	}
 	Ok(())
 }
 

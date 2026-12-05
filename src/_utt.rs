@@ -311,7 +311,10 @@ impl Utterance {
 		// split the last word into syllables once it has all its phones.
 		// drop a word boundary with no phones after it
 		let Some(w) = self.words.len().checked_sub(1) else { return; };
-		if self.words[w].segs.is_empty() { self.words.pop(); return; }
+		if self.words[w].segs.is_empty() {
+			self.words.pop();
+			return;
+		}
 		if self.words[w].syls.end > self.words[w].syls.start { return; }
 		let segs = self.words[w].segs.clone();
 		let nuclei: Vec<usize> = segs.clone().filter(|&i| is_vowel(self.segs[i].phone)).collect();
