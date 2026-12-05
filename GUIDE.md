@@ -96,7 +96,8 @@ words, timing and vowels.
     ending (questions starting with a question word fall), "!" a livelier
     contour, and commas a rise and a short pause.
   - Inline commands in double square brackets change the speech where they
-    stand, and hold until changed (into later calls too):
+    stand, and hold until changed (into later speak calls on the same
+    Speaker too):
 
       [[pause 300]]           silence in ms; inside a sentence a phrase break
       [[rate 1.5]]            speaking rate, 0.5 to 2, from the next word on
@@ -183,10 +184,9 @@ Phone numbers for phone_token:
     10 ch    21 iy    32 r     43 z
     11 d     22 jh    33 rx    44 zh
 
-The synthesizer makes a few more phones itself: 45 l_dv and 46 r_dv
-(devoiced l and r), 47 dx (flap), 48 axp and 49 ixp (phrase-final releases)
-and 56 pau (pause). They have no token, so phone_token returns None for them,
-as it does for 0.
+The synthesizer makes a few more phones itself: 47 dx (flap), 48 axp and
+49 ixp (phrase-final releases) and 56 pau (pause). They have no token, so
+phone_token returns None for them, as it does for 0.
 
 ## 7. SINGING
 Singer sings notes with the same voices. Each Note has a MIDI key (60 is
@@ -258,7 +258,7 @@ Options:
     --wav FILE        save the speech to a WAV file instead of playing it
     --voice N         voice 0 to 7
     --whisper         whisper instead of voicing (also with --sing)
-    --rate R          speaking rate, 0.5 to 2.0
+    --rate R          speaking rate, 0.5 to 2.0 (default 1.0)
     --16bit           with --wav, 16-bit samples instead of 32-bit float
     --text            print the normalized text instead of speaking
     --trace           print each word's and segment's plan
@@ -268,7 +268,8 @@ Options:
     --sing SCORE      sing notes instead of speaking: key:ms:lyric for a
                       note, r:ms for a rest, separated by spaces
     --rap             with --sing, rap the notes instead of singing them
-    --humanize H      with --sing, how human the drift: 0 exact, 1 natural (default)
+    --humanize H      with --sing, how human the drift: 0 exact, 1 natural
+                      (default), up to 4
     --seed N          with --sing, the take the drift follows (default 1)
     -h, --help        print the options
 

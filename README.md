@@ -17,8 +17,6 @@ text -> normalizer -> dictionary / suffix matching / letter-to-sound
 - [Happy Birthday](samples/birthday.mp3) (14 s): sung by the standard voice
 - [Bingo](samples/bingo.mp3) (40 s): sung, then rapped, by the standard voice
 
-`python tools/build_samples.py` renders them again.
-
 ## Features
 
 - Text normalizer for numbers, money, times, abbreviations and symbols
@@ -28,9 +26,10 @@ text -> normalizer -> dictionary / suffix matching / letter-to-sound
 - Singing and rapping: notes with MIDI keys, on any voice
 - Async, streaming output: samples go to your writer as they are made, so it can feed a sound card in any runtime
 - Float samples with per-phone segment indices and a trace, for lip sync
+- Inline commands in the text for pauses, rate, voice, formants, spelling, and phones with their own lengths and sung notes
 - Direct phone input that skips the text front end
 
-English only, and no SSML (speech markup) yet.
+English only, and no SSML.
 
 ## How it works
 
@@ -39,7 +38,7 @@ English only, and no SSML (speech markup) yet.
 - **Voice source.** A glottal pulse model shaped by one tension parameter, with jitter, shimmer, slow flutter, and breath noise that follows the glottal airflow.
 - **Vocal tract.** A cascade of formant resonators for voiced sounds and a parallel branch for frication, in fixed-point arithmetic. Formants move between targets from a 50-phone table along transitions fitted to recordings of real speech; F4 and F5 follow F3 as they do in recorded vowels.
 - **Voices.** Each voice scales the table voice's formants, pitch range and source, so all 8 share one set of rules.
-- **Tests.** About 220 unit tests, passing at both sample rates.
+- **Tests.** About 240 unit tests, passing at both sample rates.
 
 ## Performance
 
@@ -73,15 +72,18 @@ cargo run --release --example tts_demo -- "this is an example sentence."
 
 Options include `--wav FILE`, `--voice N`, `--whisper`, `--rate R`, `--16bit`, `--text`, `--trace`, `--phone N` and `--sing SCORE`; `--help` lists them all.
 
-See [GUIDE.md](GUIDE.md) for the full guide: voices, rate, float samples and timing, phone input, singing, and running without `std`.
+See [GUIDE.md](GUIDE.md) for the full guide: voices, rate, inline commands, float samples and timing, phone input, singing, and running without `std`.
 
 ## Tools
 
-The `tools/` folder holds the Python scripts that generate parts of `src/`:
+The `tools/` folder holds Python scripts for building and checking the project:
 
 - `build_lexicon.py` builds the letter-to-sound tree and exceptions dictionary from the included lexicon files
 - `build_normalizer.py` builds the text normalizer from `normalizer_rules.txt` (needs `re2c`)
 - `formant_editor.py` is a Tk GUI for editing the formant table with live preview
+- `build_samples.py` renders the samples above (needs `ffmpeg`)
+- `compare_rates.py` compares the 22050 Hz and 44100 Hz builds band by band
+- `build_dist.py` gathers the release demo, docs and licences into a zip
 
 ## About
 
