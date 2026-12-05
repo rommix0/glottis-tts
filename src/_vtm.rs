@@ -559,6 +559,10 @@ impl fixed_res {
 		let [a, b, c] = res_coeffs(bf * s, bw * s).map(|v| to_q(v, COEF_BITS));
 		fixed_res { a, b, c, y1: 0, y2: 0, y3: 0, y4: 0, stride }
 	}
+	// carry on from what old holds, at this one's tuning
+	fn take_state(&mut self, old: &fixed_res) {
+		(self.y1, self.y2, self.y3, self.y4) = (old.y1, old.y2, old.y3, old.y4);
+	}
 	fn clear(&mut self) {
 		(self.y1, self.y2, self.y3, self.y4) = (0, 0, 0, 0);
 	}
@@ -695,6 +699,11 @@ struct Biquad {
 	stride: usize,	// samples between the values it reaches back to (0 or 1: the last two), as in fx_res
 }
 impl Biquad {
+	// carry on from what old holds, at this one's tuning
+	fn take_state(&mut self, old: &Biquad) {
+		(self.x1, self.x2, self.x3, self.x4) = (old.x1, old.x2, old.x3, old.x4);
+		(self.y1, self.y2, self.y3, self.y4) = (old.y1, old.y2, old.y3, old.y4);
+	}
 	// a low-pass section at hz with this Q
 	fn lowpass(hz: f32, q: f32) -> Biquad {
 		let w = 2.0 * PI * hz / m_sr as f32;
@@ -1132,21 +1141,26 @@ impl vtm {
 		self.min_bw = CASC_MIN_BW * libm::sqrtf((v.f0 / 100.0).max(1.0));
 		self.glottal.jitter = v.jit;
 		self.glottal.shimmer = v.shim;
-		let upper = |hz: f32, bw: f32| {
+		// the filters keep what they hold: a voice can change mid-speech, and clearing them would click
+		let upper = |old: &fixed_res, hz: f32, bw: f32| {
 			let (f, b) = upper_formant(&v, hz, bw);
-			fixed_res::new(f, b, RES_STRIDE)
+			let mut r = fixed_res::new(f, b, RES_STRIDE);
+			r.take_state(old);
+			r
 		};
-		self.VR6  = upper(F6_INIT,  B6_INIT);
-		self.VR7  = upper(F7_INIT,  B7_INIT);
-		self.VR8  = upper(F8_INIT,  B8_INIT);
-		self.FR4  = upper(F4_INIT,  B4_INIT);
-		self.FR5  = upper(F5_INIT,  B5_INIT);
-		self.FR6  = upper(F6_INIT,  B6_INIT);
-		self.FR7  = upper(F7_INIT,  B7_INIT);
-		self.FR8  = upper(F8_INIT,  B8_INIT);
-		self.FR9  = upper(F9_INIT,  B9_INIT);
-		self.FR10 = upper(F10_INIT, B10_INIT);
-		self.AIR  = air_band(&v);
+		self.VR6  = upper(&self.VR6,  F6_INIT,  B6_INIT);
+		self.VR7  = upper(&self.VR7,  F7_INIT,  B7_INIT);
+		self.VR8  = upper(&self.VR8,  F8_INIT,  B8_INIT);
+		self.FR4  = upper(&self.FR4,  F4_INIT,  B4_INIT);
+		self.FR5  = upper(&self.FR5,  F5_INIT,  B5_INIT);
+		self.FR6  = upper(&self.FR6,  F6_INIT,  B6_INIT);
+		self.FR7  = upper(&self.FR7,  F7_INIT,  B7_INIT);
+		self.FR8  = upper(&self.FR8,  F8_INIT,  B8_INIT);
+		self.FR9  = upper(&self.FR9,  F9_INIT,  B9_INIT);
+		self.FR10 = upper(&self.FR10, F10_INIT, B10_INIT);
+		let mut air = air_band(&v);
+		for (new, old) in air.iter_mut().zip(&self.AIR) { new.take_state(old); }
+		self.AIR = air;
 	}
 	fn apply_voice(&mut self) {
 		// scale this frame's pitch, formants and source by the voice profile
