@@ -74,6 +74,11 @@ const ONSET_LEAD_MS:        f32 = 40.0;
 const TROUGH_FULL_MS:       f32 = 500.0;
 const MERGE_MS:             f32 = 20.0;
 const HIGH_VOWEL_ST:        f32 = 0.7;		// high vowels rise this much over their middle
+// a long phrase starts its accents higher, so it has room to step down: from LONG_PHRASE_FROM syllables,
+// up to LONG_PHRASE_MAX_ST more over the next LONG_PHRASE_SPAN
+const LONG_PHRASE_FROM:     f32 = 6.0;
+const LONG_PHRASE_SPAN:     f32 = 10.0;
+const LONG_PHRASE_MAX_ST:   f32 = 1.5;
 
 #[derive(Debug, PartialEq)]
 pub enum TargetKind { Start, Accent, Low, Trough, End }
@@ -325,7 +330,7 @@ impl<'a> Layout<'a> {
 
 		// accents, stepping down within the phrase
 		if k > 0 { *first_height = (*first_height * PHRASE_ACCENT_RATIO).max(ACCENT_FLOOR_ST); }
-		self.place_accents(k, *first_height, last_accent_seg);
+		self.place_accents(k, *first_height + self.length_lift(k), last_accent_seg);
 
 		// phrase end
 		let be = self.base(k, self.time(last_v, 1.0));
@@ -337,6 +342,13 @@ impl<'a> Layout<'a> {
 			_                      => FINAL_FALL_ST,
 		};
 		self.push(last_v, 1.0, be + end_st, be, TargetKind::End);
+	}
+
+	// how much higher phrase k's accents start for its length
+	fn length_lift(&self, k: usize) -> f32 {
+		let syllables = self.phrase_segs(k).filter(|&i| is_vowel(self.phone(i)) && !matches!(self.phone(i), AXP | IXP));
+		let x = (syllables.count() as f32 - LONG_PHRASE_FROM) / LONG_PHRASE_SPAN;
+		LONG_PHRASE_MAX_ST * x.clamp(0.0, 1.0)
 	}
 
 	fn place_accents(&mut self, k: usize, first_height: f32, last_accent_seg: Option<usize>) {
@@ -619,6 +631,23 @@ mod tests {
 		let h: Vec<f32> = c.targets.iter().filter(|t| t.kind == TargetKind::Accent).map(|t| t.st - t.base).collect();
 		assert!(h.iter().all(|&x| x >= ACCENT_FLOOR_ST - 0.01));
 		assert!((h[6] - ACCENT_FLOOR_ST).abs() < 0.01);
+	}
+
+	#[test]
+	fn a_long_phrase_starts_its_accents_higher() {
+		// first accent over the baseline for a phrase of n words (one syllable each)
+		let first = |n: usize| {
+			let w = [BAA, DEE, GO, MA, NEE];
+			let words: Vec<(bool, u8, u8)> = (0..n).map(|i| w[i % 5]).collect();
+			let (_, c) = utt(&words, &[(n - 1, PERIOD)], "w");
+			let a = c.targets.iter().find(|t| t.kind == TargetKind::Accent).unwrap();
+			a.st - a.base
+		};
+		assert!((first(6) - ACCENT_ST).abs() < 0.01, "a short phrase starts at {}", first(6));
+		let half = first(6 + LONG_PHRASE_SPAN as usize / 2) - ACCENT_ST;
+		assert!((half - LONG_PHRASE_MAX_ST / 2.0).abs() < 0.01, "halfway up the span: +{}", half);
+		let long = first(30) - ACCENT_ST;
+		assert!((long - LONG_PHRASE_MAX_ST).abs() < 0.01, "a very long phrase: +{}", long);
 	}
 
 	#[test]
