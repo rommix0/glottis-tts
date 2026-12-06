@@ -97,7 +97,7 @@ const NASAL_GAP_RISE_MS: f32 = 20.0;
 const NASAL_AFTER_UNSTRESSED_DB: f32 = 6.0;
 
 // a nasal's voicing and nasal coupling switch within this long at its closure and release
-const NASAL_EDGE_MS: f32 = 15.0;
+const NASAL_EDGE_MS: f32 = 8.0;
 
 // a vowel's F3 drops this much at its end before an r
 const RHOTIC_F3: f32 = 200.0;
