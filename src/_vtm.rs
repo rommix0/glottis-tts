@@ -212,7 +212,7 @@ pub const VOICES: [Voice; 8] = [
 		rd: 100.0, br: 9.0, db:  0.9, fl:  25.0, jit: 0.2, shim: 0.2 },
 	// 2 female
 	Voice { f0: 150.0, range:  85.0, f1: 136.0, f2: 113.0, f3: 117.0, fhi: 122.0,
-		rd: 240.0, br: 8.0, db:  2.2, fl:  25.0, jit: 0.2, shim: 0.2 },
+		rd: 200.0, br: 8.0, db:  2.2, fl:  25.0, jit: 0.2, shim: 0.2 },
 	// 3 child
 	Voice { f0: 235.0, range: 120.0, f1: 135.0, f2: 130.0, f3: 127.0, fhi: 133.0,
 		rd: 125.0, br: 2.0, db: -3.4, fl:  25.0, jit: 0.2, shim: 0.2 },
