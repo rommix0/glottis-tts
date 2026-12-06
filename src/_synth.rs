@@ -66,11 +66,9 @@ const LIP_RAMP_MS: f32 = 5.0;
 // unreleased stop: play this share of its duration as closure, merging into the next one
 const UNRELEASED_SHARE: f32 = 0.5;
 
-// fricative crossfades with a vowel or sonorant, centred on the boundary: RAMP out of the fricative, ENTRY into it
-const SIB_RAMP_MS: f32 = 40.0;
-const FRIC_RAMP_MS: f32 = 40.0;
-const SIB_ENTRY_MS: f32 = 60.0;
-const FRIC_ENTRY_MS: f32 = 70.0;
+// fricative crossfade with a vowel or sonorant, centred on the boundary, either way: short, so the hiss starts and
+// stops cleanly instead of smearing into the vowel
+const FRIC_FADE_MS: f32 = 25.0;
 
 // fricative noise rises and falls over this long next to silence or the phrase-final release
 const FRIC_SILENCE_MS: f32 = 70.0;
@@ -1465,15 +1463,7 @@ impl engine {
 		if (self.pft_c & FRICATIVE != 0 && sonorant(self.pft_l1))
 			|| (self.pft_l1 & FRICATIVE != 0 && sonorant(self.pft_c)) {
 			// a fricative fades in and out across its boundary, as far as the carried-over region allows
-			let sib = sibilant(self.pft_c) || sibilant(self.pft_l1);
-			let entry = self.pft_c & FRICATIVE != 0;
-			let len = match (sib, entry) {
-				(true, true) => SIB_ENTRY_MS,
-				(true, false) => SIB_RAMP_MS,
-				(false, true) => FRIC_ENTRY_MS,
-				(false, false) => FRIC_RAMP_MS,
-			};
-			let half = samples(len / 2.0);
+			let half = samples(FRIC_FADE_MS / 2.0);
 			self.amp_start = (-half).max(self.counter);
 			self.amp_len = half - self.amp_start;
 			let hv = samples(VOICE_SWITCH_MS / 2.0);
@@ -2114,9 +2104,9 @@ mod tests {
 
 	#[test]
 	fn fricative_ramps_are_centered() {
-		// frication fades in across the vowel-to-fricative boundary over the entry crossfade,
-		// and out across the fricative-to-vowel one over the shorter exit crossfade
-		for &(f, entry, exit) in &[(34u8, SIB_ENTRY_MS, SIB_RAMP_MS), (16, FRIC_ENTRY_MS, FRIC_RAMP_MS)] {
+		// frication fades in across the vowel-to-fricative boundary and out across the fricative-to-vowel one,
+		// each over FRIC_FADE_MS
+		for &(f, entry, exit) in &[(34u8, FRIC_FADE_MS, FRIC_FADE_MS), (16, FRIC_FADE_MS, FRIC_FADE_MS)] {
 			let (out, _) = trace_regs(&[(PAU, 50, 0), (1, 150, 1), (f, 150, 2), (1, 150, 3), (48, 100, 4), (0, 50, 5)]);
 			let (half, half_out) = (ms(entry / 2.0), ms(exit / 2.0));
 			let af = |p: u8, c: i32| out.iter().find(|x| x.0 == p && x.1 == c).unwrap().2;
@@ -2631,7 +2621,8 @@ mod tests {
 	#[test]
 	fn fricative_edges_are_gradual() {
 		let th = noise_track(&[(PAU, 50), (1, 150), (37, 100), (1, 150)]);
-		assert!(af_rise_ms(&th, 37) >= 18.0, "th rises in {} ms", af_rise_ms(&th, 37));
+		// FRIC_FADE_MS gives about 15 ms from 10 to 90 %; a splice would rise within a few
+		assert!(af_rise_ms(&th, 37) >= 12.0, "th rises in {} ms", af_rise_ms(&th, 37));
 		let s = noise_track(&[(PAU, 100), (34, 110), (1, 150)]);
 		assert!(af_rise_ms(&s, 34) >= 30.0, "s after silence rises in {} ms", af_rise_ms(&s, 34));
 	}
@@ -2643,7 +2634,7 @@ mod tests {
 		// the TH's carried-over region is the first vowel's tail; the second vowel starts breathy
 		assert!(t.iter().any(|x| x.0 == 37 && x.1 < 0 && x.3 > 0.0), "no breath at the vowel's end");
 		let after: Vec<_> = t.iter().filter(|x| x.0 == 1).collect();
-		let start = after.iter().filter(|x| x.1 == ms(5.0)).last().unwrap();
+		let start = after.iter().filter(|x| x.1 == ms(2.0)).last().unwrap();
 		assert!(start.3 > 0.0, "no breath at the next vowel's start");
 	}
 
