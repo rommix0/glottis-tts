@@ -5,7 +5,8 @@ LOCUS TRANSITIONS
 every phone boundary gets one value per track and a ramp on each side of it. next to a consonant with a locus
 the value is locus + k (vowel - locus); otherwise it is a weighted mean of the two targets, by class pair.
 inside a phone a track ramps from its left boundary value to its target, holds (or glides to its second target),
-then ramps to its right boundary value, each ramp a half cosine
+then ramps to its right boundary value. each ramp runs at a steady speed, so a release moves at once, where the
+place cue is, with only its first and last few ms rounded: a formant that starts or stops in one sample clicks
 
 */
 
@@ -16,6 +17,9 @@ use crate::_synth::samples;
 pub const TRACKS: usize = 7;
 pub const F2: usize = 1;
 const F3: usize = 2;
+
+// how long a ramp takes to reach its steady speed, and to come off it
+const CORNER_MS: f32 = 3.0;
 
 #[derive(Clone, Copy)]
 pub enum Class { Silence, Vowel, Sonorant, Obstruent }
@@ -122,7 +126,7 @@ pub fn boundary(left: Side, right: Side, track: usize, tl: f32, tr: f32) -> Edge
 	Edge { value: w * tl + (1.0 - w) * tr, ramp_l: samples(ms_l), ramp_r: samples(ms_r) }
 }
 
-// one phone's tracks over its played length: five anchors each, joined by half cosines
+// one phone's tracks over its played length: five anchors each, joined by ramps
 pub struct Path {
 	pub len: i32,						// samples
 	times:   [[i32; 5]; TRACKS],
@@ -163,22 +167,35 @@ impl Path {
 	pub fn at(&self, t: i32) -> [f32; TRACKS] {
 		let mut out = [0.0; TRACKS];
 		for k in 0..TRACKS {
-			out[k] = cosine_at(&self.times[k], &self.values[k], t);
+			out[k] = ramp_at(&self.times[k], &self.values[k], t);
 		}
 		out
 	}
 }
 
-fn cosine_at(times: &[i32; 5], values: &[f32; 5], t: i32) -> f32 {
+fn ramp_at(times: &[i32; 5], values: &[f32; 5], t: i32) -> f32 {
 	for j in 1..5 {
 		if t < times[j] {
 			if t < times[j - 1] { return values[j - 1]; }
-			let x = (t - times[j - 1]) as f32 / (times[j] - times[j - 1]) as f32;
-			let w = (1.0 - libm::cosf(core::f32::consts::PI * x)) / 2.0;
-			return values[j - 1] + (values[j] - values[j - 1]) * w;
+			let share = ramp_share((t - times[j - 1]) as f32, (times[j] - times[j - 1]) as f32);
+			return values[j - 1] + (values[j] - values[j - 1]) * share;
 		}
 	}
 	values[4]
+}
+
+// how far a ramp of len samples has got at t: its speed builds up over the first corner, holds, and falls off over
+// the last; a ramp too short for two corners is all corner
+fn ramp_share(t: f32, len: f32) -> f32 {
+	let corner = (samples(CORNER_MS) as f32).min(len / 2.0);
+	let speed = 1.0 / (len - corner);
+	if t < corner {
+		speed * t * t / (2.0 * corner)
+	} else if t > len - corner {
+		1.0 - speed * (len - t) * (len - t) / (2.0 * corner)
+	} else {
+		speed * (t - corner / 2.0)
+	}
 }
 
 #[cfg(test)]
@@ -210,6 +227,15 @@ mod tests {
 		assert!((p.at(50)[F2] - 1500.0).abs() < 1.0);
 		assert_eq!(p.at(500)[F2], 2000.0);
 		assert_eq!(p.at(1000)[F2], 3000.0);
+	}
+
+	#[test]
+	fn a_ramp_one_sample_long_stays_between_its_ends() {
+		// the shortest ramp is all corner, and must not overshoot
+		for t in [0.0, 0.5, 1.0] {
+			let share = ramp_share(t, 1.0);
+			assert!((0.0..=1.0).contains(&share), "share {} at {}", share, t);
+		}
 	}
 
 	#[test]
