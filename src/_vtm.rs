@@ -120,6 +120,11 @@ fn moving_upper(v: &Voice, table_f3: f32) -> [(f32, f32); 2] {
 // this times 1/sqrt(oq) keeps the average breath level
 const BREATH_FLOW_GAIN: f32 = core::f32::consts::SQRT_2;
 
+// presence: a peak on the voicing only, so vowels come forward and the hiss of s and f doesn't
+const PRESENCE_HZ: f32 = 2500.0;
+const PRESENCE_Q:  f32 = 0.8;
+const PRESENCE_DB: f32 = 3.0;
+
 // makeup gain for the parallel branch (frication)
 const PARR_GAIN: f32 = 7.5;
 
@@ -724,6 +729,17 @@ impl Biquad {
 		f.set((1.0 + cw) / 2.0 / a0, -(1.0 + cw) / a0, (1.0 + cw) / 2.0 / a0, -2.0 * cw / a0, (1.0 - alpha) / a0);
 		f
 	}
+	// a peaking section: db of gain at hz, this Q wide, flat elsewhere
+	fn peaking(hz: f32, q: f32, db: f32) -> Biquad {
+		let w = 2.0 * PI * hz / m_sr as f32;
+		let alpha = libm::sinf(w) / (2.0 * q);
+		let cw = libm::cosf(w);
+		let a = libm::powf(10.0, db / 40.0);
+		let a0 = 1.0 + alpha / a;
+		let mut f = Biquad::default();
+		f.set((1.0 + alpha * a) / a0, -2.0 * cw / a0, (1.0 - alpha * a) / a0, -2.0 * cw / a0, (1.0 - alpha / a) / a0);
+		f
+	}
 	fn set(&mut self, b0: f32, b1: f32, b2: f32, a1: f32, a2: f32) {
 		self.b0 = to_q(b0, COEF_BITS);
 		self.b1 = to_q(b1, COEF_BITS);
@@ -990,6 +1006,7 @@ pub struct vtm {
 	B3_ADJ:   f32,
 	noisegen: noise,
 	glottal:  LfSource,
+	presence: Biquad,		// lifts the voicing, not the noise, around PRESENCE_HZ
 	NASAL:    fx_nasal,	// the nasal pair: NZR's zero and NPR's pole in one filter
 	VR1:      fx_res,
 	VR2:      fx_res,
@@ -1075,6 +1092,7 @@ impl vtm {
 			B2_ADJ : 1.0,
 			B3_ADJ : 1.0,
 			noisegen : noise::new(),								// noise generator
+			presence : Biquad::peaking(PRESENCE_HZ, PRESENCE_Q, PRESENCE_DB),
 			glottal  : LfSource::new(),								// glottal pulse generator
 			NASAL    : fx_nasal::new(FN_INIT, BN_INIT, RES_STRIDE),		// nasal pair
 			VR1      : fx_res::new(F1_INIT,  B1_INIT, RES_STRIDE),				// cascade resonators
@@ -1378,6 +1396,7 @@ impl vtm {
 		// breath follows the flow while voicing, at the same average power as unmodulated noise
 		let br = self.br.next();
 		let br = if av > 0 { mul(br, open * self.glottal.breath_k) } else { br };
+		let pulse = self.presence.step(pulse);
 		let voicing = mul(VOICING_K, pulse) + mul(br, white);
 
 		// cascade input: voicing with breath, and aspiration, up to the cascade's scale
@@ -1609,7 +1628,7 @@ mod tests {
 			v.step()
 		}).collect();
 		let tail = &x[x.len() - span..];
-		let want = [-51.59f32, -59.28, -75.08, -79.13, -93.98, -110.75];
+		let want = [-51.24f32, -58.22, -72.15, -76.93, -92.47, -109.96];
 		let got: Vec<f32> = (0..6)
 			.map(|k| density_db(tail, (k as f32 * 1000.0).max(50.0), (k + 1) as f32 * 1000.0))
 			.collect();
