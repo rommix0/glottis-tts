@@ -74,6 +74,8 @@ Options include `--wav FILE`, `--voice N`, `--whisper`, `--rate R`, `--16bit`, `
 
 See [GUIDE.md](GUIDE.md) for the full guide: voices, rate, inline commands, float samples and timing, phone input, singing, and running without `std`.
 
+There is also a [browser demo](https://rommix0.github.io/glottis/) for speaking, singing and rapping. It is built from the `web/` crate as WebAssembly; `web/src/lib.rs` says how.
+
 ## Tools
 
 The `tools/` folder holds Python scripts for building and checking the project:

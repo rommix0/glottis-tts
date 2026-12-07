@@ -1,0 +1,17 @@
+# the synthesizer as a WebAssembly module for the browser demo; see src/lib.rs for how to build it
+[package]
+name = "glottis_web"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+tts_synth = { path = ".." }
+
+[profile.release]
+lto = true
+panic = "abort"
