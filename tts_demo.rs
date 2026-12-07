@@ -23,7 +23,7 @@ Speaks the text on the default output device, or saves it with --wav.
 
 options:
     --wav FILE        save the speech to a WAV file instead of playing it
-    --voice N         voice 0 to 7: 0 table, 1 large head, 2 female, 3 child,
+    --voice N         voice 0 to 7: 0 male, 1 large head, 2 female, 3 child,
                       4 giant, 5 deep voice tiny head, 6 pulled apart, 7 shaky
     --whisper         whisper instead of voicing (also with --sing)
     --rate R          speaking rate, 0.5 to 2.0 (default 1.0)

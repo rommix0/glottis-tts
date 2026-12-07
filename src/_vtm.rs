@@ -196,7 +196,7 @@ pub struct Voice {
 	pub fhi:   f32,		// F4 and up, and the nasal pole
 	pub rd:    f32,		// glottal tilt (Rd), higher is softer
 	pub br:    f32,		// breath noise added, in dB
-	pub db:    f32,		// output level change, in dB, to match the table voice's loudness
+	pub db:    f32,		// output level change, in dB, to match the male voice's loudness
 	pub fl:    f32,		// slow pitch flutter, on the KLGLOTT88 flutter scale (100 is strong)
 	pub jit:   f32,		// jitter: average change of the period from one pulse to the next, in %
 	pub shim:  f32,		// shimmer: average change of the level from one pulse to the next, in dB
@@ -204,7 +204,7 @@ pub struct Voice {
 
 // voice profiles, picked by number; 0-4 follow head size, 5 and up are silly
 pub const VOICES: [Voice; 8] = [
-	// 0 table voice, its source as tense as a recorded man's (H1-H2 about -4 dB)
+	// 0 male voice, its source as tense as a recorded man's (H1-H2 about -4 dB)
 	Voice { f0: 100.0, range: 100.0, f1: 100.0, f2: 100.0, f3: 100.0, fhi: 100.0,
 		rd:  75.0, br: 6.0, db: -0.2, fl:  25.0, jit: 0.2, shim: 0.2 },
 	// 1 large head
@@ -1041,7 +1041,7 @@ pub struct vtm {
 	xp1:      i32,		// lip radiation's past sample
 	fric_y1:  i32,		// frication noise lowpass state
 	voice:    Voice,	// voice profile
-	asp_gain: f32,		// aspiration gain, matches the table voice's loudness
+	asp_gain: f32,		// aspiration gain, matches the male voice's loudness
 	vgain:    f32,		// the voice profile's output level, linear
 	// cascade B1/B2 floor, wider for a higher voice (its rings have less time to die)
 	min_bw:   f32,
@@ -1518,7 +1518,7 @@ mod tests {
 
 	#[test]
 	fn high_voices_have_a_higher_bandwidth_floor() {
-		// a high voice's rings have less time to die between pulses, so it floors a B1 the table voice keeps
+		// a high voice's rings have less time to die between pulses, so it floors a B1 the male voice keeps
 		let hi = VOICES[3];
 		assert_eq!(steady(hi, 600.0, 1500.0, 65.0, 10.0), steady(hi, 600.0, 1500.0, 10.0, 10.0));
 		assert_ne!(steady(VOICES[0], 600.0, 1500.0, 65.0, 10.0), steady(VOICES[0], 600.0, 1500.0, 10.0, 10.0));
@@ -1704,7 +1704,7 @@ mod tests {
 
 	#[test]
 	fn aspiration_gain_keeps_to_the_rate() {
-		// each voice's aspiration level against the table voice's is the same at either rate (the 22050 Hz build's, dB)
+		// each voice's aspiration level against the male voice's is the same at either rate (the 22050 Hz build's, dB)
 		for (v, want) in [(2, -6.95f32), (3, -3.80), (5, -11.17)] {
 			let got = 20.0 * libm::log10f(asp_level(&VOICES[0]) / asp_level(&VOICES[v]));
 			assert!((got - want).abs() < 0.1, "voice {}: {} dB, not {}", v, got, want);
@@ -1900,7 +1900,7 @@ mod tests {
 
 	#[test]
 	fn voices_scale_the_formants_they_are_given() {
-		// a 150% voice sounds like the table voice with formants 1.5 times higher and wider
+		// a 150% voice sounds like the male voice with formants 1.5 times higher and wider
 		let big = Voice { f1: 150.0, f2: 150.0, ..VOICES[0] };
 		assert_eq!(steady(big, 400.0, 1000.0, 80.0, 90.0), steady(VOICES[0], 600.0, 1500.0, 120.0, 135.0));
 		assert_ne!(steady(big, 400.0, 1000.0, 80.0, 90.0), steady(VOICES[0], 600.0, 1500.0, 80.0, 90.0));

@@ -37,7 +37,7 @@ English only, and no SSML.
 - **Prosody.** Each phone has an inherent and a minimum duration, stretched by rules for stress, position in the phrase and neighbouring sounds. Pitch is built from accent peaks, troughs and phrase-end targets, with small offsets after consonants.
 - **Voice source.** A glottal pulse model shaped by one tension parameter, with jitter, shimmer, slow flutter, and breath noise that follows the glottal airflow.
 - **Vocal tract.** A cascade of formant resonators for voiced sounds and a parallel branch for frication, in fixed-point arithmetic. Formants move between targets from a 50-phone table along transitions fitted to recordings of real speech; F4 and F5 follow F3 as they do in recorded vowels.
-- **Voices.** Each voice scales the table voice's formants, pitch range and source, so all 8 share one set of rules.
+- **Voices.** Each voice scales the male voice's formants, pitch range and source, so all 8 share one set of rules.
 - **Tests.** About 240 unit tests, passing at both sample rates.
 
 ## Performance

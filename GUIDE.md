@@ -74,7 +74,7 @@ Speaker gives the settings that synthesize leaves at their defaults:
 
 Use a new Speaker for each text. The voices:
 
-    0  table voice (the default)
+    0  male voice (the default)
     1  large head
     2  female
     3  child
@@ -103,7 +103,7 @@ words, timing and vowels.
       [[rate 1.5]]            speaking rate, 0.5 to 2, from the next word on
       [[voice 2]]             voice 0 to 7, from the next word on
       [[f1 110]] to [[f4 90]] a formant (f4: F4 and up) at this percent of
-                              the table voice's, 50 to 200
+                              the male voice's, 50 to 200
       [[spell NASA]]          letters and digits one by one
       [[ph hh ax0 l ow1]]     words in phones, a stress digit on vowels,
                               "/" between words, "_" a pause

@@ -9,7 +9,7 @@ reads them, and the speaker applies them where they stand.
 	[[pause 300]]           silence in ms; inside a sentence it is a phrase break
 	[[rate 1.5]]            speaking rate, 0.5 to 2, from the next word on
 	[[voice 2]]             voice 0 to 7, from the next word on
-	[[f1 110]] to [[f4 90]] a formant (f4: F4 and up) at this percent of the table voice's, 50 to 200
+	[[f1 110]] to [[f4 90]] a formant (f4: F4 and up) at this percent of the male voice's, 50 to 200
 	[[ph hh ah1 l ow1]]     a word in phones, a stress digit on each vowel (none: unstressed);
 	                        "/" between words, "_" a pause. a phone may take <ms>, <ms,key> or <,key>:
 	                        its length, and a MIDI key (60 is middle C) it is sung on
@@ -32,7 +32,7 @@ pub enum Command {
 	Pause(Option<f32>),			// ms; None: a comma's pause
 	Rate(f32),
 	Voice(usize),
-	Formant(usize, f32),		// formant 1 to 4 (4: F4 and up), percent of the table voice's
+	Formant(usize, f32),		// formant 1 to 4 (4: F4 and up), percent of the male voice's
 	Word(Vec<Phone>),			// a word given in phones
 }
 
