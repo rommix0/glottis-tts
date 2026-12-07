@@ -109,6 +109,25 @@ pub struct Note<'a> {
 	pub lyric: &'a str,		// a word, "-" for the next syllable or a held vowel, "" for a rest
 }
 
+// a score is notes separated by spaces: key:ms:lyric, or r:ms for a rest.
+// the key is a MIDI number (60 is middle C); a lyric of "-" sings the word's next syllable or holds the vowel
+pub fn parse_score(score: &str) -> Result<Vec<Note<'_>>, String> {
+	let mut notes = Vec::new();
+	for item in score.split_whitespace() {
+		let mut f = item.splitn(3, ':');
+		let bad = || format!("bad note {item}: use key:ms:lyric or r:ms");
+		let key = f.next().ok_or_else(bad)?;
+		let ms: f32 = f.next().and_then(|v| v.parse().ok()).ok_or_else(bad)?;
+		if key == "r" {
+			notes.push(Note { key: 0, ms, lyric: "" });
+		} else {
+			let key: u8 = key.parse().ok().filter(|&k| k < 128).ok_or_else(bad)?;
+			notes.push(Note { key, ms, lyric: f.next().ok_or_else(bad)? });
+		}
+	}
+	Ok(notes)
+}
+
 // one phone to sing
 struct Sung {
 	phone:      u8,
@@ -622,6 +641,19 @@ mod tests {
 	use super::*;
 
 	fn note(key: u8, ms: f32, lyric: &str) -> Note<'_> { Note { key, ms, lyric } }
+
+	#[test]
+	fn a_score_reads_notes_and_rests() {
+		let n = parse_score("r:400 55:340:happy 55:110:-").unwrap();
+		let read: Vec<(u8, f32, &str)> = n.iter().map(|x| (x.key, x.ms, x.lyric)).collect();
+		assert_eq!(read, [(0, 400.0, ""), (55, 340.0, "happy"), (55, 110.0, "-")]);
+	}
+
+	#[test]
+	fn a_score_rejects_a_note_without_a_lyric_or_a_key_past_127() {
+		assert!(parse_score("60:300").is_err());
+		assert!(parse_score("128:300:la").is_err());
+	}
 
 	#[test]
 	fn a_word_with_more_syllables_than_notes_splits_the_last_note() {

@@ -50,7 +50,7 @@ use _phone::*;
 use _markup::Command;
 use _vtm::{Voice, VOICES};
 
-pub use _sing::{Note, Singer, Style};
+pub use _sing::{Note, Singer, Style, parse_score};
 
 // master samples rate
 pub const SAMPLE_RATE: u32 = _vtm::m_sr;
