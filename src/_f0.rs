@@ -48,7 +48,7 @@ const NOTE_MAX_HZ: f32 = 1000.0;
 const BASELINE_FALL_ST:     f32 = 3.5;
 const PHRASE_RESET_ST:      f32 = 1.0;
 const PHRASE_RESET_MAX_ST:  f32 = 2.0;
-const ACCENT_ST:            f32 = 5.0;
+const ACCENT_ST:            f32 = 5.5;
 const DOWNSTEP:             f32 = 0.8;
 // each syllable between two accents past one steps the later one down this much more, fewer steps it less
 const GAP_STEP:             f32 = 0.1;
