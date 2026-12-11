@@ -80,7 +80,7 @@ const FRIC_DIP_MS: f32 = 30.0;
 // glottal catch: dip the voice at the join when a word starts with a vowel after a vowel,
 // lighter if unstressed ("Nina and"); an unstressed one after an r-coloured vowel is linked by the r ("letter and")
 const GLOTTAL_DIP_DB: f32 = 24.0;
-const GLOTTAL_DIP_UNSTRESSED_DB: f32 = 12.0;
+const GLOTTAL_DIP_UNSTRESSED_DB: f32 = 6.0;
 const GLOTTAL_DIP_MS: f32 = 40.0;
 
 // two different nasals in a row dip at the switch, so they don't run together into one hum ("thin men")
