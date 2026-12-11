@@ -119,6 +119,9 @@ const Y_BACK_F2: f32 = 140.0;
 // a sibilant, t or d before a rounded vowel or w: F3 down this much
 const ROUNDED_F3: f32 = 175.0;
 
+// share of the way a schwa's F2 ends toward the vowel after the consonant that follows it
+const SCHWA_ANTICIPATION: f32 = 0.2;
+
 // a central vowel before a lip consonant: F2 down this much through the vowel (times the stress factor)
 const CENTRAL_LABIAL_F2: f32 = 120.0;
 
@@ -776,6 +779,7 @@ impl engine {
 			self.apply_vowel_place_rules(factor);
 			self.apply_vowel_sonorant_rules(factor);
 			self.apply_vowel_glide_rules(factor);
+			self.anticipate_next_vowel();
 		} else {
 			self.apply_consonant_rules();
 		}
@@ -906,6 +910,17 @@ impl engine {
 				self.F2_B_src += 250.0 * factor;
 			}
 		}
+	}
+	fn anticipate_next_vowel(&mut self) {
+		// SCHWA ANTICIPATION
+		// a schwa has no place of its own to hold, so its tongue is already heading for the vowel after the next
+		// consonant ("a key", "a cool")
+		if !matches!(self.phn_c, AX | IX) || self.pft_r1 & VOWEL != 0 || quiet(self.phn_r1)
+			|| feats(self.phn_r2) & VOWEL == 0 {
+			return;
+		}
+		let next_f2 = self.tbl[self.phn_r2 as usize * ROW_LEN + 6] as f32;
+		self.F2_B_src += SCHWA_ANTICIPATION * (next_f2 - self.F2_B_src);
 	}
 	fn apply_consonant_rules(&mut self) {
 		// VELAR FRONTING
