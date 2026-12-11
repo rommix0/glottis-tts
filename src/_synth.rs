@@ -116,6 +116,9 @@ const POSTALVEOLAR_F2: f32 = 110.0;
 // uw and uh after y: F2 up this much (times the stress factor)
 const Y_BACK_F2: f32 = 140.0;
 
+// a sibilant, t or d before a rounded vowel or w: F3 down this much
+const ROUNDED_F3: f32 = 175.0;
+
 // a central vowel before a lip consonant: F2 down this much through the vowel (times the stress factor)
 const CENTRAL_LABIAL_F2: f32 = 120.0;
 
@@ -294,6 +297,8 @@ fn hiss(p: u8) -> bool { feats(p) & FRICATIVE != 0 || p == HH }
 fn postalveolar(p: u8) -> bool { matches!(p, SH | ZH | CH | JH) }
 // the central vowels: ah, ax, er and axr
 fn central(p: u8) -> bool { matches!(p, AH | AX | ER | AXR) }
+// the phones that round the lips: the rounded vowels and w
+fn rounded(p: u8) -> bool { matches!(p, UW | UH | OW | OY | AO | W) }
 // a vowel that brings k and g forward: the front vowels and ae
 fn fronts_velars(p: u8) -> bool { feats(p) & FRONT != 0 || p == AE }
 // the phone's class for the boundaries between formant paths: a phrase-end release dies into silence like one
@@ -917,6 +922,11 @@ impl engine {
 				self.F3_A_src += 175.0;
 				self.F3_B_src += 175.0;
 			}
+		}
+		// BEFORE A ROUNDED VOWEL OR W: the lips round through a sibilant, t or d, lowering its F3 (and A3)
+		if rounded(self.phn_r1) && (self.pft_c & SIBILANT != 0 || matches!(self.phn_c, T | D)) {
+			self.F3_A_src -= ROUNDED_F3;
+			self.F3_B_src -= ROUNDED_F3;
 		}
 		// NASALS (m, n, ng)
 		if self.pft_c & NASAL != 0 {
