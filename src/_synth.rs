@@ -413,6 +413,7 @@ pub struct engine {
 	phn_l1: u8,
 	phn_c:  u8,
 	phn_r1: u8,
+	phn_r2: u8,				// the phone after phn_r1, as look_ahead gave it for this load (SIL if not)
 	pft_l1: u32,
 	pft_c:  u32,
 	pft_r1: u32,
@@ -556,6 +557,7 @@ impl engine {
 			phn_l1: SIL,
 			phn_c:  SIL,
 			phn_r1: SIL,
+			phn_r2: SIL,
 			pft_l1: 0,
 			pft_c:  0,
 			pft_r1: 0,
@@ -908,7 +910,8 @@ impl engine {
 	fn apply_consonant_rules(&mut self) {
 		// VELAR FRONTING
 		// k and g before a front vowel close further forward, which sets their burst apart ("key" vs "car")
-		if fronts_velars(self.phn_r1) && let Some(&(_, df2)) = VELAR_FRONT_F2.iter().find(|v| v.0 == self.phn_c) {
+		// and through an l before one ("clean", "glass")
+		if self.velar_fronted() && let Some(&(_, df2)) = VELAR_FRONT_F2.iter().find(|v| v.0 == self.phn_c) {
 			self.F2_A_src += df2;
 			self.F2_B_src += df2;
 		}
@@ -1250,7 +1253,14 @@ impl engine {
 			self.set_fricative_edges();
 			self.start_carried_aspiration();
 		}
+		self.phn_r2 = SIL;
 		self.is_ready()
+	}
+	// the phone after the one the next load brings, so its rules can see past it; that load forgets it
+	pub fn look_ahead(&mut self, phone: u8) { self.phn_r2 = phone; }
+	// a k or g here closes forward: before a front vowel, or before an l and then one
+	fn velar_fronted(&self) -> bool {
+		fronts_velars(self.phn_r1) || (self.phn_r1 == L && fronts_velars(self.phn_r2))
 	}
 	fn reset_phone_state(&mut self) {
 		// aspiration left by a voiceless stop plays in this phone's carried-over region
@@ -2685,6 +2695,25 @@ mod tests {
 		let (f1_b, _, _) = vowel_targets(9, 13, 9);
 		let (f1_g, _, _) = vowel_targets(17, 13, 17);
 		assert!((f1_g - f1_b).abs() < 5.0, "eh F1 {} after g, {} after b", f1_g, f1_b);
+	}
+
+	#[test]
+	fn a_velar_fronts_through_an_l_before_a_front_vowel() {
+		// k's F2 target in "clean" is up on its "claw" one, as the lookahead the speaker gives shows the vowel
+		let k_f2 = |vowel: u8| {
+			let phones = [PAU, K, L, vowel, PAU];
+			let mut e = on_table();
+			for (i, &p) in phones.iter().enumerate() {
+				if let Some(&next) = phones.get(i + 1) { e.look_ahead(next); }
+				if e.load(p, 80, true, i, true) {
+					if e.phn_c == K { return e.F2_A_src; }
+					while e.is_running() { play(&mut e); }
+				}
+			}
+			panic!("k never loaded");
+		};
+		let (front, back) = (k_f2(IY), k_f2(AO));
+		assert!(front > back + 700.0, "k F2 {} before l-iy, {} before l-ao", front, back);
 	}
 
 	#[test]

@@ -319,6 +319,9 @@ impl Speaker {
 				if self.trace {
 					self.trace_seg(s, stream[i], out);
 				}
+				if i + 1 < segs.end {
+					self.synth.look_ahead(utt.segs[i + 1].phone);
+				}
 				self.play(out, s.phone, s.dur_ms, s.stress != 0, stream[i], word_start).await?;
 			}
 			// phrase-end release, then the pause

@@ -586,6 +586,9 @@ impl Singer {
 				let dur_ms = if i == syl.nucleus { self.ms_until_clock() } else { libm::roundf(ms) as i32 };
 				// every sung vowel carries a note, so none is unstressed ("i" is the pronoun to the dictionary)
 				let stressed = p.stress != 0 || i == syl.nucleus;
+				if let Some(next) = syl.phones.get(i + 1) {
+					self.synth.look_ahead(next.phone);
+				}
 				self.play(out, p.phone, dur_ms, stressed, p.word_start).await?;
 			}
 		}
