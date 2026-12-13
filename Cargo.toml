@@ -2,8 +2,12 @@
 name = "tts_synth"
 version = "1.0.53"
 edition = "2024"
+rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 description = "A no_std formant text-to-speech synthesizer for English"
+repository = "https://github.com/rommix0/glottis-tts"
+keywords = ["tts", "text-to-speech", "speech-synthesis", "formant", "speech"]
+categories = ["multimedia::audio", "accessibility", "embedded", "no-std"]
 # the example stays in so its [[example]] target still resolves in the published package
 include = ["/src/**", "/tts_demo.rs", "/README.md", "/LICENSE-*"]
 
