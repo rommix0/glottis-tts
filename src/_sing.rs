@@ -97,12 +97,13 @@ const WANDER_DRAW:  u32 = 4;
 const MIN_HZ:           f32 = 40.0;
 const MAX_HZ:           f32 = 1600.0;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Style {
 	Sing,		// each vowel held for its note, on the note's pitch
 	Rap,		// the same timing, with the pitch of speech
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Note<'a> {
 	pub key:   u8,			// MIDI key: 60 is middle C, 69 is A4 at 440 Hz
 	pub ms:    f32,			// length
@@ -519,6 +520,21 @@ pub struct Singer {
 	prev_seg:  usize,		// stream index and clock where the previous passage starts
 	prev_ms:   f64,
 	f0:        f32,			// the pitch the synthesizer read at its last frame
+}
+
+impl Default for Singer {
+	fn default() -> Singer { Singer::new() }
+}
+
+impl core::fmt::Debug for Singer {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.debug_struct("Singer")
+			.field("trace", &self.trace)
+			.field("style", &self.style)
+			.field("humanize", &self.humanize)
+			.field("seed", &self.seed)
+			.finish_non_exhaustive()
+	}
 }
 
 impl Singer {

@@ -187,7 +187,7 @@ const AIR_K: i64 = (AIR_GAIN * 65536.0) as i64;
 
 // a voice profile: scales in percent of the formant table's voice (100 leaves it alone), plus source changes.
 // non_exhaustive so a new field isn't a breaking change: callers copy one of VOICES and change it
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct Voice {
 	pub f0:    f32,		// pitch

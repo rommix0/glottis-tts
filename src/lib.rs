@@ -256,6 +256,16 @@ impl Draft {
 	}
 }
 
+impl Default for Speaker {
+	fn default() -> Speaker { Speaker::new() }
+}
+
+impl core::fmt::Debug for Speaker {
+	fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+		f.debug_struct("Speaker").field("rate", &self.rate).field("trace", &self.trace).finish_non_exhaustive()
+	}
+}
+
 impl Speaker {
 	pub fn new() -> Speaker {
 		Speaker {
