@@ -35,7 +35,7 @@ WriteSample, or to a SpeechSink for the float samples and the trace.
 //! // run it on any executor; the samples arrive as they are made
 //! async fn speak() -> Result<Vec<i16>, core::convert::Infallible> {
 //!     let mut out = Samples(Vec::new());
-//!     synthesize("Hello, world.".to_string(), &mut out).await?;
+//!     synthesize("Hello, world.", &mut out).await?;
 //!     Ok(out.0)
 //! }
 //! ```
@@ -105,8 +105,8 @@ impl<W: WriteSample> WriteSample for &mut W {
 /// Speak `text` into `writer` with the default voice and rate, to the end.
 ///
 /// [`Speaker::synthesize`] does the same with another voice or rate. Dropping the future stops the synthesis.
-pub async fn synthesize<W: WriteSample>(text: String, writer: W) -> Result<(), W::Error> {
-	Speaker::new().synthesize(&text, writer).await
+pub async fn synthesize<W: WriteSample>(text: &str, writer: W) -> Result<(), W::Error> {
+	Speaker::new().synthesize(text, writer).await
 }
 
 /// Speech output with more than [`WriteSample`] gives, for [`Speaker::speak`], [`Speaker::sentence`] and
@@ -812,7 +812,7 @@ mod tests {
 		let mut sp = Speaker::new();
 		block_on(async { sp.speak(text, &mut floats).await?; sp.finish(&mut floats).await }).unwrap();
 		let mut ints = Ints(Vec::new());
-		block_on(synthesize(text.to_string(), &mut ints)).unwrap();
+		block_on(synthesize(text, &mut ints)).unwrap();
 		assert!(ints.0.iter().any(|&x| x != 0), "16-bit output is silent");
 		assert_eq!(ints.0, floats.x.iter().copied().map(to_i16).collect::<Vec<i16>>());
 	}
@@ -821,7 +821,7 @@ mod tests {
 	fn synthesize_speaks_with_voice_0_in_full() {
 		let text = "Hello there, all of you.";
 		let mut plain = Ints(Vec::new());
-		block_on(synthesize(text.to_string(), &mut plain)).unwrap();
+		block_on(synthesize(text, &mut plain)).unwrap();
 		let mut sp = Speaker::new();
 		sp.synth.set_voice(_vtm::VOICES[0]);
 		let mut voiced = Ints(Vec::new());
@@ -832,15 +832,15 @@ mod tests {
 	#[test]
 	fn a_writer_that_waits_gets_the_same_samples() {
 		let (mut fast, mut slow) = (Ints(Vec::new()), Slow(Vec::new()));
-		block_on(synthesize("It is.".to_string(), &mut fast)).unwrap();
-		block_on(synthesize("It is.".to_string(), &mut slow)).unwrap();
+		block_on(synthesize("It is.", &mut fast)).unwrap();
+		block_on(synthesize("It is.", &mut slow)).unwrap();
 		assert_eq!(fast.0, slow.0);
 	}
 
 	#[test]
 	fn a_writer_error_stops_the_synthesis() {
 		let mut w = Small(1000);
-		assert!(block_on(synthesize("It is a long sentence.".to_string(), &mut w)).is_err());
+		assert!(block_on(synthesize("It is a long sentence.", &mut w)).is_err());
 		assert_eq!(w.0, 0);
 	}
 

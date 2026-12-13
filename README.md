@@ -63,7 +63,7 @@ impl WriteSample for Samples {
 
 // inside an async context:
 let mut out = Samples(Vec::new());
-synthesize("Hello, world.".to_string(), &mut out).await?;
+synthesize("Hello, world.", &mut out).await?;
 ```
 
 Try it from the command line. On Windows it speaks on the default output device; elsewhere, add `--wav FILE` to save it:

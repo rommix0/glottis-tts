@@ -48,7 +48,7 @@ Implement WriteSample for wherever the samples should go, then call synthesize:
 
     fn main() {
         let mut out = Samples(Vec::new());
-        let Ok(()) = block_on(synthesize("Hello, world.".to_string(), &mut out));
+        let Ok(()) = block_on(synthesize("Hello, world.", &mut out));
         println!("{} samples at {} Hz", out.0.len(), SAMPLE_RATE);
     }
 
