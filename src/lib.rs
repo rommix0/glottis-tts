@@ -88,7 +88,7 @@ pub const SAMPLE_RATE: u32 = _vtm::m_sr;
 // the app's sample writer: takes the speech one signed 16-bit sample at a time.
 // it may wait (to keep pace with an audio device); an error from it stops the synthesis
 pub trait WriteSample {
-	type Error: core::error::Error;
+	type Error;
 	fn write_sample(&mut self, sample: i16) -> impl Future<Output = Result<(), Self::Error>>;
 }
 
