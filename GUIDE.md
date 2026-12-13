@@ -8,11 +8,11 @@ so the same code runs on a desktop, or on a microcontroller with an FPU.
 In your Cargo.toml:
 
     [dependencies]
-    tts_synth = { path = "../tts_synth" }
+    tts_synth = "1.0"
 
 For 44100 Hz output (a music host, a plugin), turn on the rate-44100 feature:
 
-    tts_synth = { path = "../tts_synth", features = ["rate-44100"] }
+    tts_synth = { version = "1.0", features = ["rate-44100"] }
 
 SAMPLE_RATE is then 44100. The voice sounds the same as at 22050 Hz, with nothing
 above 11 kHz, and the DSP does twice the work, so keep 22050 Hz on a small chip.
