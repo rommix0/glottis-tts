@@ -26,3 +26,7 @@ hound = "3.5.1"
 [[example]]
 name = "tts_demo"
 path = "tts_demo.rs"
+
+# speech in a plain cargo run or cargo test is too slow to wait on unoptimized
+[profile.dev]
+opt-level = 3
