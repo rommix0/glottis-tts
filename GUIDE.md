@@ -65,11 +65,11 @@ Writers that wait or fail:
 ## 3. VOICE AND SPEAKING RATE
 Speaker gives the settings that synthesize leaves at their defaults:
 
-    use glottis::{Speaker, _vtm};
+    use glottis::{Speaker, VOICES};
 
     let mut sp = Speaker::new();
     sp.rate = 1.2;                          // 0.5 (slow) to 2.0 (fast)
-    sp.synth.set_voice(_vtm::VOICES[2]);
+    sp.set_voice(VOICES[2]);
     let Ok(()) = block_on(sp.synthesize("Hello again.", &mut out));
 
 Use a new Speaker for each text. The voices:
@@ -83,10 +83,16 @@ Use a new Speaker for each text. The voices:
     6  pulled apart
     7  shaky
 
+A voice of your own starts as a copy of one of these, with its fields changed:
+
+    let mut low = VOICES[0];
+    low.f0 = 80.0;                          // pitch, in percent of the male voice's
+    sp.set_voice(low);
+
 Any voice can whisper: breath takes the place of the voicing, with the same
 words, timing and vowels.
 
-    sp.synth.whisper = true;
+    sp.set_whisper(true);
 
 ## 4. TEXT INPUT
   - Plain English. The text normalizer spells out numbers, money, times,
@@ -155,20 +161,20 @@ Speaker::sentence skips the text front end and says phone tokens: a word
 boundary, the word's phones, then an end mark. phone_token turns a phone
 number (list below) into its token. The word texts may be &str or String:
 
-    use glottis::{Speaker, phone_token};
+    use glottis::{Speaker, TOKEN_CW, TOKEN_PERIOD, phone_token};
 
     let mut sp = Speaker::new();
     let aa = phone_token(1).unwrap();
     let Ok(()) = block_on(async {
-        sp.sentence(&[90, aa, 92], &["ah"], &mut out).await?;
+        sp.sentence(&[TOKEN_CW, aa, TOKEN_PERIOD], &["ah"], &mut out).await?;
         sp.finish(&mut out).await
     });
 
 Boundary and punctuation tokens (use these directly, not through phone_token):
 
-    90  content word boundary      93  question mark
-    91  comma                      94  exclamation point
-    92  period                     95  function word boundary
+    TOKEN_CW      content word boundary     TOKEN_QMARK  question mark
+    TOKEN_COMMA   comma                     TOKEN_BANG   exclamation point
+    TOKEN_PERIOD  period                    TOKEN_FW     function word boundary
 
 Phone numbers for phone_token:
 
@@ -207,7 +213,7 @@ middle C, 69 is A4 at 440 Hz), a length in ms and a lyric:
         Note { key: 55, ms: 450.0, lyric: "-" },
     ];
     let mut singer = Singer::new();
-    singer.synth.set_voice(glottis::_vtm::VOICES[2]);
+    singer.set_voice(glottis::VOICES[2]);
     singer.sing(&notes, &mut sink).await?;
     singer.finish(&mut sink).await?;
 

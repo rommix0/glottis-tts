@@ -48,25 +48,25 @@ WriteSample, or to a SpeechSink for the float samples and the trace.
 
 extern crate alloc;
 
-pub mod _utils;
-pub mod _phone;
-pub mod _text;
-pub mod _text_rules;
-pub mod _lts;
-pub mod _lts_tree;
-pub mod _morph;
-pub mod _known;
-pub mod _vtm;
-pub mod _vtbl;
-pub mod _synth;
+mod _utils;
+mod _phone;
+mod _text;
+mod _text_rules;
+mod _lts;
+mod _lts_tree;
+mod _morph;
+mod _known;
+mod _vtm;
+mod _vtbl;
+mod _synth;
 mod _locus;
-pub mod _dict;
-pub mod _dread;
-pub mod _utt;
-pub mod _dur;
-pub mod _f0;
-pub mod _sing;
-pub mod _markup;
+mod _dict;
+mod _dread;
+mod _utt;
+mod _dur;
+mod _f0;
+mod _sing;
+mod _markup;
 
 use alloc::{format, string::String, vec, vec::Vec};
 use core::{fmt::Write, future::Future};
@@ -75,9 +75,12 @@ use _dread::{dictreader, END_OF_PHONES};
 use _utt::{Utterance, Boundary, Seg};
 use _phone::*;
 use _markup::Command;
-use _vtm::{Voice, VOICES};
-
+pub use _vtm::{Voice, VOICES};
+pub use _phone::{TOKEN_CW, TOKEN_FW, TOKEN_COMMA, TOKEN_PERIOD, TOKEN_QMARK, TOKEN_BANG};
 pub use _sing::{Note, Singer, Style, parse_score};
+// the formant table's size, for the hidden table override our own tools use
+#[doc(hidden)]
+pub use _vtbl::TABLE_LEN;
 
 // master samples rate
 pub const SAMPLE_RATE: u32 = _vtm::m_sr;
@@ -225,9 +228,9 @@ pub fn normalize(text: &str) -> String {
 
 // speaker state that carries over from sentence to sentence
 pub struct Speaker {
-	pub synth: _synth::engine,
 	pub rate:  f32,			// speaking rate, 0.5 to 2
 	pub trace: bool,		// send each word's and segment's plan to SpeechSink::trace
+	synth:     _synth::engine,
 	contour:   _f0::Contour,
 	next_seg:  usize,		// stream index for the next segment
 	started:   bool,
@@ -268,6 +271,16 @@ impl Speaker {
 			voice_due:  None,
 		}
 	}
+
+	// speak with this voice: one of VOICES, or a copy of one with its fields changed
+	pub fn set_voice(&mut self, v: Voice) { self.synth.set_voice(v); }
+
+	// breath in place of the voice
+	pub fn set_whisper(&mut self, on: bool) { self.synth.whisper = on; }
+
+	// a formant table in place of the built-in one, for the formant editor's preview; not part of the stable API
+	#[doc(hidden)]
+	pub fn set_table(&mut self, tbl: &'static [u16; TABLE_LEN]) { self.synth.tbl = tbl; }
 
 	async fn play<O: SpeechSink>(
 		&mut self, out: &mut O, phone: u8, dur_ms: f32, stressed: bool, seg: usize, word_start: bool
@@ -901,7 +914,7 @@ mod tests {
 		s.style = style;
 		s.humanize = humanize;
 		s.seed = seed;
-		s.synth.set_voice(_vtm::VOICES[voice]);
+		s.set_voice(VOICES[voice]);
 		block_on(async { s.sing(notes, &mut out).await?; s.finish(&mut out).await }).unwrap();
 		out
 	}

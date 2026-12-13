@@ -6,9 +6,8 @@ use std::future::Future;
 use std::io::{BufWriter, Cursor, Seek, Write};
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
-use glottis::{_vtm, Singer, SpeechSink, Style, Speaker, SAMPLE_RATE, normalize, parse_score, phone_token, to_i16};
-use glottis::_phone::{TOKEN_CW, TOKEN_PERIOD};
-use glottis::_vtbl::TABLE_LEN;
+use glottis::{Singer, SpeechSink, Style, Speaker, SAMPLE_RATE, VOICES, normalize, parse_score, phone_token, to_i16};
+use glottis::{TABLE_LEN, TOKEN_CW, TOKEN_PERIOD};
 
 // WAV format: mono at the synth's rate, 16-bit int or 32-bit float samples
 fn wav_spec(pcm16: bool) -> hound::WavSpec {
@@ -109,8 +108,8 @@ fn parse_args() -> Result<Opts, String> {
 			opts.phone = Some(phone_token(p).ok_or(format!("phone {} can't be said on its own", p))?);
 		} else if arg == "--voice" {
 			let n = args.next().and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
-			if n >= _vtm::VOICES.len() {
-				return Err(format!("voice must be between 0 and {}", _vtm::VOICES.len() - 1));
+			if n >= VOICES.len() {
+				return Err(format!("voice must be between 0 and {}", VOICES.len() - 1));
 			}
 			opts.voice = n;
 		} else if arg == "--rate" {
@@ -176,8 +175,8 @@ fn render<W: Write + Seek>(opts: &Opts, writer: hound::WavWriter<W>) -> Result<(
 	if let Some(score) = &opts.sing {
 		let notes = parse_score(score)?;
 		let mut singer = Singer::new();
-		singer.synth.set_voice(_vtm::VOICES[opts.voice]);
-		singer.synth.whisper = opts.whisper;
+		singer.set_voice(VOICES[opts.voice]);
+		singer.set_whisper(opts.whisper);
 		singer.trace = opts.trace;
 		singer.style = if opts.rap { Style::Rap } else { Style::Sing };
 		singer.humanize = opts.humanize;
@@ -190,9 +189,9 @@ fn render<W: Write + Seek>(opts: &Opts, writer: hound::WavWriter<W>) -> Result<(
 	let mut sp = Speaker::new();
 	sp.rate = opts.rate;
 	sp.trace = opts.trace;
-	sp.synth.set_voice(_vtm::VOICES[opts.voice]);
-	sp.synth.whisper = opts.whisper;
-	if let Some(path) = &opts.table { sp.synth.tbl = read_table(path)?; }
+	sp.set_voice(VOICES[opts.voice]);
+	sp.set_whisper(opts.whisper);
+	if let Some(path) = &opts.table { sp.set_table(read_table(path)?); }
 
 	block_on(async {
 		if let Some(tk) = opts.phone {

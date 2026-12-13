@@ -16,7 +16,7 @@ build it and copy it next to the page:
 use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
-use glottis::{_vtm::VOICES, SAMPLE_RATE, Singer, Speaker, SpeechSink, Style, parse_score};
+use glottis::{VOICES, SAMPLE_RATE, Singer, Speaker, SpeechSink, Style, Voice, parse_score};
 
 // what the page and the module pass each other
 struct Buffers {
@@ -52,7 +52,7 @@ fn block_on<F: Future>(f: F) -> F::Output {
 	}
 }
 
-fn voice(n: usize) -> glottis::_vtm::Voice { VOICES[n.min(VOICES.len() - 1)] }
+fn voice(n: usize) -> Voice { VOICES[n.min(VOICES.len() - 1)] }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn sample_rate() -> u32 { SAMPLE_RATE }
@@ -82,8 +82,8 @@ pub extern "C" fn speak(voice_n: usize, rate: f32, whisper: bool) -> usize {
 	let text = String::from_utf8_lossy(&b.text).into_owned();
 	b.out.clear();
 	let mut sp = Speaker::new();
-	sp.synth.set_voice(voice(voice_n));
-	sp.synth.whisper = whisper;
+	sp.set_voice(voice(voice_n));
+	sp.set_whisper(whisper);
 	sp.rate = rate;
 	let mut sink = Collect(&mut b.out);
 	let Ok(()) = block_on(async {
@@ -117,8 +117,8 @@ fn perform(style: Style, voice_n: usize, whisper: bool, humanize: f32, seed: u32
 		}
 	};
 	let mut singer = Singer::new();
-	singer.synth.set_voice(voice(voice_n));
-	singer.synth.whisper = whisper;
+	singer.set_voice(voice(voice_n));
+	singer.set_whisper(whisper);
 	singer.style = style;
 	singer.humanize = humanize.clamp(0.0, 4.0);
 	singer.seed = seed;

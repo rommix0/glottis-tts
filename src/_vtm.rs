@@ -185,8 +185,10 @@ const AIR_LP_HZ: f32 = 12000.0;
 const AIR_GAIN: f32 = 12.0;
 const AIR_K: i64 = (AIR_GAIN * 65536.0) as i64;
 
-// a voice profile: scales in percent of the formant table's voice (100 leaves it alone), plus source changes
+// a voice profile: scales in percent of the formant table's voice (100 leaves it alone), plus source changes.
+// non_exhaustive so a new field isn't a breaking change: callers copy one of VOICES and change it
 #[derive(Clone, Copy)]
+#[non_exhaustive]
 pub struct Voice {
 	pub f0:    f32,		// pitch
 	pub range: f32,		// pitch excursion around the contour's reference pitch

@@ -505,11 +505,11 @@ impl Melody {
 }
 
 pub struct Singer {
-	pub synth: _synth::engine,
 	pub trace: bool,		// send each phone's plan to SpeechSink::trace
 	pub style: Style,
 	pub humanize: f32,		// how human the timing and pitch drift: 0 exact as written, 1 natural
 	pub seed:  u32,			// the take: the same seed always drifts the same way
+	synth:     _synth::engine,
 	melody:    Melody,
 	contour:   _f0::Contour,	// the pitch when rapped
 	dict:      dictreader,
@@ -550,6 +550,12 @@ impl Singer {
 			f0:       REF_HZ,
 		}
 	}
+
+	// sing with this voice: one of VOICES, or a copy of one with its fields changed
+	pub fn set_voice(&mut self, v: Voice) { self.synth.set_voice(v); }
+
+	// breath in place of the voice
+	pub fn set_whisper(&mut self, on: bool) { self.synth.whisper = on; }
 
 	// sing a passage of notes; finish plays out the end
 	pub async fn sing<O: SpeechSink>(&mut self, notes: &[Note<'_>], out: &mut O) -> Result<(), O::Error> {
