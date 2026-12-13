@@ -72,7 +72,12 @@ Speaker gives the settings that synthesize leaves at their defaults:
     sp.set_voice(VOICES[2]);
     let Ok(()) = block_on(sp.synthesize("Hello again.", &mut out));
 
-Use a new Speaker for each text. The voices:
+A Speaker can say several texts in a row. They run on as one stream: only the
+first starts with the short lead-in silence, the segment numbers keep
+counting, and the voice carries on where it left off. Use a new Speaker to
+start fresh.
+
+The voices:
 
     0  male voice (the default)
     1  large head

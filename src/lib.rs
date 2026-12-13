@@ -82,11 +82,13 @@ pub use _sing::{Note, Singer, Style, parse_score};
 #[doc(hidden)]
 pub use _vtbl::TABLE_LEN;
 
-// master samples rate
+/// Samples per second of the output: 22050, or 44100 with the `rate-44100` feature.
 pub const SAMPLE_RATE: u32 = _vtm::m_sr;
 
-// the app's sample writer: takes the speech one signed 16-bit sample at a time.
-// it may wait (to keep pace with an audio device); an error from it stops the synthesis
+/// Where [`synthesize`] sends the speech: mono, signed 16-bit samples at [`SAMPLE_RATE`], one at a time.
+///
+/// `write_sample` may wait, to keep pace with an audio device. An error from it stops the synthesis, and
+/// `synthesize` returns it. `&mut W` is a writer too, so you can pass `&mut writer` and keep it afterwards.
 pub trait WriteSample {
 	type Error;
 	fn write_sample(&mut self, sample: i16) -> impl Future<Output = Result<(), Self::Error>>;
@@ -100,23 +102,27 @@ impl<W: WriteSample> WriteSample for &mut W {
 	}
 }
 
-// speak text into writer with the default voice; dropping the future stops it
+/// Speak `text` into `writer` with the default voice and rate, to the end.
+///
+/// [`Speaker::synthesize`] does the same with another voice or rate. Dropping the future stops the synthesis.
 pub async fn synthesize<W: WriteSample>(text: String, writer: W) -> Result<(), W::Error> {
 	Speaker::new().synthesize(&text, writer).await
 }
 
-// speech output for tools that want more than synthesize gives:
-// float samples, the segment each belongs to, and the trace
+/// Speech output with more than [`WriteSample`] gives, for [`Speaker::speak`], [`Speaker::sentence`] and
+/// [`Singer`]: float samples, the segment each belongs to (for lip sync), and the trace.
 pub trait SpeechSink {
 	type Error;
 
-	// take one sample (-1 to 1) and the stream index of the segment playing
+	/// Take one sample (-1 to 1) and the segment playing. Segments are the phones and pauses, numbered from 0 in
+	/// the order they play; the trace's `seg=` field uses the same numbers.
 	fn sample(&mut self, x: f32, seg: usize) -> impl Future<Output = Result<(), Self::Error>>;
-	// take one line of the trace
+	/// Take one line of the trace, sent while `trace` is set on the [`Speaker`] or [`Singer`]. Ignored unless
+	/// implemented.
 	fn trace(&mut self, _line: &str) {}
 }
 
-// convert a float sample to signed 16-bit, clamped to -1..1 first
+/// Convert a float sample to signed 16-bit, clamped to -1..1 first.
 pub fn to_i16(x: f32) -> i16 { libm::roundf(x.clamp(-1.0, 1.0) * 32767.0) as i16 }
 
 // wraps a WriteSample as a SpeechSink
@@ -152,7 +158,8 @@ fn release_phone(last_phone: u8) -> u8 {
 	}
 }
 
-// token for a single phone, fully stressed if a vowel
+/// The token for one phone, for [`Speaker::sentence`]: `p` is a phone number from 1 (aa) to 44 (zh), listed in
+/// the guide. A vowel gets secondary stress; [`stressed_token`] picks another. `None` for a phone with no token.
 pub fn phone_token(p: u8) -> Option<u8> {
 	if p == SIL { return None; }
 	stressed_token(p, 2)
@@ -168,8 +175,8 @@ fn note_st(key: f32, v: &Voice) -> f32 {
 	12.0 * libm::log2f(_sing::voice_input_hz(_sing::key_hz(key), v) / _f0::REF_HZ)
 }
 
-// token for a single phone at a stress (0, 1 primary, 2 secondary); a vowel the tokens
-// lack at that stress gets its nearest one ("ax1" is ax)
+/// The token for one phone at a stress: 0 unstressed, 1 primary, 2 secondary. A vowel with no token at that
+/// stress gets the nearest one (ax is always unstressed). `None` for a phone with no token.
 pub fn stressed_token(p: u8, stress: u8) -> Option<u8> {
 	(0..=255u8).filter(|&t| matches!(_utils::PHNIDToPhoneme(t), (a, 0, _, _) if a == p))
 		.min_by_key(|&t| _utils::PHNIDToPhoneme(t).2.abs_diff(stress))
@@ -203,7 +210,8 @@ fn morph_word(word: &str, dict_reader: &mut dictreader) -> Option<Vec<u8>> {
 	_morph::compose(&word.to_ascii_lowercase(), &mut lookup, 2)
 }
 
-// run the text normalizer over the whole input
+/// The text as the front end reads it: numbers, money, times and abbreviations spelled out as words, inline
+/// commands kept in `[[ ]]`. The speaking calls do this themselves; this shows what they will say.
 pub fn normalize(text: &str) -> String {
 	let mut buf = cbuf::new();
 	buf.write(0x20);
@@ -226,10 +234,17 @@ pub fn normalize(text: &str) -> String {
 	String::from_utf8_lossy(&out).into_owned()
 }
 
-// speaker state that carries over from sentence to sentence
+/// Speaks text with a chosen voice and rate, as 16-bit samples or through a [`SpeechSink`].
+///
+/// A `Speaker` can say several texts in a row. They run on as one stream: only the first starts with the short
+/// lead-in silence, the segment numbers keep counting, and the voice carries on where it left off. Use a new
+/// `Speaker` to start fresh.
 pub struct Speaker {
-	pub rate:  f32,			// speaking rate, 0.5 to 2
-	pub trace: bool,		// send each word's and segment's plan to SpeechSink::trace
+	/// Speaking rate: 1 is normal, 2 twice as fast, 0.5 half as fast; outside 0.5 to 2 it is clamped. An inline
+	/// `[[rate 1.5]]` changes it from its word on.
+	pub rate:  f32,
+	/// Send each word's and segment's plan to [`SpeechSink::trace`].
+	pub trace: bool,
 	synth:     _synth::engine,
 	contour:   _f0::Contour,
 	next_seg:  usize,		// stream index for the next segment
@@ -267,6 +282,7 @@ impl core::fmt::Debug for Speaker {
 }
 
 impl Speaker {
+	/// A speaker with the default voice (`VOICES[0]`) at the normal rate.
 	pub fn new() -> Speaker {
 		Speaker {
 			synth:    _synth::engine::new(),
@@ -282,10 +298,10 @@ impl Speaker {
 		}
 	}
 
-	// speak with this voice: one of VOICES, or a copy of one with its fields changed
+	/// Speak with this voice: one of [`VOICES`], or a copy of one with its fields changed.
 	pub fn set_voice(&mut self, v: Voice) { self.synth.set_voice(v); }
 
-	// breath in place of the voice
+	/// Whisper: breath takes the place of the voicing, with the same words, timing and vowels.
 	pub fn set_whisper(&mut self, on: bool) { self.synth.whisper = on; }
 
 	// a formant table in place of the built-in one, for the formant editor's preview; not part of the stable API
@@ -306,7 +322,9 @@ impl Speaker {
 		Ok(())
 	}
 
-	// play out what is still in the synthesizer
+	/// Play out the end of the speech. [`speak`](Self::speak) and [`sentence`](Self::sentence) hold back their
+	/// last sound to join it to what comes next: call `finish` after the last of them, or the end is cut off.
+	/// [`synthesize`](Self::synthesize) calls it for you.
 	pub async fn finish<O: SpeechSink>(&mut self, out: &mut O) -> Result<(), O::Error> {
 		// every sentence ends with its release and pause: let the pause run out, then silence
 		let mut first = true;
@@ -324,7 +342,10 @@ impl Speaker {
 		s
 	}
 
-	// synthesize one sentence of phone tokens
+	/// Say one sentence of phone tokens, skipping the text front end. Each word is a boundary ([`TOKEN_CW`], or
+	/// [`TOKEN_FW`] for a function word) and its phones' tokens ([`phone_token`]); [`TOKEN_COMMA`] breaks a phrase,
+	/// and [`TOKEN_PERIOD`], [`TOKEN_QMARK`] or [`TOKEN_BANG`] ends the sentence. `texts` has each word's text, for
+	/// the trace. Call [`finish`](Self::finish) after the last sentence.
 	pub async fn sentence<O: SpeechSink>(
 		&mut self, tokens: &[u8], texts: &[impl AsRef<str>], out: &mut O
 	) -> Result<(), O::Error> {
@@ -511,7 +532,8 @@ impl Speaker {
 		Ok(())
 	}
 
-	// synthesize text, sentence by sentence; finish plays out the end
+	/// Say `text` into `out`, sentence by sentence. Inline commands such as `[[rate 1.5]]` or `[[voice 2]]` change
+	/// the speech where they stand; the guide lists them. Call [`finish`](Self::finish) after the last text.
 	pub async fn speak<O: SpeechSink>(&mut self, text: &str, out: &mut O) -> Result<(), O::Error> {
 		let mut buf  = cbuf::new();					// text stream buffer
 		let mut wbuf = cbuf::new();					// word buffer
@@ -674,7 +696,7 @@ impl Speaker {
 		}
 	}
 
-	// speak text into writer, to the end
+	/// Say `text` into `writer` as 16-bit samples, then [`finish`](Self::finish).
 	pub async fn synthesize<W: WriteSample>(&mut self, text: &str, writer: W) -> Result<(), W::Error> {
 		let mut out = Pcm(writer);
 		self.speak(text, &mut out).await?;

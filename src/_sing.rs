@@ -97,21 +97,34 @@ const WANDER_DRAW:  u32 = 4;
 const MIN_HZ:           f32 = 40.0;
 const MAX_HZ:           f32 = 1600.0;
 
+/// How a [`Singer`] uses the notes.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Style {
-	Sing,		// each vowel held for its note, on the note's pitch
-	Rap,		// the same timing, with the pitch of speech
+	/// Each vowel held for its note, on the note's pitch.
+	Sing,
+	/// The same timing, with the pitch of speech.
+	Rap,
 }
 
+/// One note of a song, for [`Singer::sing`].
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Note<'a> {
-	pub key:   u8,			// MIDI key: 60 is middle C, 69 is A4 at 440 Hz
-	pub ms:    f32,			// length
-	pub lyric: &'a str,		// a word, "-" for the next syllable or a held vowel, "" for a rest
+	/// MIDI key: 60 is middle C, 69 is A4 at 440 Hz. Ignored for a rest.
+	pub key:   u8,
+	/// Length, in milliseconds.
+	pub ms:    f32,
+	/// The word sung on this note; `"-"` for the word's next syllable, or its vowel held on a new pitch once it has
+	/// none left; `""` for a rest.
+	pub lyric: &'a str,
 }
 
-// a score is notes separated by spaces: key:ms:lyric, or r:ms for a rest.
-// the key is a MIDI number (60 is middle C); a lyric of "-" sings the word's next syllable or holds the vowel
+/// Read a score written as text: notes separated by spaces, each `key:ms:lyric`, or `r:ms` for a rest. The error
+/// names the note that can't be read.
+///
+/// ```
+/// let notes = glottis::parse_score("67:300:happy 67:150:- 69:450:birthday r:300").unwrap();
+/// assert_eq!(notes.len(), 4);
+/// ```
 pub fn parse_score(score: &str) -> Result<Vec<Note<'_>>, String> {
 	let mut notes = Vec::new();
 	for item in score.split_whitespace() {
@@ -505,11 +518,16 @@ impl Melody {
 	}
 }
 
+/// Sings notes with the same voices as [`Speaker`](crate::Speaker), or raps them with the pitch of speech.
 pub struct Singer {
-	pub trace: bool,		// send each phone's plan to SpeechSink::trace
+	/// Send each phone's plan to [`SpeechSink::trace`](crate::SpeechSink::trace).
+	pub trace: bool,
+	/// [`Style::Sing`] (the default) or [`Style::Rap`].
 	pub style: Style,
-	pub humanize: f32,		// how human the timing and pitch drift: 0 exact as written, 1 natural
-	pub seed:  u32,			// the take: the same seed always drifts the same way
+	/// How much the timing and pitch drift like a person's: 0 exactly as written, 1 natural (the default).
+	pub humanize: f32,
+	/// Which take: the same seed always drifts the same way.
+	pub seed:  u32,
 	synth:     _synth::engine,
 	melody:    Melody,
 	contour:   _f0::Contour,	// the pitch when rapped
@@ -538,6 +556,7 @@ impl core::fmt::Debug for Singer {
 }
 
 impl Singer {
+	/// A singer with the default voice, singing, humanized at 1.
 	pub fn new() -> Singer {
 		let mut synth = _synth::engine::new();
 		synth.vowel_glide_ms = Some(DIPHTHONG_GLIDE_MS);
@@ -567,13 +586,14 @@ impl Singer {
 		}
 	}
 
-	// sing with this voice: one of VOICES, or a copy of one with its fields changed
+	/// Sing with this voice: one of [`VOICES`](crate::VOICES), or a copy of one with its fields changed.
 	pub fn set_voice(&mut self, v: Voice) { self.synth.set_voice(v); }
 
-	// breath in place of the voice
+	/// Whisper: breath takes the place of the voicing.
 	pub fn set_whisper(&mut self, on: bool) { self.synth.whisper = on; }
 
-	// sing a passage of notes; finish plays out the end
+	/// Sing a passage of notes into `out`. Passages run on into each other: call [`finish`](Self::finish) after
+	/// the last, or its end is cut off.
 	pub async fn sing<O: SpeechSink>(&mut self, notes: &[Note<'_>], out: &mut O) -> Result<(), O::Error> {
 		self.melody.drop_before(self.prev_seg, self.prev_ms);
 		(self.prev_seg, self.prev_ms) = (self.next_seg, self.clock);
@@ -617,7 +637,7 @@ impl Singer {
 		Ok(())
 	}
 
-	// play out what is still in the synthesizer
+	/// Play out the end of the song.
 	pub async fn finish<O: SpeechSink>(&mut self, out: &mut O) -> Result<(), O::Error> {
 		let mut first = true;
 		while self.synth.is_not_last() {

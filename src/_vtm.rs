@@ -185,26 +185,42 @@ const AIR_LP_HZ: f32 = 12000.0;
 const AIR_GAIN: f32 = 12.0;
 const AIR_K: i64 = (AIR_GAIN * 65536.0) as i64;
 
-// a voice profile: scales in percent of the formant table's voice (100 leaves it alone), plus source changes.
-// non_exhaustive so a new field isn't a breaking change: callers copy one of VOICES and change it
+/// A voice: the male voice's pitch, formants and voice source, scaled.
+///
+/// Fields given in percent scale the male voice's (100 leaves it alone). Make your own voice from a copy of one of
+/// [`VOICES`] with its fields changed; a `Voice` can't be built field by field, so new fields can come later without
+/// breaking your code.
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct Voice {
-	pub f0:    f32,		// pitch
-	pub range: f32,		// pitch excursion around the contour's reference pitch
-	pub f1:    f32,		// F1
-	pub f2:    f32,		// F2
-	pub f3:    f32,		// F3
-	pub fhi:   f32,		// F4 and up, and the nasal pole
-	pub rd:    f32,		// glottal tilt (Rd), higher is softer
-	pub br:    f32,		// breath noise added, in dB
-	pub db:    f32,		// output level change, in dB, to match the male voice's loudness
-	pub fl:    f32,		// slow pitch flutter, on the KLGLOTT88 flutter scale (100 is strong)
-	pub jit:   f32,		// jitter: average change of the period from one pulse to the next, in %
-	pub shim:  f32,		// shimmer: average change of the level from one pulse to the next, in dB
+	/// Pitch, in percent.
+	pub f0:    f32,
+	/// How far the pitch moves around its middle, in percent.
+	pub range: f32,
+	/// First formant (F1), in percent.
+	pub f1:    f32,
+	/// Second formant (F2), in percent.
+	pub f2:    f32,
+	/// Third formant (F3), in percent.
+	pub f3:    f32,
+	/// F4 and up, and the nasal resonance, in percent.
+	pub fhi:   f32,
+	/// Glottal tilt, in percent: higher is a softer, breathier source.
+	pub rd:    f32,
+	/// Breath noise mixed in, in dB.
+	pub br:    f32,
+	/// Output level change, in dB.
+	pub db:    f32,
+	/// Slow pitch flutter: 0 is none, 100 strong.
+	pub fl:    f32,
+	/// Jitter: the average change of the pitch period from one pulse to the next, in percent.
+	pub jit:   f32,
+	/// Shimmer: the average change of the level from one pulse to the next, in dB.
+	pub shim:  f32,
 }
 
-// voice profiles, picked by number; 0-4 follow head size, 5 and up are silly
+/// The built-in voices, by number: 0 male (the default), 1 large head, 2 female, 3 child, 4 giant, 5 deep voice
+/// with a tiny head, 6 pulled apart, 7 shaky.
 pub const VOICES: [Voice; 8] = [
 	// 0 male voice, its source as tense as a recorded man's (H1-H2 about -4 dB)
 	Voice { f0: 100.0, range: 100.0, f1: 100.0, f2: 100.0, f3: 100.0, fhi: 100.0,

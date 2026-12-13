@@ -66,9 +66,15 @@ pub const FW:     u8 = 55;		// function word
 pub const PAU:    u8 = 56;		// silent pause
 
 // the same boundaries as tokens from the dictionary and letter-to-sound
+/// Starts a content word, for [`Speaker::sentence`](crate::Speaker::sentence).
 pub const TOKEN_CW:     u8 = 90;
+/// A comma: a phrase break inside the sentence.
 pub const TOKEN_COMMA:  u8 = 91;
+/// Ends a statement.
 pub const TOKEN_PERIOD: u8 = 92;
+/// Ends a question, with a question's pitch.
 pub const TOKEN_QMARK:  u8 = 93;
+/// Ends an exclamation.
 pub const TOKEN_BANG:   u8 = 94;
+/// Starts a function word ("the", "of", "to"), which is said lighter than a content word.
 pub const TOKEN_FW:     u8 = 95;
