@@ -159,10 +159,10 @@ fn release_phone(last_phone: u8) -> u8 {
 }
 
 /// The token for one phone, for [`Speaker::sentence`]: `p` is a phone number from 1 (aa) to 44 (zh), listed in
-/// the guide. A vowel gets secondary stress; [`stressed_token`] picks another. `None` for a phone with no token.
+/// the guide. A vowel gets primary stress; [`stressed_token`] picks another. `None` for a phone with no token.
 pub fn phone_token(p: u8) -> Option<u8> {
 	if p == SIL { return None; }
-	stressed_token(p, 2)
+	stressed_token(p, 1)
 }
 
 // a [[pause]]'s length, or a comma's for a pause given none
@@ -849,7 +849,7 @@ mod tests {
 		for p in 1..=44 {
 			let (a, b, s, _) = _utils::PHNIDToPhoneme(phone_token(p).unwrap());
 			assert_eq!((a, b), (p, 0));
-			assert!(!_utt::is_vowel(p) || s == 2 || matches!(p, 6 | 7 | 20), "phone {} stress {}", p, s);
+			assert!(!_utt::is_vowel(p) || s == 1 || matches!(p, 6 | 7 | 20), "phone {} stress {}", p, s);
 		}
 		assert!(phone_token(0).is_none() && phone_token(48).is_none());
 	}

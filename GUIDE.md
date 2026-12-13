@@ -164,7 +164,8 @@ implements sample alone.
 ## 6. SAYING PHONES DIRECTLY
 Speaker::sentence skips the text front end and says phone tokens: a word
 boundary, the word's phones, then an end mark. phone_token turns a phone
-number (list below) into its token. The word texts may be &str or String:
+number (list below) into its token, with primary stress on a vowel. The
+word texts may be &str or String:
 
     use glottis::{Speaker, TOKEN_CW, TOKEN_PERIOD, phone_token};
 
