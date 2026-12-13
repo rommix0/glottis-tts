@@ -3,6 +3,9 @@ name = "tts_synth"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+description = "A no_std formant text-to-speech synthesizer for English"
+# the example stays in so its [[example]] target still resolves in the published package
+include = ["/src/**", "/tts_demo.rs", "/README.md", "/LICENSE-*"]
 
 [dependencies]
 libm = "0.2.16"
