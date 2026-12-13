@@ -1,5 +1,5 @@
 [package]
-name = "tts_synth"
+name = "glottis"
 version = "1.0.53"
 edition = "2024"
 rust-version = "1.88"

@@ -6,9 +6,9 @@ use std::future::Future;
 use std::io::{BufWriter, Cursor, Seek, Write};
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
-use tts_synth::{_vtm, Singer, SpeechSink, Style, Speaker, SAMPLE_RATE, normalize, parse_score, phone_token, to_i16};
-use tts_synth::_phone::{TOKEN_CW, TOKEN_PERIOD};
-use tts_synth::_vtbl::TABLE_LEN;
+use glottis::{_vtm, Singer, SpeechSink, Style, Speaker, SAMPLE_RATE, normalize, parse_score, phone_token, to_i16};
+use glottis::_phone::{TOKEN_CW, TOKEN_PERIOD};
+use glottis::_vtbl::TABLE_LEN;
 
 // WAV format: mono at the synth's rate, 16-bit int or 32-bit float samples
 fn wav_spec(pcm16: bool) -> hound::WavSpec {

@@ -20,7 +20,7 @@ WriteSample, or to a SpeechSink for the float samples and the trace.
 //! [`SAMPLE_RATE`]. It needs only an allocator.
 //!
 //! ```
-//! use tts_synth::{WriteSample, synthesize};
+//! use glottis::{WriteSample, synthesize};
 //!
 //! struct Samples(Vec<i16>);
 //!

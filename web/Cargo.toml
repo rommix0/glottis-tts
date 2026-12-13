@@ -10,7 +10,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-tts_synth = { path = ".." }
+glottis = { path = ".." }
 
 [profile.release]
 lto = true

@@ -16,7 +16,7 @@ build it and copy it next to the page:
 use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
-use tts_synth::{_vtm::VOICES, SAMPLE_RATE, Singer, Speaker, SpeechSink, Style, parse_score};
+use glottis::{_vtm::VOICES, SAMPLE_RATE, Singer, Speaker, SpeechSink, Style, parse_score};
 
 // what the page and the module pass each other
 struct Buffers {
@@ -52,7 +52,7 @@ fn block_on<F: Future>(f: F) -> F::Output {
 	}
 }
 
-fn voice(n: usize) -> tts_synth::_vtm::Voice { VOICES[n.min(VOICES.len() - 1)] }
+fn voice(n: usize) -> glottis::_vtm::Voice { VOICES[n.min(VOICES.len() - 1)] }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn sample_rate() -> u32 { SAMPLE_RATE }

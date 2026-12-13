@@ -49,7 +49,7 @@ On a desktop PC it runs over 400 times faster than real time: 24 s of speech in 
 ## Quick start
 
 ```rust
-use tts_synth::{WriteSample, synthesize};
+use glottis::{WriteSample, synthesize};
 
 struct Samples(Vec<i16>);
 

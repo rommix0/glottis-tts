@@ -1,6 +1,6 @@
-# HOW TO USE TTS_SYNTH (src/lib.rs)
+# HOW TO USE GLOTTIS (src/lib.rs)
 
-tts_synth turns English text into speech: mono, signed 16-bit samples at
+glottis turns English text into speech: mono, signed 16-bit samples at
 SAMPLE_RATE (22050 Hz). It is a no_std library that needs only an allocator,
 so the same code runs on a desktop, or on a microcontroller with an FPU.
 
@@ -8,22 +8,22 @@ so the same code runs on a desktop, or on a microcontroller with an FPU.
 In your Cargo.toml:
 
     [dependencies]
-    tts_synth = "1.0"
+    glottis = "1.0"
 
 For 44100 Hz output (a music host, a plugin), turn on the rate-44100 feature:
 
-    tts_synth = { version = "1.0", features = ["rate-44100"] }
+    glottis = { version = "1.0", features = ["rate-44100"] }
 
 SAMPLE_RATE is then 44100. The voice sounds the same as at 22050 Hz, with nothing
 above 11 kHz, and the DSP does twice the work, so keep 22050 Hz on a small chip.
 The feature applies to the whole program: if any crate turns it on, every user of
-tts_synth in that program gets 44100 Hz.
+glottis in that program gets 44100 Hz.
 
 ## 2. SPEAK SOME TEXT
 Implement WriteSample for wherever the samples should go, then call synthesize:
 
     use std::{convert::Infallible, pin::pin, task::{Context, Poll, Waker}};
-    use tts_synth::{SAMPLE_RATE, WriteSample, synthesize};
+    use glottis::{SAMPLE_RATE, WriteSample, synthesize};
 
     struct Samples(Vec<i16>);
 
@@ -65,7 +65,7 @@ Writers that wait or fail:
 ## 3. VOICE AND SPEAKING RATE
 Speaker gives the settings that synthesize leaves at their defaults:
 
-    use tts_synth::{Speaker, _vtm};
+    use glottis::{Speaker, _vtm};
 
     let mut sp = Speaker::new();
     sp.rate = 1.2;                          // 0.5 (slow) to 2.0 (fast)
@@ -119,7 +119,7 @@ sample as an f32 (-1 to 1), the index of the segment (phone) it belongs to,
 and, with sp.trace = true, a text line per word and segment describing its
 plan. Call finish after the last speak to play out the end:
 
-    use tts_synth::{SpeechSink, Speaker};
+    use glottis::{SpeechSink, Speaker};
 
     struct Floats { x: Vec<f32>, seg: Vec<usize> }
 
@@ -155,7 +155,7 @@ Speaker::sentence skips the text front end and says phone tokens: a word
 boundary, the word's phones, then an end mark. phone_token turns a phone
 number (list below) into its token. The word texts may be &str or String:
 
-    use tts_synth::{Speaker, phone_token};
+    use glottis::{Speaker, phone_token};
 
     let mut sp = Speaker::new();
     let aa = phone_token(1).unwrap();
@@ -197,7 +197,7 @@ middle C, 69 is A4 at 440 Hz), a length in ms and a lyric:
                   pitch once it has none left
     ""            a rest
 
-    use tts_synth::{Note, Singer};
+    use glottis::{Note, Singer};
 
     let notes = [
         Note { key: 0,  ms: 300.0, lyric: "" },
@@ -207,7 +207,7 @@ middle C, 69 is A4 at 440 Hz), a length in ms and a lyric:
         Note { key: 55, ms: 450.0, lyric: "-" },
     ];
     let mut singer = Singer::new();
-    singer.synth.set_voice(tts_synth::_vtm::VOICES[2]);
+    singer.synth.set_voice(glottis::_vtm::VOICES[2]);
     singer.sing(&notes, &mut sink).await?;
     singer.finish(&mut sink).await?;
 
