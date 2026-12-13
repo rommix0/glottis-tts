@@ -16,6 +16,33 @@ and voice (through its synth) across sentences. the samples go to a
 WriteSample, or to a SpeechSink for the float samples and the trace.
 
 */
+//! A `no_std` formant text-to-speech synthesizer for English: text in, mono signed 16-bit samples out at
+//! [`SAMPLE_RATE`]. It needs only an allocator.
+//!
+//! ```
+//! use tts_synth::{WriteSample, synthesize};
+//!
+//! struct Samples(Vec<i16>);
+//!
+//! impl WriteSample for Samples {
+//!     type Error = core::convert::Infallible;
+//!     async fn write_sample(&mut self, s: i16) -> Result<(), Self::Error> {
+//!         self.0.push(s);
+//!         Ok(())
+//!     }
+//! }
+//!
+//! // run it on any executor; the samples arrive as they are made
+//! async fn speak() -> Result<Vec<i16>, core::convert::Infallible> {
+//!     let mut out = Samples(Vec::new());
+//!     synthesize("Hello, world.".to_string(), &mut out).await?;
+//!     Ok(out.0)
+//! }
+//! ```
+//!
+//! The [README](https://github.com/rommix0/glottis-tts#readme) lists the features and has samples to listen to;
+//! the [guide](https://github.com/rommix0/glottis-tts/blob/main/GUIDE.md) covers voices, rate, inline commands,
+//! float samples and timing, phone input, singing, and running without `std`.
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 #![cfg_attr(not(test), no_std)]
 
