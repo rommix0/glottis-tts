@@ -4,9 +4,10 @@ DURATION RULES
 
 each segment's duration is
 
-	dur = min + (inherent - min) * product_of_rule_factors / (rate * TEMPO)
+	dur = (min + (inherent - min) * product_of_rule_factors / TEMPO) / rate
 
-so only the stretchable part above the minimum is scaled.
+the rules stretch only the part above the minimum; the speaking rate scales the whole segment,
+so rate 2 is twice as fast.
 
 */
 use crate::_utt::{Utterance, Boundary, is_vowel, is_voiced, is_obstruent, is_stop};
@@ -104,11 +105,11 @@ pub fn pause_after(end: Boundary, rate: f32) -> f32 {
 		Boundary::Minor => MINOR_PAUSE_MS,
 		_ => SENTENCE_PAUSE_MS
 	};
-	ms / tempo(rate)
+	ms / (TEMPO * speed(rate))
 }
 
-// speaking rate times TEMPO, rate clamped to MIN_RATE..MAX_RATE (NaN means the normal rate)
-fn tempo(rate: f32) -> f32 { if rate.is_nan() { TEMPO } else { rate.clamp(MIN_RATE, MAX_RATE) * TEMPO } }
+// the speaking rate clamped to MIN_RATE..MAX_RATE (NaN means the normal rate)
+fn speed(rate: f32) -> f32 { if rate.is_nan() { 1.0 } else { rate.clamp(MIN_RATE, MAX_RATE) } }
 
 // each segment's length, at its word's rate
 pub fn assign(utt: &mut Utterance) {
@@ -120,7 +121,7 @@ pub fn assign(utt: &mut Utterance) {
 		let (factor, rules) = rule_factor(utt, i, accented[i]);
 		let pd = phone_dur(utt.segs[i].phone);
 		let rate = utt.words[utt.segs[i].word].rate;
-		utt.segs[i].dur_ms = pd.min + (pd.inherent - pd.min) * factor / tempo(rate);
+		utt.segs[i].dur_ms = (pd.min + (pd.inherent - pd.min) * factor / TEMPO) / speed(rate);
 		utt.segs[i].rules = rules;
 	}
 }
@@ -215,26 +216,21 @@ mod tests {
 	}
 
 	#[test]
-	fn rate_shortens_but_respects_min() {
+	fn rate_divides_every_segment_and_pause() {
 		// k 'ae t  s 'ae t .
 		let toks = [CW, 56, 16, 76, CW, 72, 16, 76, PERIOD];
-		let mut a = build(&toks);
-		let mut b = build(&toks);
-		assign(&mut a);
-		for w in &mut b.words { w.rate = 1.5; }
-		assign(&mut b);
-		// the stretchable part above min shrinks by the rate, the min stays
-		for i in 0..a.segs.len() {
-			let pd = phone_dur(a.segs[i].phone);
-			assert!(b.segs[i].dur_ms >= pd.min);
-			assert!((stretch(&b, i) * 1.5 - stretch(&a, i)).abs() < 0.01,
-				"{}: {} ms at rate 1.5, {} at 1", i, b.segs[i].dur_ms, a.segs[i].dur_ms);
+		for rate in [MIN_RATE, 1.5, MAX_RATE] {
+			let mut a = build(&toks);
+			let mut b = build(&toks);
+			assign(&mut a);
+			for w in &mut b.words { w.rate = rate; }
+			assign(&mut b);
+			for i in 0..a.segs.len() {
+				assert!((b.segs[i].dur_ms * rate - a.segs[i].dur_ms).abs() < 0.01,
+					"{}: {} ms at rate {}, {} at 1", i, b.segs[i].dur_ms, rate, a.segs[i].dur_ms);
+			}
+			assert!((pause_after(Boundary::Comma, rate) * rate - pause_after(Boundary::Comma, 1.0)).abs() < 0.01);
 		}
-		// stops shrink with the rate like everything else
-		assert!(b.segs[0].dur_ms < a.segs[0].dur_ms);
-		assert!(b.segs[1].dur_ms < a.segs[1].dur_ms);
-		// pauses shrink by the rate too
-		assert_eq!(pause_after(Boundary::Comma, 2.0), COMMA_PAUSE_MS / (2.0 * TEMPO));
 	}
 
 	#[test]
