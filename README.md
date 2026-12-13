@@ -44,29 +44,71 @@ English only, and no SSML.
 
 ## Performance
 
-On a desktop PC it runs over 400 times faster than real time: 24 s of speech in about 0.05 s, process start included, release build.
+On a desktop PC it synthesizes over 500 times faster than real time: 22.8 s of speech in about 0.045 s, release build.
+
+## Install
+
+```toml
+[dependencies]
+glottis = "1.0"
+```
+
+It needs Rust 1.88 or later. For 44100 Hz output, use `glottis = { version = "1.0", features = ["rate-44100"] }`.
 
 ## Quick start
 
+A whole program that speaks into a `Vec`:
+
 ```rust
 use glottis::{WriteSample, synthesize};
+use std::{convert::Infallible, future::Future, pin::pin, task::{Context, Poll, Waker}};
 
 struct Samples(Vec<i16>);
 
 impl WriteSample for Samples {
-    type Error = std::convert::Infallible;
+    type Error = Infallible;
     async fn write_sample(&mut self, s: i16) -> Result<(), Self::Error> {
         self.0.push(s);
         Ok(())
     }
 }
 
-// inside an async context:
-let mut out = Samples(Vec::new());
-synthesize("Hello, world.", &mut out).await?;
+// run a future to its end; enough here, since Samples never waits
+fn block_on<F: Future>(f: F) -> F::Output {
+    let mut f = pin!(f);
+    let mut cx = Context::from_waker(Waker::noop());
+    loop {
+        if let Poll::Ready(r) = f.as_mut().poll(&mut cx) {
+            return r;
+        }
+    }
+}
+
+fn main() {
+    let mut out = Samples(Vec::new());
+    let Ok(()) = block_on(synthesize("Hello, world.", &mut out));
+    // out.0 holds the speech: mono, 16-bit, at glottis::SAMPLE_RATE samples per second
+}
 ```
 
-Try it from the command line. On Windows it speaks on the default output device; elsewhere, add `--wav FILE` to save it:
+In an async runtime, `.await` the call instead. A writer may wait, to keep pace with an audio device.
+
+For another voice or rate, use a `Speaker`:
+
+```rust
+use glottis::{Speaker, VOICES};
+
+let mut sp = Speaker::new();
+sp.rate = 1.2;                  // 0.5 (slow) to 2 (fast)
+sp.set_voice(VOICES[2]);        // female
+let Ok(()) = block_on(sp.synthesize("Hello again.", &mut out));
+```
+
+See [GUIDE.md](GUIDE.md) for the full guide: voices, rate, inline commands, float samples and timing, phone input, singing, and running without `std`. The API is documented on [docs.rs](https://docs.rs/glottis).
+
+## Try it
+
+From a clone of the repository, try it from the command line. On Windows it speaks on the default output device; elsewhere, add `--wav FILE` to save it:
 
 ```bash
 cargo run --release --example tts_demo -- "this is an example sentence."
@@ -74,13 +116,11 @@ cargo run --release --example tts_demo -- "this is an example sentence."
 
 Options include `--wav FILE`, `--voice N`, `--whisper`, `--rate R`, `--16bit`, `--text`, `--trace`, `--phone N` and `--sing SCORE`; `--help` lists them all.
 
-See [GUIDE.md](GUIDE.md) for the full guide: voices, rate, inline commands, float samples and timing, phone input, singing, and running without `std`.
-
-There is also a [browser demo](https://rommix0.github.io/glottis/) for speaking, singing and rapping. It is built from the `web/` crate as WebAssembly; `web/src/lib.rs` says how.
+There is also a [browser demo](https://rommix0.github.io/glottis/) for speaking, singing and rapping. It is built from the repository's `web/` crate as WebAssembly; `web/src/lib.rs` says how.
 
 ## Tools
 
-The `tools/` folder holds Python scripts for building and checking the project:
+The repository's `tools/` folder, which is not part of the crate, holds Python scripts for building and checking the project:
 
 - `build_lexicon.py` builds the letter-to-sound tree and exceptions dictionary from the included lexicon files
 - `build_normalizer.py` builds the text normalizer from `normalizer_rules.txt` (needs `re2c`)
