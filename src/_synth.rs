@@ -46,8 +46,9 @@ const BURST_GAIN_DB: f32 = -4.0;
 const BURST_UNSTRESSED_DB: f32 = -6.0;
 const BURST_SIBILANT_DB: f32 = 0.0;
 
-// share of a phone its formants hold their first target before gliding to the second
+// share of a phone its formants hold their first target before gliding to the second; a diphthong glides sooner
 const GLIDE_AT: f32 = 0.4;
+const DIPHTHONG_GLIDE_AT: f32 = 0.25;
 
 // cut a burst into an l, r, w or y duller than an open vowel by this share of 40 log10(F1 * F2 / RELEASE_REF)
 const RELEASE_FOLLOW: f32 = 0.5;
@@ -1089,7 +1090,8 @@ impl engine {
 		let (a, b, next) = (self.start_targets(), self.end_targets(), self.next_start_targets());
 		let right = core::array::from_fn(|k| _locus::boundary(here, there, k, b[k], next[k]));
 		let len = self.marker_B + self.marker_BA;
-		let mut glide = (GLIDE_AT * len as f32) as i32;
+		let glide_at = if self.pft_c & DIPHTHONG != 0 { DIPHTHONG_GLIDE_AT } else { GLIDE_AT };
+		let mut glide = (glide_at * len as f32) as i32;
 		if self.pft_c & VOWEL != 0 && let Some(ms) = self.vowel_glide_ms {
 			// hold the first target and glide only at the end, as a held sung diphthong does
 			glide = glide.max(len - samples(ms));
@@ -2778,6 +2780,18 @@ mod tests {
 		};
 		assert!(ah(34) <= 0.0, "s breath {} dB", ah(34));
 		assert!(ah(35) > 0.0, "sh lost its breath");
+	}
+
+	#[test]
+	fn a_diphthong_starts_its_glide_a_quarter_in() {
+		// a long ay is already on its way to its second target a third of the way through
+		let mut moved = 0.0;
+		drive(&[(PAU, 50, true), (AY, 300, true), (PAU, 100, true), (SIL, 50, true)], |e, _| {
+			if e.phn_c == AY && e.counter == ms(100.0) {
+				moved = (e.F2_reg - e.F2_A_src) / (e.F2_B_src - e.F2_A_src);
+			}
+		});
+		assert!(moved > 0.05, "ay F2 {:.2} of the way to its second target at 100 ms", moved);
 	}
 
 	#[test]

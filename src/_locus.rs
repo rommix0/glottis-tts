@@ -21,6 +21,9 @@ const F3: usize = 2;
 // how long a ramp takes to reach its steady speed, and to come off it
 const CORNER_MS: f32 = 3.0;
 
+// the quickest glide from a phone's first target to its second: a short phone stops part way, as a speaker's does
+const GLIDE_MIN_MS: f32 = 60.0;
+
 #[derive(Clone, Copy)]
 pub enum Class { Silence, Vowel, Sonorant, Obstruent }
 
@@ -151,10 +154,12 @@ impl Path {
 				rl = (rl as f32 * scale) as i32;
 				rr = (rr as f32 * scale) as i32;
 			}
+			// the glide ends on the second target where the exit ramp starts, unless it is too short to get there
+			let span = (len - rr - glide).max(samples(GLIDE_MIN_MS));
 			let target = |x: i32| if x <= glide || len <= glide {
 				a[k]
 			} else {
-				a[k] + (b[k] - a[k]) * (x - glide) as f32 / (len - glide) as f32
+				a[k] + (b[k] - a[k]) * ((x - glide) as f32 / span as f32).min(1.0)
 			};
 			let (x1, x2) = (rl, len - rr);
 			let g = glide.clamp(x1, x2);
@@ -228,6 +233,26 @@ mod tests {
 		assert!((p.at(50)[F2] - 1500.0).abs() < 1.0);
 		assert_eq!(p.at(500)[F2], 2000.0);
 		assert_eq!(p.at(1000)[F2], 3000.0);
+	}
+
+	#[test]
+	fn a_glide_reaches_its_second_target_before_the_exit_ramp() {
+		let left = [Edge::at(1000.0); TRACKS];
+		let right = [Edge { value: 1000.0, ramp_l: samples(40.0), ramp_r: 0 }; TRACKS];
+		let len = samples(200.0);
+		let p = Path::build(len, &left, &right, &[1000.0; TRACKS], &[2000.0; TRACKS], samples(50.0));
+		assert!((p.at(len - samples(40.0))[F2] - 2000.0).abs() < 1.0, "F2 {}", p.at(len - samples(40.0))[F2]);
+	}
+
+	#[test]
+	fn a_glide_too_short_for_its_minimum_stops_part_way() {
+		// 30 ms between the glide start and the exit ramp gets half of a 60 ms glide
+		let left = [Edge::at(1000.0); TRACKS];
+		let right = [Edge { value: 1000.0, ramp_l: samples(20.0), ramp_r: 0 }; TRACKS];
+		let len = samples(70.0);
+		let p = Path::build(len, &left, &right, &[1000.0; TRACKS], &[2000.0; TRACKS], samples(20.0));
+		let x = p.at(len - samples(20.0))[F2];
+		assert!((x - 1500.0).abs() < 10.0, "F2 {}", x);
 	}
 
 	#[test]
