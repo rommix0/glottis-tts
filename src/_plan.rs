@@ -123,6 +123,7 @@ pub struct Player {
 	until_gap: usize,	// samples of the playing rest before its gap, 0 if it has none
 	gap_next:  usize,	// that gap's length
 	gap:       usize,	// silence left to play
+	fresh:     bool,	// nothing played since the start or a seek
 }
 
 impl Default for Player {
@@ -139,12 +140,16 @@ impl Player {
 	/// A player at the start of a song, with the default voice.
 	pub fn new() -> Player {
 		Player {
-			synth: singing_engine(), f0: REF_HZ, at: 0, next_step: 0, loaded: 0, until_gap: 0, gap_next: 0, gap: 0
+			synth: singing_engine(), f0: REF_HZ, at: 0, next_step: 0, loaded: 0, until_gap: 0, gap_next: 0, gap: 0,
+			fresh: true,
 		}
 	}
 
-	/// Sing with this voice from the next sample on.
-	pub fn set_voice(&mut self, v: Voice) { self.synth.set_voice(v); }
+	/// Sing with this voice from the next sample on. In the middle of a sound it glides there without a click, so
+	/// it can be called over and over with a moving voice; once every 64 samples is often enough.
+	pub fn set_voice(&mut self, v: Voice) {
+		if self.fresh { self.synth.set_voice(v); } else { self.synth.glide_voice(v); }
+	}
 
 	/// Go to a sample of the song. Before its start and after its end there is silence.
 	pub fn seek(&mut self, plan: &Plan, sample: i64) {
@@ -157,10 +162,12 @@ impl Player {
 			self.next(plan);
 			self.skip_gap(sample);
 		}
+		self.fresh = true;
 	}
 
 	/// The next sample, -1 to 1; 0 after the end.
 	pub fn next(&mut self, plan: &Plan) -> f32 {
+		self.fresh = false;
 		if self.at < 0 {
 			self.at += 1;
 			return 0.0;
@@ -326,5 +333,99 @@ mod tests {
 		let x = played(&plan, 2, 0, plan.len());
 		let quiet = &x[ms(800)..ms(3100)];
 		assert!(quiet.iter().all(|v| v.abs() < 1e-4), "peak {}", quiet.iter().fold(0.0f32, |m, v| m.max(v.abs())));
+	}
+
+	// sing a long la, the voice at each frame given by its sample
+	fn la_with(voice_at: impl Fn(usize) -> Voice) -> Vec<f32> {
+		let plan = plan("60:3000:la");
+		let mut player = Player::new();
+		let mut x = Vec::new();
+		for i in 0..ms(2500) {
+			if i % 64 == 0 { player.set_voice(voice_at(i)); }
+			x.push(player.next(&plan));
+		}
+		x
+	}
+
+	// the loudest 5 ms above 8 kHz, in dB
+	fn loudest_top(x: &[f32]) -> f32 {
+		const HALF: i32 = 24;
+		let cut = 8000.0 / m_sr as f32;
+		let taps: Vec<f32> = (-HALF..=HALF).map(|k| {
+			let w = 0.5 + 0.5 * libm::cosf(core::f32::consts::PI * k as f32 / (HALF + 1) as f32);
+			let t = 2.0 * core::f32::consts::PI * cut * k as f32;
+			let low = if k == 0 { 2.0 * cut } else { libm::sinf(t) / (core::f32::consts::PI * k as f32) };
+			w * (if k == 0 { 1.0 } else { 0.0 } - low)
+		}).collect();
+		let top: Vec<f32> = x.windows(taps.len()).map(|w| w.iter().zip(&taps).map(|(a, b)| a * b).sum()).collect();
+		top.chunks_exact(ms(5)).map(rms_db).fold(f32::MIN, f32::max)
+	}
+
+	#[test]
+	fn a_gliding_voice_ends_up_as_set() {
+		let moved = la_with(|i| if i < ms(1000) { VOICES[0] } else { VOICES[2] });
+		let still = la_with(|_| VOICES[2]);
+		for w in (ms(1300)..ms(2400)).step_by(ms(100)) {
+			let (a, b) = (rms_db(&moved[w..w + ms(100)]), rms_db(&still[w..w + ms(100)]));
+			assert!((a - b).abs() < 1.0, "{} dB for {} at {}", a, b, w);
+		}
+	}
+
+	#[test]
+	fn moving_a_control_does_not_click() {
+		type Field = (&'static str, fn(&mut Voice) -> &mut f32, f32, f32);
+		let fields: [Field; 10] = [
+			("f1", |v| &mut v.f1, 60.0, 160.0),
+			("f2", |v| &mut v.f2, 60.0, 160.0),
+			("f3", |v| &mut v.f3, 60.0, 160.0),
+			("fhi", |v| &mut v.fhi, 60.0, 160.0),
+			("rd", |v| &mut v.rd, 50.0, 300.0),
+			("br", |v| &mut v.br, 0.0, 15.0),
+			("db", |v| &mut v.db, -6.0, 6.0),
+			("fl", |v| &mut v.fl, 0.0, 250.0),
+			("jit", |v| &mut v.jit, 0.0, 2.0),
+			("shim", |v| &mut v.shim, 0.0, 1.5),
+		];
+		let (from, to) = (ms(1000), ms(1050));
+		for (name, field, lo, hi) in fields {
+			let at = |x: f32| {
+				let mut v = VOICES[0];
+				*field(&mut v) = lo + (hi - lo) * x;
+				v
+			};
+			let cut = ms(900)..ms(1200);
+			// the sweep passes through every setting, and one in the middle can be the brightest
+			let still = (0..=8).map(|k| loudest_top(&la_with(|_| at(k as f32 / 8.0))[cut.clone()])).fold(f32::MIN, f32::max);
+			let sweep = |i: usize| (i as f32 - from as f32) / (to - from) as f32;
+			let up = loudest_top(&la_with(|i| at(sweep(i).clamp(0.0, 1.0)))[cut.clone()]);
+			let down = loudest_top(&la_with(|i| at(1.0 - sweep(i).clamp(0.0, 1.0)))[cut]);
+			// below -90 dB nothing is heard
+			assert!(up.max(down) < still.max(-90.0) + 6.0, "{}: {} dB up, {} down, {} still", name, up, down, still);
+		}
+	}
+
+	#[test]
+	fn an_unchanged_voice_glides_to_nothing() {
+		let plan = plan("60:3000:la");
+		assert!(la_with(|_| VOICES[2]) == played(&plan, 2, 0, ms(2500)));
+	}
+
+	// how much of a core singing takes with every control moving: cargo test --release cost -- --ignored --nocapture
+	#[test]
+	#[ignore]
+	fn cost_with_every_control_moving() {
+		let plan = plan("60:30000:la");
+		let mut player = Player::new();
+		let t = std::time::Instant::now();
+		for i in 0..plan.len() {
+			if i % 64 == 0 {
+				let k = 1.0 + 0.2 * libm::sinf(i as f32 * 1e-3);
+				let mut v = VOICES[2];
+				for f in [&mut v.f1, &mut v.f2, &mut v.f3, &mut v.fhi, &mut v.rd, &mut v.br, &mut v.db] { *f *= k; }
+				player.set_voice(v);
+			}
+			player.next(&plan);
+		}
+		println!("{:.2}% of real time", 100.0 * t.elapsed().as_secs_f64() * m_sr as f64 / plan.len() as f64);
 	}
 }

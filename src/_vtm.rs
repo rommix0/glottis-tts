@@ -248,9 +248,14 @@ pub const VOICES: [Voice; 8] = [
 		rd: 110.0, br: 2.0, db:  1.1, fl: 250.0, jit: 1.5, shim: 1.0 },
 ];
 
+fn formant_scales(v: &Voice) -> [f32; 4] { [v.f1, v.f2, v.f3, v.fhi] }
+
 // measure aspiration's loudness at a voice's scale: white noise through the cascade and lips, times the output level.
 // a bigger scale lets more noise through, but the voice's db only evens out its vowels
-fn asp_level(v: &Voice) -> f32 {
+fn asp_level(v: &Voice) -> f32 { asp_shape(v) * db_amp(v.db) }
+
+// the part of it the formant scales decide; slow to work out
+fn asp_shape(v: &Voice) -> f32 {
 	// worked out at the rate the resonators answer as (RES_SR), where the noise meets them
 	let top = F_MAX_SR * RES_SR;
 	let (s1, s2, s3) = (v.f1 / 100.0, v.f2 / 100.0, v.f3 / 100.0);
@@ -278,7 +283,7 @@ fn asp_level(v: &Voice) -> f32 {
 		e += (y - prev) * (y - prev);
 		prev = y;
 	}
-	libm::sqrtf(e) * db_amp(v.db)
+	libm::sqrtf(e)
 }
 
 #[derive(Clone)]
@@ -463,6 +468,7 @@ impl resonator {
 // inputs are read and turned into coefficients and gains (in float), and the DSP glides to them sample by sample
 // 32 samples at 22050 Hz; it keeps that time (1.45 ms) at a higher rate
 pub const FRAME: u32 = 32 * m_sr / 22050;
+const TUNE_FRAMES: u32 = 4;		// the noise's level follows a gliding voice this often
 // coefficients and gains are Q28 (-8 to 8); the source, the parallel branch and the output are Q27 (-16 to 16);
 // the cascade's signals are only a few thousandths, so they carry CASC_BITS fraction bits
 const COEF_BITS: u32 = 28;
@@ -568,7 +574,7 @@ impl fx_res {
 	}
 }
 
-// a fixed upper formant in fixed point: set once for the voice
+// a fixed upper formant in fixed point: set for the voice, and gliding only while that moves
 #[derive(Clone)]
 struct fixed_res {
 	a:   i32,
@@ -579,12 +585,34 @@ struct fixed_res {
 	y3:  i32,		// further back, for a stride of 2
 	y4:  i32,
 	stride: usize,	// samples between the outputs it feeds back, as in fx_res
+	step_a: i32,	// a glide's change each sample
+	step_b: i32,
+	step_c: i32,
+	left:   u32,	// samples of the glide still to go
 }
 impl fixed_res {
 	fn new(bf: f32, bw: f32, stride: usize) -> fixed_res {
 		let s = stride as f32;
 		let [a, b, c] = res_coeffs(bf * s, bw * s).map(|v| to_q(v, COEF_BITS));
-		fixed_res { a, b, c, y1: 0, y2: 0, y3: 0, y4: 0, stride }
+		fixed_res {
+			a, b, c, y1: 0, y2: 0, y3: 0, y4: 0, stride, step_a: 0, step_b: 0, step_c: 0, left: 0
+		}
+	}
+	// move to another tuning over a frame. no scale for a falling ring, as in fx_res: this near the top of the
+	// band it adds more than it takes away
+	fn glide_to(&mut self, bf: f32, bw: f32) {
+		let to = fixed_res::new(bf, bw, self.stride);
+		let per_sample = |to: i32, from: i32| ((to as i64 - from as i64) / FRAME as i64) as i32;
+		self.step_a = per_sample(to.a, self.a);
+		self.step_b = per_sample(to.b, self.b);
+		self.step_c = per_sample(to.c, self.c);
+		self.left = FRAME;
+	}
+	fn glide(&mut self) {
+		self.a += self.step_a;
+		self.b += self.step_b;
+		self.c += self.step_c;
+		self.left -= 1;
 	}
 	// carry on from what old holds, at this one's tuning
 	fn take_state(&mut self, old: &fixed_res) {
@@ -594,6 +622,7 @@ impl fixed_res {
 		(self.y1, self.y2, self.y3, self.y4) = (0, 0, 0, 0);
 	}
 	fn step(&mut self, x: i32) -> i32 {
+		if self.left > 0 { self.glide(); }
 		let (back1, back2) = if self.stride > 1 { (self.y2, self.y4) } else { (self.y1, self.y2) };
 		let acc = self.a as i64 * x as i64 + self.b as i64 * back1 as i64 + self.c as i64 * back2 as i64;
 		let y = sat(acc >> COEF_BITS);
@@ -1067,6 +1096,11 @@ pub struct vtm {
 	fric_y1:  i32,		// frication noise lowpass state
 	voice:    Voice,	// voice profile
 	asp_gain: f32,		// aspiration gain, matches the male voice's loudness
+	asp_male: f32,		// that loudness
+	asp_tract: f32,		// and the voice's own before its level, at its last tuning
+	noise_scales: [f32; 4],	// those scales
+	tune_wait: u32,		// frames until it may follow a gliding voice again
+	upper_fhi: f32,		// the voice's fhi the fixed upper formants are tuned for, or gliding to
 	vgain:    f32,		// the voice profile's output level, linear
 	// cascade B1/B2 floor, wider for a higher voice (its rings have less time to die)
 	min_bw:   f32,
@@ -1076,7 +1110,8 @@ pub struct vtm {
 	fric_a:   i32,		// frication lowpass coefficient (Q28)
 	lip_d:    i32,		// lip radiation coefficient at this rate (Q28)
 	lip_k:    i32,		// lip radiation's makeup gain (Q28)
-	out_k:    i32,		// output trim times the voice's level (Q28)
+	out_k:    Glide,	// output trim times the voice's level (Q28)
+	out_next: i32,		// what it glides to at the next frame
 	parr_quiet: u32,	// samples since the parallel branch last had input
 	voiced:   bool,		// the voicing gain was above 0 last sample
 }
@@ -1157,6 +1192,11 @@ impl vtm {
 			fric_y1: 0,
 			voice: VOICES[0],
 			asp_gain: 1.0,
+			asp_male: asp_level(&VOICES[0]),
+			asp_tract: 1.0,
+			noise_scales: formant_scales(&VOICES[0]),
+			tune_wait: 0,
+			upper_fhi: 100.0,
 			vgain: 1.0,
 			min_bw: CASC_MIN_BW,
 			f1_over_f0: 0.0,
@@ -1166,7 +1206,8 @@ impl vtm {
 			fric_a:  to_q(libm::expf(-2.0 * PI * fric_lp_hz / m_sr as f32), COEF_BITS),
 			lip_d:   to_q(lip_d, COEF_BITS),
 			lip_k:   to_q((1.0 - LIP_D) / (1.0 - lip_d), COEF_BITS),
-			out_k:   0,
+			out_k:   g,
+			out_next: 0,
 			parr_quiet: 0,
 			voiced:  false,
 		};
@@ -1176,31 +1217,68 @@ impl vtm {
 	}
 	pub fn voice(&self) -> Voice { self.voice }
 	pub fn set_voice(&mut self, v: Voice) {
-		// rebuild the fixed upper formants at the voice's scale (F1-F5 follow the inputs every frame)
+		self.take_voice(v);
+		self.out_k.set(self.out_next);
+		// the filters keep what they hold: a voice can change mid-speech, and clearing them would click
+		for (r, (hz, bw)) in self.fixed_upper() {
+			let (f, b) = upper_formant(&v, hz, bw);
+			let mut new = fixed_res::new(f, b, RES_STRIDE);
+			new.take_state(r);
+			*r = new;
+		}
+		self.upper_fhi = v.fhi;
+		self.tune_noise();
+	}
+	// the same for a voice that moves while it sounds, cheap enough for every frame: everything glides there
+	pub fn glide_voice(&mut self, v: Voice) { self.take_voice(v); }
+	fn take_voice(&mut self, v: Voice) {
 		self.voice = v;
 		self.vgain = db_amp(v.db);
-		self.out_k = to_q(db_amp(OUT_DB) * self.vgain, COEF_BITS);
-		self.asp_gain = asp_level(&VOICES[0]) / asp_level(&v);
+		self.out_next = to_q(db_amp(OUT_DB) * self.vgain, COEF_BITS);
+		self.asp_gain = self.asp_male / (self.asp_tract * self.vgain);
 		self.min_bw = CASC_MIN_BW * libm::sqrtf((v.f0 / 100.0).max(1.0));
 		self.glottal.jitter = v.jit;
 		self.glottal.shimmer = v.shim;
-		// the filters keep what they hold: a voice can change mid-speech, and clearing them would click
-		let upper = |old: &fixed_res, hz: f32, bw: f32| {
-			let (f, b) = upper_formant(&v, hz, bw);
-			let mut r = fixed_res::new(f, b, RES_STRIDE);
-			r.take_state(old);
-			r
-		};
-		self.VR6  = upper(&self.VR6,  F6_INIT,  B6_INIT);
-		self.VR7  = upper(&self.VR7,  F7_INIT,  B7_INIT);
-		self.VR8  = upper(&self.VR8,  F8_INIT,  B8_INIT);
-		self.FR4  = upper(&self.FR4,  F4_INIT,  B4_INIT);
-		self.FR5  = upper(&self.FR5,  F5_INIT,  B5_INIT);
-		self.FR6  = upper(&self.FR6,  F6_INIT,  B6_INIT);
-		self.FR7  = upper(&self.FR7,  F7_INIT,  B7_INIT);
-		self.FR8  = upper(&self.FR8,  F8_INIT,  B8_INIT);
-		self.FR9  = upper(&self.FR9,  F9_INIT,  B9_INIT);
-		self.FR10 = upper(&self.FR10, F10_INIT, B10_INIT);
+	}
+	// the fixed upper formants, each with the male voice's frequency and bandwidth (F1-F5 follow the inputs)
+	fn fixed_upper(&mut self) -> [(&mut fixed_res, (f32, f32)); 10] {
+		[
+			(&mut self.VR6, (F6_INIT, B6_INIT)),
+			(&mut self.VR7, (F7_INIT, B7_INIT)),
+			(&mut self.VR8, (F8_INIT, B8_INIT)),
+			(&mut self.FR4, (F4_INIT, B4_INIT)),
+			(&mut self.FR5, (F5_INIT, B5_INIT)),
+			(&mut self.FR6, (F6_INIT, B6_INIT)),
+			(&mut self.FR7, (F7_INIT, B7_INIT)),
+			(&mut self.FR8, (F8_INIT, B8_INIT)),
+			(&mut self.FR9, (F9_INIT, B9_INIT)),
+			(&mut self.FR10, (F10_INIT, B10_INIT)),
+		]
+	}
+	// FRAME: take the upper formants and the noise along with a gliding voice
+	fn follow_voice(&mut self) {
+		self.out_k.to(self.out_next);
+		let v = self.voice;
+		if v.fhi != self.upper_fhi {
+			self.upper_fhi = v.fhi;
+			for (r, (hz, bw)) in self.fixed_upper() {
+				let (f, b) = upper_formant(&v, hz, bw);
+				r.glide_to(f, b);
+			}
+		}
+		// the noise's level match takes too long to work out for every frame
+		self.tune_wait = self.tune_wait.saturating_sub(1);
+		if self.tune_wait == 0 && formant_scales(&v) != self.noise_scales {
+			self.tune_noise();
+			self.tune_wait = TUNE_FRAMES;
+		}
+	}
+	// match the aspiration's level and the hiss to the voice's formant scales
+	fn tune_noise(&mut self) {
+		let v = self.voice;
+		self.noise_scales = formant_scales(&v);
+		self.asp_tract = asp_shape(&v);
+		self.asp_gain = self.asp_male / (self.asp_tract * self.vgain);
 		let mut air = air_band(&v);
 		for (new, old) in air.iter_mut().zip(&self.AIR) { new.take_state(old); }
 		self.AIR = air;
@@ -1276,6 +1354,7 @@ impl vtm {
 
 	// FRAME: read the inputs and set what the DSP glides to
 	fn frame(&mut self) {
+		self.follow_voice();
 		self.apply_voice();
 		self.glide_upper();
 		self.fix_bw();
@@ -1440,13 +1519,14 @@ impl vtm {
 		let casc_out = sat((self.cascade(casc_in) as i64 * CASC_K) >> 16);
 		let parr_out = mul(PARR_K, self.parallel(parr_in));
 
-		let mut out = mul(self.out_k, self.radiate(casc_out.saturating_add(parr_out)));
+		let out_k = self.out_k.next();
+		let mut out = mul(out_k, self.radiate(casc_out.saturating_add(parr_out)));
 		if RES_STRIDE > 1 {
 			for f in self.out_lp.iter_mut() { out = f.step(out); }
 			let air_in = mul(swell, mul(af, full_white));
 			let mut air = mul(self.amps[8].now, air_in);
 			for f in self.AIR.iter_mut() { air = f.step(air); }
-			out = out.saturating_add(mul(self.out_k, sat((air as i64 * AIR_K) >> 16)));
+			out = out.saturating_add(mul(out_k, sat((air as i64 * AIR_K) >> 16)));
 		}
 		Self::softclip(out) as f32 * OUT_SCALE
 	}
