@@ -23,23 +23,45 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
-use glottis::{SAMPLE_RATE, Speaker, SpeechSink, VOICES, to_i16};
+use glottis::{SAMPLE_RATE, Speaker, SpeechSink, VOICES, Voice, to_i16};
 
 const CHUNK:    usize = SAMPLE_RATE as usize / 20;	// 50 ms
 const NO_MARK:  i64 = -1;
 const FINISHED: isize = -1;
 const SILENT:   i16 = 8;			// samples no louder than this are silence, about -72 dB
 
+// breathiness at its most: the source this much softer, and this much more breath noise. at its least, the reverse
+const BREATHY_TILT: f32 = 2.0;
+const BREATHY_DB:   f32 = 12.0;
+const BREATHY_GAIN: f32 = 4.0;		// dB back for the level a softer source loses
+
 // how to say a text; the driver's ctypes structure has the same fields
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Settings {
-	voice:      u32,
-	rate:       f32,		// 1 is normal
-	pitch:      f32,		// factor on the voice's pitch
-	inflection: f32,		// factor on the voice's pitch range
-	volume:     f32,		// 0 to 1
-	keep_pause: bool,		// end with the sentence's pause, not at its last sound
+	voice:       u32,
+	rate:        f32,		// 1 is normal
+	pitch:       f32,		// factor on the voice's pitch
+	inflection:  f32,		// factor on the voice's pitch range
+	head_size:   f32,		// factor on the voice's head size
+	breathiness: f32,		// -1 (tense) to 1 (breathy), 0 is the voice's own
+	volume:      f32,		// 0 to 1
+	whisper:     bool,
+	keep_pause:  bool,		// end with the sentence's pause, not at its last sound
+}
+
+impl Settings {
+	fn voice(&self) -> Voice {
+		let mut voice = VOICES[(self.voice as usize).min(VOICES.len() - 1)];
+		voice.f0 *= self.pitch;
+		voice.range *= self.inflection;
+		// a bigger head resonates lower
+		for formant in [&mut voice.f1, &mut voice.f2, &mut voice.f3, &mut voice.fhi] { *formant /= self.head_size; }
+		voice.rd *= BREATHY_TILT.powf(self.breathiness);
+		voice.br += BREATHY_DB * self.breathiness;
+		voice.db += BREATHY_GAIN * self.breathiness;
+		voice
+	}
 }
 
 // what the synthesis hands to the reader
@@ -110,12 +132,10 @@ impl SpeechSink for Output {
 }
 
 async fn say(text: String, settings: Settings, mut out: Output) {
-	let mut voice = VOICES[(settings.voice as usize).min(VOICES.len() - 1)];
-	voice.f0 *= settings.pitch;
-	voice.range *= settings.inflection;
 	let mut sp = Speaker::new();
 	sp.rate = settings.rate;
-	sp.set_voice(voice);
+	sp.set_voice(settings.voice());
+	sp.set_whisper(settings.whisper);
 	let Ok(()) = sp.speak(&text, &mut out).await;
 	let Ok(()) = sp.finish(&mut out).await;
 	out.reach_the_rest().await;
@@ -196,7 +216,10 @@ pub unsafe extern "C" fn glottis_close(stream: *mut Stream) { drop(unsafe { Box:
 mod tests {
 	use super::*;
 
-	const PLAIN: Settings = Settings { voice: 0, rate: 1.0, pitch: 1.0, inflection: 1.0, volume: 1.0, keep_pause: false };
+	const PLAIN: Settings = Settings {
+		voice: 0, rate: 1.0, pitch: 1.0, inflection: 1.0, head_size: 1.0, breathiness: 0.0, volume: 1.0,
+		whisper: false, keep_pause: false,
+	};
 
 	// the samples, and each mark with the number of samples before it
 	fn read_all(text: &str, settings: Settings) -> (Vec<i16>, Vec<(u32, usize)>) {

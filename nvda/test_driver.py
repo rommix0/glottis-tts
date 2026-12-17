@@ -88,6 +88,9 @@ handler = add_module('synthDriverHandler', SynthDriver=BaseDriver, synthIndexRea
                      synthDoneSpeaking=Action(), VoiceInfo=lambda *args: args)
 add_module('config', conf={'audio': {'outputDevice': 'default'}})
 add_module('nvwave', WavePlayer=Player)
+add_module('autoSettingsUtils')
+add_module('autoSettingsUtils.driverSetting', BooleanDriverSetting=lambda *args, **kwargs: None,
+           NumericDriverSetting=lambda *args, **kwargs: None)
 errors = []
 add_module('logHandler', log=types.SimpleNamespace(
     error=lambda *args, **kwargs: errors.append(args)))
@@ -174,9 +177,20 @@ class DriverTest(unittest.TestCase):
         for value in [0, 100]:
             self.synth._set_pitch(value)
             self.synth._set_inflection(value)
+            self.synth._set_headSize(value)
+            self.synth._set_breathiness(value)
             self.assertTrue(self.say(text))
         self.synth._set_volume(0)
         self.assertFalse(any(self.say(text)))
+
+    def test_each_voice_shape_setting_is_heard(self):
+        plain = self.say('Hello.')
+        for name, value, default in [('headSize', 80, 50), ('breathiness', 80, 50), ('whisper', True, False)]:
+            setting = getattr(self.synth, '_set_' + name)
+            setting(value)
+            self.assertNotEqual(self.say('Hello.'), plain, name)
+            setting(default)
+            self.assertEqual(self.say('Hello.'), plain, name)
 
     def test_every_voice_speaks_differently(self):
         heard = set()

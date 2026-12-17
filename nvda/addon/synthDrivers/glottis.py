@@ -8,6 +8,7 @@ from collections import OrderedDict
 
 import config
 import nvwave
+from autoSettingsUtils.driverSetting import BooleanDriverSetting, NumericDriverSetting
 from logHandler import log
 from speech.commands import BreakCommand, IndexCommand, PitchCommand, RateCommand, VolumeCommand
 from synthDriverHandler import SynthDriver as BaseDriver, VoiceInfo, synthDoneSpeaking, synthIndexReached
@@ -19,6 +20,8 @@ MAX_PAUSE_MS = 60000        # the longest [[pause]] the synthesizer takes
 # the rate slider runs from half to four times normal speed, the same ratio at each step
 MIN_RATE = 0.5
 RATE_SPAN = 8.0
+# the head size slider goes this many times smaller and bigger than the voice's own
+MAX_HEAD_SIZE = 1.3
 
 # control characters end the text or start a command in the synthesizer
 CONTROLS = {c: ' ' for c in range(0x20)}
@@ -34,7 +37,10 @@ class Settings(ctypes.Structure):
         ('rate', ctypes.c_float),
         ('pitch', ctypes.c_float),
         ('inflection', ctypes.c_float),
+        ('head_size', ctypes.c_float),
+        ('breathiness', ctypes.c_float),
         ('volume', ctypes.c_float),
+        ('whisper', ctypes.c_bool),
         ('keep_pause', ctypes.c_bool),
     ]
 
@@ -71,6 +77,9 @@ class SynthDriver(BaseDriver):
         BaseDriver.PitchSetting(),
         BaseDriver.InflectionSetting(),
         BaseDriver.VolumeSetting(),
+        NumericDriverSetting('headSize', '&Head size', availableInSettingsRing=True),
+        NumericDriverSetting('breathiness', '&Breathiness', availableInSettingsRing=True),
+        BooleanDriverSetting('whisper', '&Whisper', availableInSettingsRing=True),
     )
     supportedCommands = {IndexCommand, BreakCommand, PitchCommand, RateCommand, VolumeCommand}
     supportedNotifications = {synthIndexReached, synthDoneSpeaking}
@@ -86,6 +95,9 @@ class SynthDriver(BaseDriver):
         self._pitch = 50
         self._inflection = 50
         self._volume = 100
+        self._headSize = 50
+        self._breathiness = 50
+        self._whisper = False
         self._dll = load_dll()
         self._samples = (ctypes.c_int16 * self._dll.glottis_chunk_size())()
         self._player = nvwave.WavePlayer(
@@ -151,7 +163,10 @@ class SynthDriver(BaseDriver):
             rate=MIN_RATE * RATE_SPAN ** (slider('rate') / 100),
             pitch=2 ** ((slider('pitch') - 50) / 50),
             inflection=self._inflection / 50,
+            head_size=MAX_HEAD_SIZE ** ((self._headSize - 50) / 50),
+            breathiness=(self._breathiness - 50) / 50,
             volume=slider('volume') / 100,
+            whisper=self._whisper,
             keep_pause=keep_pause,
         )
 
@@ -228,3 +243,21 @@ class SynthDriver(BaseDriver):
 
     def _set_volume(self, value):
         self._volume = value
+
+    def _get_headSize(self):
+        return self._headSize
+
+    def _set_headSize(self, value):
+        self._headSize = value
+
+    def _get_breathiness(self):
+        return self._breathiness
+
+    def _set_breathiness(self, value):
+        self._breathiness = value
+
+    def _get_whisper(self):
+        return self._whisper
+
+    def _set_whisper(self, value):
+        self._whisper = value
