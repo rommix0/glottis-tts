@@ -159,19 +159,19 @@ def manifest(plugin):
     }
 
 
-def version_resource(plugin):
-    """Compile the files' Windows details. Returns the path to link in."""
+def version_resource(name, package, folder):
+    """Compile a package's Windows details into a folder. Returns the path to link in."""
     kits = os.path.join(os.environ['ProgramFiles(x86)'], 'Windows Kits', '10', 'bin', '10.*', 'x64', 'rc.exe')
     compilers = sorted(glob.glob(kits))
     if not compilers:
         sys.exit('no rc.exe: install the Windows SDK')
-    script = os.path.join(SINGER, 'target', 'version.rc')
-    os.makedirs(os.path.dirname(script), exist_ok=True)
+    script = os.path.join(folder, 'version.rc')
+    os.makedirs(folder, exist_ok=True)
     with open(script, 'w', encoding='utf-8') as f:
         f.write(VERSION_INFO.format(
-            name=NAME, version=plugin['version'], numbers=plugin['version'].replace('.', ',') + ',0',
-            author=plugin['authors'][0], description=plugin['description'], license=plugin['license'],
-            repository=plugin['repository'], year=copyright_year()))
+            name=name, version=package['version'], numbers=package['version'].replace('.', ',') + ',0',
+            author=package['authors'][0], description=package['description'], license=package['license'],
+            repository=package['repository'], year=copyright_year()))
     subprocess.run([compilers[-1], '/nologo', script], check=True)
     return os.path.splitext(script)[0] + '.res'
 
@@ -196,7 +196,7 @@ def build(plugin):
     if SYSTEM == 'windows':
         # the C runtime goes into the plugin, so it needs nothing installed
         env['RUSTFLAGS'] = '-C target-feature=+crt-static'
-        command += ['-C', 'link-arg=' + version_resource(plugin)]
+        command += ['-C', 'link-arg=' + version_resource(NAME, plugin, os.path.join(SINGER, 'target'))]
     else:
         command += ['-C', 'strip=symbols']
     subprocess.run(command, cwd=SINGER, env=env, check=True)
