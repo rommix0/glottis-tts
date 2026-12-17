@@ -41,7 +41,7 @@ impl LyricsBar {
 
 		let place = Rect::from_min_max(pos2(name.right() + 12.0, rect.top()), pos2(hint.left() - 16.0, rect.bottom()));
 		let is_entered = self.field(ui, place);
-		if widgets::plate(ui, apply, "Apply to notes", false).clicked() || is_entered { self.apply(roll, song, &notes); }
+		if widgets::plate(ui, apply, "Apply to notes", false).clicked() || is_entered { self.apply(ui, roll, song, &notes); }
 		ui.painter().rect_filled(apply, 8.0, theme::ACCENT);
 		let ink = theme::ON_ACCENT;
 		ui.painter().text(apply.center(), Align2::CENTER_CENTER, "Apply to notes", theme::bold(13.0), ink);
@@ -64,13 +64,15 @@ impl LyricsBar {
 		r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
 	}
 
-	fn apply(&mut self, roll: &mut Roll, song: &RwLock<SavedSong>, notes: &[usize]) {
+	fn apply(&mut self, ui: &Ui, roll: &mut Roll, song: &RwLock<SavedSong>, notes: &[usize]) {
 		let selected = roll.selected.clone();
 		let mut left = Vec::new();
 		roll.edit(song, |score| {
 			left = score.apply_lyrics(notes, &self.text);
 			selected
 		});
+		// an undo right after is the roll's
+		ui.memory_mut(|m| m.request_focus(Roll::id()));
 		self.text = left.join(" ");
 		self.is_typed = !left.is_empty();
 		self.left = left.len();

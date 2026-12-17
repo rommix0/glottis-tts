@@ -75,10 +75,23 @@ impl NiceEguiApp for SingerApp {
 	fn ui(&mut self, ui: &mut Ui, frame: &mut Frame) {
 		let Some(context) = self.context.clone() else { return };
 		self.draw(ui, &context.param_setter());
-		// the DAW keeps its keys unless something here is waiting for them
-		let has_focus = ui.memory(|m| m.focused().is_some());
-		frame.set_key_capture(if has_focus { KeyCapture::CaptureAll } else { KeyCapture::IgnoreAll });
+		frame.set_key_capture(captured_keys(ui.memory(|m| m.focused())));
 		ui.ctx().request_repaint_after(REDRAW);
+	}
+}
+
+// the keys the DAW doesn't get: all of them while text is typed, else only those the roll uses, so that space still
+// plays
+fn captured_keys(focused: Option<egui::Id>) -> KeyCapture {
+	// the letters go with ctrl, with shift or caps lock or not
+	const ROLL_KEYS: [&str; 14] =
+		["Delete", "Backspace", "a", "c", "v", "x", "y", "z", "A", "C", "V", "X", "Y", "Z"];
+	match focused {
+		Some(id) if id == Roll::id() => {
+			KeyCapture::CaptureKeys(ROLL_KEYS.iter().filter_map(|key| key.parse().ok()).collect())
+		}
+		Some(_) => KeyCapture::CaptureAll,
+		None => KeyCapture::IgnoreAll,
 	}
 }
 
@@ -96,7 +109,8 @@ fn named_panel(ui: &Ui, rect: Rect, name: &str) -> Rect {
 
 impl SingerApp {
 	fn new(params: Arc<SingerParams>, shared: Arc<Shared>) -> Option<SingerApp> {
-		Some(SingerApp { params, shared, fonts: theme::fonts()?, context: None, roll: Roll::default(), lyrics: LyricsBar::default() })
+		let fonts = theme::fonts()?;
+		Some(SingerApp { params, shared, fonts, context: None, roll: Roll::default(), lyrics: LyricsBar::default() })
 	}
 
 	fn draw(&mut self, ui: &mut Ui, setter: &ParamSetter) {
@@ -249,6 +263,39 @@ mod tests {
 			for _ in 0..3 { screen.frame(vec![], &mut |ui| app.draw(ui, &ParamSetter::new(&*host))); }
 			screen.save(&folder.join(format!("window_{}_{}.ppm", width, ppp)));
 		}
+	}
+
+	#[test]
+	fn ctrl_z_takes_back_applied_lyrics() {
+		let params = Arc::new(SingerParams::default());
+		let shared = Arc::new(Shared::new(params.song.clone()));
+		let note = SongNote { start: 0.0, len: 1.0, key: 60, lyric: "la".to_string() };
+		shared.song.write().score.replace(&[], vec![note]);
+		let lyric = || shared.song.read().score.notes()[0].lyric.clone();
+		let mut app = SingerApp::new(params, shared.clone()).unwrap();
+		let host = TestHost::new();
+		let mut screen = Screen::new(SIZE.0, SIZE.1, 1.0);
+		let draw: &mut dyn FnMut(&mut Ui) = &mut |ui| app.draw(ui, &ParamSetter::new(&*host));
+		screen.frame(vec![], draw);
+		screen.click(pos2(500.0, SIZE.1 - BAR / 2.0), draw);
+		screen.type_text("st", draw);
+		screen.key(egui::Key::Enter, draw);
+		assert_ne!(lyric(), "la");
+		screen.hold(egui::Modifiers { ctrl: true, command: true, ..Default::default() });
+		screen.key(egui::Key::Z, draw);
+		assert_eq!(lyric(), "la");
+	}
+
+	#[test]
+	fn the_roll_takes_only_its_own_keys() {
+		let has = |keys: &[&str]| {
+			let KeyCapture::CaptureKeys(taken) = captured_keys(Some(Roll::id())) else { panic!("not a list") };
+			keys.iter().all(|k| taken.contains(&k.parse().unwrap()))
+		};
+		assert!(has(&["Delete", "Backspace", "z", "Z", "c", "v"]));
+		assert!(!has(&[" "]) && !has(&["Enter"]) && !has(&["F5"]));
+		assert!(matches!(captured_keys(None), KeyCapture::IgnoreAll));
+		assert!(matches!(captured_keys(Some(egui::Id::new("a text field"))), KeyCapture::CaptureAll));
 	}
 
 	// the real window, with the graphics driver behind it: cargo test real_window -- --ignored
