@@ -36,7 +36,7 @@ first consonants their time ahead of the beat.
 */
 use core::f32::consts::PI;
 use core::ops::Range;
-use alloc::{format, string::String, vec::Vec};
+use alloc::{format, string::String, vec, vec::Vec};
 use crate::{SpeechSink, Speaker, normalize, release_phone, run_synth};
 use crate::{_synth, _vtm::m_sr};
 use crate::_vtm::Voice;
@@ -518,6 +518,106 @@ impl Melody {
 	}
 }
 
+// how far a line of song has come: the song clock against what the synthesizer was given
+struct Stream {
+	clock:    f64,		// ms of song so far
+	played:   i64,		// samples given to the synthesizer, less what it left out
+	next_seg: usize,	// stream index for the next phone
+}
+
+// one phone for the synthesizer
+struct Load {
+	phone:      u8,
+	next:       u8,		// the phone after it in its syllable, SIL if none
+	ms:         i32,	// 0 or less: no room for it, so it isn't played
+	stressed:   bool,
+	word_start: bool,
+	seg:        usize,	// stream index
+	start:      f64,	// ms on the song clock
+}
+
+impl Stream {
+	fn new() -> Stream { Stream { clock: 0.0, played: 0, next_seg: 0 } }
+
+	// whole ms that bring the playback up to the clock: what rounding and the synthesizer's left-out samples cost
+	fn ms_until_clock(&mut self, synth: &mut _synth::engine) -> i32 {
+		self.played -= synth.take_lost_samples() as i64;
+		let behind = self.clock * SAMPLES_PER_MS - self.played as f64;
+		libm::round(behind / SAMPLES_PER_MS) as i32
+	}
+
+	// every phone takes a stream index, played or not, so rap_utterance can count them out ahead
+	fn load(&mut self, phone: u8, next: u8, ms: i32, stressed: bool, word_start: bool) -> Load {
+		let load = Load {
+			phone, next, ms, stressed, word_start, seg: self.next_seg, start: self.played as f64 / SAMPLES_PER_MS
+		};
+		self.next_seg += 1;
+		// the synthesizer's own ms to samples
+		if ms > 0 { self.played += (ms as f32 * m_sr as f32 / 1000.0) as i64; }
+		load
+	}
+
+	// a piece of the pause and silence that play out the end
+	fn flush(&mut self, phone: u8) -> Load {
+		self.clock += FLUSH_MS as f64;
+		self.load(phone, SIL, FLUSH_MS as i32, false, true)
+	}
+}
+
+impl Load {
+	// hand it to the synthesizer; false if that gives nothing to play yet
+	fn start(&self, synth: &mut _synth::engine) -> bool {
+		if self.next != SIL { synth.look_ahead(self.next); }
+		self.ms > 0 && synth.load(self.phone, self.ms, self.stressed, self.seg, self.word_start)
+	}
+}
+
+// a phone of a passage whose load is still to come
+struct Due {
+	phone:      u8,
+	next:       u8,
+	ms:         f32,
+	held:       bool,	// a vowel or pause: it ends on the clock, where a consonant keeps its own length
+	stressed:   bool,
+	word_start: bool,
+}
+
+// a passage's phones on their way to the synthesizer
+struct Passage { due: vec::IntoIter<Due> }
+
+impl Passage {
+	fn new(spans: Vec<Span>) -> Passage {
+		let mut due = Vec::new();
+		for span in spans {
+			let Some(syl) = span.syl else {
+				due.push(Due { phone: PAU, next: SIL, ms: span.ms, held: true, stressed: false, word_start: true });
+				continue;
+			};
+			for (i, p) in syl.phones.iter().enumerate() {
+				let held = i == syl.nucleus;
+				due.push(Due {
+					phone: p.phone,
+					next: syl.phones.get(i + 1).map_or(SIL, |n| n.phone),
+					ms: if held { span.ms } else { p.ms },
+					held,
+					// every sung vowel carries a note, so none is unstressed ("i" is the pronoun to the dictionary)
+					stressed: p.stress != 0 || held,
+					word_start: p.word_start,
+				});
+			}
+		}
+		Passage { due: due.into_iter() }
+	}
+
+	// the next load; start it before asking for another, as its length may depend on what the synthesizer left out
+	fn next(&mut self, stream: &mut Stream, synth: &mut _synth::engine) -> Option<Load> {
+		let due = self.due.next()?;
+		stream.clock += due.ms as f64;
+		let ms = if due.held { stream.ms_until_clock(synth) } else { libm::roundf(due.ms) as i32 };
+		Some(stream.load(due.phone, due.next, ms, due.stressed, due.word_start))
+	}
+}
+
 /// Sings notes with the same voices as [`Speaker`](crate::Speaker), or raps them with the pitch of speech.
 pub struct Singer {
 	/// Send each phone's plan to [`SpeechSink::trace`](crate::SpeechSink::trace).
@@ -532,9 +632,7 @@ pub struct Singer {
 	melody:    Melody,
 	contour:   _f0::Contour,	// the pitch when rapped
 	dict:      dictreader,
-	clock:     f64,			// ms of song sung so far
-	played:    i64,			// samples given to the synthesizer, less what it left out
-	next_seg:  usize,		// stream index for the next phone
+	stream:    Stream,
 	prev_seg:  usize,		// stream index and clock where the previous passage starts
 	prev_ms:   f64,
 	f0:        f32,			// the pitch the synthesizer read at its last frame
@@ -577,9 +675,7 @@ impl Singer {
 			melody:   Melody { tones: Vec::new(), segs: Vec::new(), wander_st: 0.0, seed: 1 },
 			contour,
 			dict:     dictreader::new(),
-			clock:    0.0,
-			played:   0,
-			next_seg: 0,
+			stream:   Stream::new(),
 			prev_seg: 0,
 			prev_ms:  0.0,
 			f0:       REF_HZ,
@@ -596,43 +692,27 @@ impl Singer {
 	/// the last, or its end is cut off.
 	pub async fn sing<O: SpeechSink>(&mut self, notes: &[Note<'_>], out: &mut O) -> Result<(), O::Error> {
 		self.melody.drop_before(self.prev_seg, self.prev_ms);
-		(self.prev_seg, self.prev_ms) = (self.next_seg, self.clock);
+		(self.prev_seg, self.prev_ms) = (self.stream.next_seg, self.stream.clock);
 
 		let pieces = pieces(notes, &mut self.dict);
-		let (mut tones, mut spans) = lay_out(pieces, self.clock);
+		let (mut tones, mut spans) = lay_out(pieces, self.stream.clock);
 		humanize_tones(&mut tones, self.humanize, self.seed);
 		humanize_onsets(&mut tones, &spans, self.humanize, self.seed);
 		(self.melody.wander_st, self.melody.seed) = (HUMAN_WANDER_ST * self.humanize, self.seed);
 		add_releases(&mut spans);
 		fit(&mut spans, &tones);
 		if self.style == Style::Rap {
-			let (utt, stream) = rap_utterance(&spans, self.next_seg);
+			let (utt, stream) = rap_utterance(&spans, self.stream.next_seg);
 			self.contour.add_utterance(&utt, &stream);
 		}
 		// a passage ends in a rest, so the next one starts fresh
-		let end = tones.last().map_or(self.clock, |n| n.end);
+		let end = tones.last().map_or(self.stream.clock, |n| n.end);
 		self.melody.tones.extend(tones);
 		self.melody.tones.push(Tone { start: end, end, key: 0.0, sung: false, vib: 0.0 });
 
-		// a vowel or pause ends on the clock; the consonants keep their own length
-		for span in spans {
-			let Some(syl) = span.syl else {
-				self.clock += span.ms as f64;
-				let dur_ms = self.ms_until_clock();
-				self.play(out, PAU, dur_ms, false, true).await?;
-				continue;
-			};
-			for (i, p) in syl.phones.iter().enumerate() {
-				let ms = if i == syl.nucleus { span.ms } else { p.ms };
-				self.clock += ms as f64;
-				let dur_ms = if i == syl.nucleus { self.ms_until_clock() } else { libm::roundf(ms) as i32 };
-				// every sung vowel carries a note, so none is unstressed ("i" is the pronoun to the dictionary)
-				let stressed = p.stress != 0 || i == syl.nucleus;
-				if let Some(next) = syl.phones.get(i + 1) {
-					self.synth.look_ahead(next.phone);
-				}
-				self.play(out, p.phone, dur_ms, stressed, p.word_start).await?;
-			}
+		let mut passage = Passage::new(spans);
+		while let Some(load) = passage.next(&mut self.stream, &mut self.synth) {
+			self.play(out, load).await?;
 		}
 		Ok(())
 	}
@@ -641,35 +721,23 @@ impl Singer {
 	pub async fn finish<O: SpeechSink>(&mut self, out: &mut O) -> Result<(), O::Error> {
 		let mut first = true;
 		while self.synth.is_not_last() {
-			self.clock += FLUSH_MS as f64;
-			self.play(out, if first { PAU } else { SIL }, FLUSH_MS as i32, false, true).await?;
+			let load = self.stream.flush(if first { PAU } else { SIL });
+			self.play(out, load).await?;
 			first = false;
 		}
 		Ok(())
 	}
 
-	// whole ms that bring the playback up to the clock: what rounding and the synthesizer's left-out samples cost
-	fn ms_until_clock(&mut self) -> i32 {
-		self.played -= self.synth.take_lost_samples() as i64;
-		let behind = self.clock * SAMPLES_PER_MS - self.played as f64;
-		libm::round(behind / SAMPLES_PER_MS) as i32
-	}
-
-	async fn play<O: SpeechSink>(
-		&mut self, out: &mut O, phone: u8, dur_ms: i32, stressed: bool, word_start: bool
-	) -> Result<(), O::Error> {
-		// every phone takes a stream index, played or not, so rap_utterance can count them out ahead
-		let seg = self.next_seg;
-		self.next_seg += 1;
-		if dur_ms <= 0 { return Ok(()); }
-		let start = self.played as f64 / SAMPLES_PER_MS;
-		self.melody.segs.push((seg, start, dur_ms as f32));
-		if self.trace {
-			out.trace(&format!("TRACE {} {} seg={} dur={} at={:.0}", phone, stressed as u8, seg, dur_ms, start));
+	async fn play<O: SpeechSink>(&mut self, out: &mut O, load: Load) -> Result<(), O::Error> {
+		if load.ms > 0 {
+			self.melody.segs.push((load.seg, load.start, load.ms as f32));
+			if self.trace {
+				out.trace(&format!(
+					"TRACE {} {} seg={} dur={} at={:.0}", load.phone, load.stressed as u8, load.seg, load.ms, load.start
+				));
+			}
 		}
-		// the synthesizer's own ms to samples
-		self.played += (dur_ms as f32 * m_sr as f32 / 1000.0) as i64;
-		if self.synth.load(phone, dur_ms, stressed, seg, word_start) {
+		if load.start(&mut self.synth) {
 			let v = self.synth.voice();
 			let (melody, contour) = (&self.melody, &mut self.contour);
 			match self.style {
@@ -803,5 +871,25 @@ mod tests {
 		add_releases(&mut spans);
 		fit(&mut spans, &tones);
 		assert!(spans[0].ms >= 100.0 * (1.0 - MAX_CONSONANT_SHARE) - 0.01, "vowel {} ms", spans[0].ms);
+	}
+
+	#[test]
+	fn a_passage_gives_every_phone_a_load() {
+		let notes = [note(0, 300.0, ""), note(60, 500.0, "go"), note(62, 500.0, "-"), note(0, 300.0, "")];
+		let (tones, mut spans) = lay_out(pieces(&notes, &mut dictreader::new()), 0.0);
+		add_releases(&mut spans);
+		fit(&mut spans, &tones);
+		let mut stream = Stream::new();
+		let mut synth = _synth::engine::new();
+		let mut passage = Passage::new(spans);
+		let mut phones = Vec::new();
+		let mut ms = 0;
+		while let Some(load) = passage.next(&mut stream, &mut synth) {
+			phones.push(load.phone);
+			ms += load.ms;
+			load.start(&mut synth);
+		}
+		assert_eq!(phones, [PAU, G, OW, AXP, PAU]);
+		assert!((1599..=1601).contains(&ms), "{} ms", ms);
 	}
 }
