@@ -25,6 +25,9 @@ parking_lot = "0.12"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13.2", default-features = false, features = ["resource_manager"] }
+
 # every crate here is under MIT, Apache-2.0 or ISC. these three aren't: stand-ins of our own take their place
 [patch.crates-io]
 clipboard-win = { path = "vendor/clipboard-win" }

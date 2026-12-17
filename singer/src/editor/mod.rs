@@ -52,9 +52,23 @@ pub struct SingerApp {
 	look:    LookMenu,
 }
 
-#[link(name = "user32")]
-unsafe extern "system" {
-	safe fn GetDpiForSystem() -> u32;
+#[cfg(windows)]
+fn system_dpi() -> u32 {
+	#[link(name = "user32")]
+	unsafe extern "system" {
+		safe fn GetDpiForSystem() -> u32;
+	}
+	GetDpiForSystem()
+}
+
+// the desktop's setting, which the window goes by too
+#[cfg(target_os = "linux")]
+fn system_dpi() -> u32 {
+	let setting = || {
+		let (display, _) = x11rb::connect(None).ok()?;
+		x11rb::resource_manager::new_from_default(&display).ok()?.get_value("Xft.dpi", "").ok()?
+	};
+	setting().unwrap_or(96)
 }
 
 // in pixels: the DAW asks for the size before there is a window to know its display's scale, and makes room for
@@ -65,7 +79,7 @@ fn window_size(dpi: u32) -> PhysicalSize<u32> {
 
 pub fn create(params: Arc<SingerParams>, shared: Arc<Shared>) -> Option<EguiEditor<SingerApp>> {
 	let app = SingerApp::new(params, shared, look::file())?;
-	let state = EguiEditorState::from_size(window_size(GetDpiForSystem()), 1.0);
+	let state = EguiEditorState::from_size(window_size(system_dpi()), 1.0);
 	let min_size = Some(LogicalSize::new(MIN_SIZE.0, MIN_SIZE.1));
 	let resize = ResizeHint {
 		can_resize: true,

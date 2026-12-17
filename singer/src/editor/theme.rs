@@ -3,13 +3,14 @@
 THE LOOK
 
 the window's colours and fonts, dark or light, with the controls in a colour of
-the person's choice. the fonts are the ones Windows has.
+the person's choice. the fonts are the system's own.
 
 */
-use std::path::PathBuf;
 use egui::{
 	Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Id, Rgba, Stroke, Theme, Ui, Visuals,
 };
+#[cfg(target_os = "linux")]
+use egui::epaint::text::VariationCoords;
 use serde::{Deserialize, Serialize};
 
 const fn rgb(hex: u32) -> Color32 { Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8) }
@@ -168,24 +169,49 @@ pub fn bold(size: f32) -> FontId { FontId::new(size, FontFamily::Name(BOLD.into(
 
 pub fn mono(size: f32) -> FontId { FontId::new(size, FontFamily::Monospace) }
 
-// the fonts, None if Windows has neither the plain nor the fixed-width one
-pub fn fonts() -> Option<FontDefinitions> {
+// the fonts' files, in Windows' own folder
+#[cfg(windows)]
+const FONTS: [&str; 3] = ["segoeui.ttf", "consola.ttf", "seguisb.ttf"];
+// the fonts as fontconfig is asked for them
+#[cfg(target_os = "linux")]
+const FONTS: [&str; 3] = ["sans-serif", "monospace", "sans-serif:bold"];
+
+#[cfg(windows)]
+fn load_font(file: &str) -> Option<FontData> {
 	let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-	let folder = PathBuf::from(windows).join("Fonts");
+	let data = std::fs::read(std::path::PathBuf::from(windows).join("Fonts").join(file)).ok()?;
+	Some(FontData::from_owned(data))
+}
+
+#[cfg(target_os = "linux")]
+fn load_font(pattern: &str) -> Option<FontData> {
+	let command = std::process::Command::new("fc-match").args(["--format=%{index} %{file}", pattern]).output().ok()?;
+	let answer = String::from_utf8(command.stdout).ok()?;
+	let (index, file) = answer.split_once(' ')?;
+	let mut font = FontData::from_owned(std::fs::read(file).ok()?);
+	// the upper half numbers the styles of a font that has them all in one
+	font.index = index.parse::<u32>().ok()? & 0xFFFF;
+	if pattern.ends_with(":bold") { font.tweak.coords = VariationCoords::new([(b"wght", 700.0)]); }
+	Some(font)
+}
+
+// the fonts, None if the system has neither the plain nor the fixed-width one
+pub fn fonts() -> Option<FontDefinitions> {
+	let [plain, mono, bold] = FONTS;
 	let mut fonts = FontDefinitions::empty();
 	let families = [
-		(FontFamily::Proportional, ["segoeui.ttf", "consola.ttf"]),
-		(FontFamily::Monospace, ["consola.ttf", "segoeui.ttf"]),
-		(FontFamily::Name(BOLD.into()), ["seguisb.ttf", "segoeui.ttf"]),
+		(FontFamily::Proportional, [plain, mono]),
+		(FontFamily::Monospace, [mono, plain]),
+		(FontFamily::Name(BOLD.into()), [bold, plain]),
 	];
-	for (family, files) in families {
+	for (family, names) in families {
 		let mut found = Vec::new();
-		for file in files {
-			if !fonts.font_data.contains_key(file) {
-				let Ok(data) = std::fs::read(folder.join(file)) else { continue };
-				fonts.font_data.insert(file.into(), FontData::from_owned(data).into());
+		for name in names {
+			if !fonts.font_data.contains_key(name) {
+				let Some(font) = load_font(name) else { continue };
+				fonts.font_data.insert(name.into(), font.into());
 			}
-			found.push(file.to_string());
+			found.push(name.to_string());
 		}
 		if found.is_empty() { return None; }
 		fonts.families.insert(family, found);

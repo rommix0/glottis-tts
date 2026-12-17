@@ -75,8 +75,16 @@ impl LookMenu {
 }
 
 // where the person's look is kept
-pub fn file() -> Option<PathBuf> {
-	Some(PathBuf::from(std::env::var_os("APPDATA")?).join("Glottis Singer").join("look.json"))
+pub fn file() -> Option<PathBuf> { Some(settings_folder()?.join("Glottis Singer").join("look.json")) }
+
+#[cfg(windows)]
+fn settings_folder() -> Option<PathBuf> { std::env::var_os("APPDATA").map(PathBuf::from) }
+
+#[cfg(target_os = "linux")]
+fn settings_folder() -> Option<PathBuf> {
+	// a relative path here is to be ignored
+	let set = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|folder| folder.is_absolute());
+	set.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))
 }
 
 fn read(file: &Path) -> Option<Look> { serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok() }
