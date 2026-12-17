@@ -736,10 +736,12 @@ dependencies = [
 name = "glottis_singer"
 version = "0.1.0"
 dependencies = [
+ "atomic_float",
  "crossbeam",
  "glottis",
  "nice-plug",
  "nice-plug-egui",
+ "parking_lot",
  "serde",
  "serde_json",
 ]
