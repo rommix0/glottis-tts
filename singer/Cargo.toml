@@ -31,9 +31,9 @@ clipboard-win = { path = "vendor/clipboard-win" }
 foldhash = { path = "vendor/foldhash" }
 unicode-ident = { path = "vendor/unicode-ident" }
 
-# copies, to fix bugs in. the places say CHANGED
+# copies with a bug fixed in each. the places say CHANGED
 baseview = { path = "vendor/baseview" }				# keys the window has no use for reach the DAW
-egui-baseview = { path = "vendor/egui-baseview" }
+egui-baseview = { path = "vendor/egui-baseview" }	# letters with shift held are keys too
 nice-plug = { path = "vendor/nice-plug" }			# an export is known as one from its start (VST3)
 
 [profile.release]
