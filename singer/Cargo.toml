@@ -1,0 +1,29 @@
+# the singing plugin, VST3 and CLAP; tools/build_singer.py builds and bundles it
+[package]
+name = "glottis_singer"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+glottis = { path = "..", features = ["rate-44100"] }
+nice-plug = "0.4.2"
+# 0.6 brings in a crate under a licence that isn't allowed here
+nice-plug-egui = "=0.5.1"
+
+# every crate here is under MIT, Apache-2.0 or ISC. these three aren't: stand-ins of our own take their place
+[patch.crates-io]
+clipboard-win = { path = "vendor/clipboard-win" }
+foldhash = { path = "vendor/foldhash" }
+unicode-ident = { path = "vendor/unicode-ident" }
+
+[profile.release]
+lto = true
+
+# the tests sing, too slow to wait on unoptimized
+[profile.dev]
+opt-level = 3
