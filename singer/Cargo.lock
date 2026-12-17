@@ -723,7 +723,7 @@ dependencies = [
 
 [[package]]
 name = "glottis"
-version = "1.0.55"
+version = "1.1.0"
 dependencies = [
  "libm",
 ]
