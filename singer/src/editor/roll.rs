@@ -4,7 +4,8 @@ THE PIANO ROLL
 
 draws the notes and edits them. a drag only shows where the notes would go;
 the song changes once, when the button is let go, so each is one undo step and
-one new plan. undo keeps whole scores: they are small.
+one new plan. the right button takes away the notes it is dragged over, also as
+one step. undo keeps whole scores: they are small.
 
 the roll remembers the song as it last saw it. when another one turns up, a
 project was loaded, and the selection and the undo steps go.
@@ -141,6 +142,7 @@ pub struct Roll {
 	beat_width:    f32,
 	beats_in_view: f64,
 	drag:          Option<Drag>,
+	erased:        Option<Vec<usize>>,	// the notes to take away when the right button is let go
 	undo:          Vec<Score>,
 	redo:          Vec<Score>,
 	typing:        Option<Typing>,
@@ -160,6 +162,7 @@ impl Default for Roll {
 			beat_width: BEAT_WIDTH,
 			beats_in_view: 0.0,
 			drag: None,
+			erased: None,
 			undo: Vec::new(),
 			redo: Vec::new(),
 			typing: None,
@@ -179,8 +182,7 @@ impl Roll {
 		if song.score == self.seen { return; }
 		self.seen = song.score.clone();
 		self.selected.clear();
-		self.drag = None;
-		self.typing = None;
+		self.let_go();
 		self.undo.clear();
 		self.redo.clear();
 	}
@@ -209,9 +211,7 @@ impl Roll {
 	pub fn edit(&mut self, song: &RwLock<SavedSong>, change: impl FnOnce(&mut Score) -> Vec<usize>) {
 		let mut now = self.seen.clone();
 		self.selected = change(&mut now);
-		// these point at notes by their place in the old score
-		self.drag = None;
-		self.typing = None;
+		self.let_go();
 		if now == self.seen { return; }
 		song.write().score = now.clone();
 		self.undo.push(std::mem::replace(&mut self.seen, now));
@@ -235,9 +235,15 @@ impl Roll {
 	fn show(&mut self, song: &RwLock<SavedSong>, score: Score) -> Score {
 		song.write().score = score.clone();
 		self.selected.clear();
-		self.drag = None;
-		self.typing = None;
+		self.let_go();
 		std::mem::replace(&mut self.seen, score)
+	}
+
+	// drop what points at notes by their place in the score, before that changes
+	fn let_go(&mut self) {
+		self.drag = None;
+		self.erased = None;
+		self.typing = None;
 	}
 
 	fn selected_notes(&self) -> Vec<SongNote> { self.selected.iter().map(|&i| self.seen.notes()[i].clone()).collect() }
@@ -271,7 +277,7 @@ impl Roll {
 	// THE MOUSE
 
 	fn point(&mut self, ui: &Ui, r: &Response, song: &RwLock<SavedSong>) {
-		if self.is_ending_the_typing(ui, r, song) { return; }
+		if self.is_ending_the_typing(ui, r, song) || self.is_erasing(ui, r, song) { return; }
 		if r.dragged_by(PointerButton::Middle) { return ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal); }
 		let grid = r.rect;
 		let is_starting = r.drag_started_by(PointerButton::Primary);
@@ -299,6 +305,35 @@ impl Roll {
 		let is_spent = self.is_press_spent;
 		self.is_press_spent &= ui.input(|i| i.pointer.any_down());
 		is_spent
+	}
+
+	// the right button hides the notes it passes over, and takes them away when it is let go
+	fn is_erasing(&mut self, ui: &Ui, r: &Response, song: &RwLock<SavedSong>) -> bool {
+		const STEP: f32 = 3.0;		// points between looks for a note, along a fast move
+		let (is_pressed, is_down, at, moved) = ui.input(|i| {
+			let p = &i.pointer;
+			(p.button_pressed(PointerButton::Secondary), p.button_down(PointerButton::Secondary), p.latest_pos(), p.delta())
+		});
+		if is_pressed && r.hovered() && self.drag.is_none() {
+			self.erased = Some(Vec::new());
+			r.request_focus();
+		}
+		let Some(mut erased) = self.erased.take() else { return false };
+		if let Some(at) = at {
+			let from = if is_pressed { at } else { at - moved };
+			let steps = (from.distance(at) / STEP).ceil().max(1.0);
+			for k in 0..=steps as i32 {
+				let place = from + (at - from) * (k as f32 / steps);
+				let note = self.note_at(r.rect, place).filter(|i| r.rect.contains(place) && !erased.contains(i));
+				erased.extend(note);
+			}
+		}
+		if is_down {
+			self.erased = Some(erased);
+		} else if !erased.is_empty() {
+			self.edit(song, |score| score.replace(&erased, Vec::new()));
+		}
+		true
 	}
 
 	fn action_at(&self, grid: Rect, at: Pos2) -> Action {
@@ -656,7 +691,8 @@ impl Roll {
 		let is_editing = self.drag.is_some_and(|d| matches!(d.action, Action::Move(_) | Action::Resize(_)));
 		for (i, note) in self.seen.notes().iter().enumerate() {
 			let is_selected = self.selected.contains(&i);
-			if is_selected && is_editing { continue; }
+			let is_erased = self.erased.as_ref().is_some_and(|erased| erased.contains(&i));
+			if is_selected && is_editing || is_erased { continue; }
 			self.draw_note(ui, grid, note, is_selected);
 			let rect = self.note_rect(grid, note);
 			if rect.intersects(grid) && self.seen.problem(i, bpm).is_some() {
@@ -825,6 +861,34 @@ mod tests {
 		let mut b = Bench::new(&[(1.1, 1.0, 60, "a")]);
 		b.drag((1.5, 60), (1.55, 63));
 		assert_eq!(b.notes(), [(1.1, 1.0, 63)]);
+	}
+
+	#[test]
+	fn a_right_click_removes_a_note() {
+		let mut b = Bench::new(&[(1.0, 1.0, 60, "a"), (2.0, 1.0, 62, "b")]);
+		let at = b.at(1.5, 60);
+		b.with(|screen, draw| screen.right_drag(at, at, draw));
+		assert_eq!(b.notes(), [(2.0, 1.0, 62)]);
+		// the roll has the keyboard, so it can be taken back
+		b.press(CTRL, Key::Z);
+		assert_eq!(b.notes().len(), 2);
+		// beside the notes it does nothing
+		let at = b.at(4.5, 60);
+		b.with(|screen, draw| screen.right_drag(at, at, draw));
+		assert_eq!(b.notes().len(), 2);
+	}
+
+	#[test]
+	fn a_right_drag_removes_what_it_passes_over_in_one_step() {
+		let mut b = Bench::new(&[
+			(1.0, 0.25, 60, "a"), (1.25, 0.25, 60, "b"), (1.5, 0.25, 60, "c"), (1.75, 0.25, 62, "d"), (6.0, 1.0, 60, "e"),
+		]);
+		// fast: the pointer moves further than a note from one frame to the next
+		let (from, to) = (b.at(0.5, 60), b.at(5.0, 60));
+		b.with(|screen, draw| screen.right_drag(from, to, draw));
+		assert_eq!(b.notes(), [(1.75, 0.25, 62), (6.0, 1.0, 60)]);
+		b.press(CTRL, Key::Z);
+		assert_eq!(b.notes().len(), 5);
 	}
 
 	#[test]

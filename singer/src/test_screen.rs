@@ -95,6 +95,10 @@ impl Screen {
 		self.drag_with(PointerButton::Middle, from, to, draw);
 	}
 
+	pub fn right_drag(&mut self, from: Pos2, to: Pos2, draw: &mut dyn FnMut(&mut Ui)) {
+		self.drag_with(PointerButton::Secondary, from, to, draw);
+	}
+
 	fn drag_with(&mut self, button: PointerButton, from: Pos2, to: Pos2, draw: &mut dyn FnMut(&mut Ui)) {
 		const STEPS: i32 = 8;
 		let modifiers = self.modifiers;
