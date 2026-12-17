@@ -413,7 +413,7 @@ pub struct engine {
 	marker_B: i32,
 	marker_BA: i32,
 	is_first: bool,
-	lost: i32,				// samples of phones the synthesizer left out (an unreleased stop's) since take_lost_samples
+	lost: i32,				// samples of phones left out (an unreleased stop's, rounding) since take_lost_samples
 	counter: i32,			// control steps into this phone: one a sample, more while the speech is sped up
 	steps_due: f32,			// the fraction of a step left over from the last sample
 	speed_c:    f32,		// control steps a sample for the playing phone
@@ -1384,6 +1384,8 @@ impl engine {
 			self.marker_A = share_of(self.pdr_c, self.C_A_src);
 		}
 		self.marker_B = share_of(self.pdr_c, 100 - self.C_B_src);
+		// the two parts are rounded down one by one, which can leave a sample out
+		self.lost += self.pdr_c - self.marker_B - share_of(self.pdr_c, self.C_B_src);
 	}
 	fn set_stop_markers(&mut self) -> i32 {
 		// returns the aspiration carried into the next phone, in samples

@@ -253,6 +253,18 @@ mod tests {
 		(0..n).map(|_| player.next(plan)).collect()
 	}
 
+	#[test]
+	fn a_long_song_keeps_time() {
+		let samples_over = |notes: usize| {
+			let song = vec![Note { key: 60, ms: 250.0, lyric: "la" }; notes];
+			let mut singer = Singer::new();
+			singer.humanize = 0.0;
+			singer.plan(&song).len() as i64 - samples(250 * notes as i32) as i64
+		};
+		let drift = samples_over(1000) - samples_over(10);
+		assert!(drift.abs() <= 2 * samples(1) as i64, "{} samples", drift);
+	}
+
 	fn rms_db(x: &[f32]) -> f32 {
 		let e: f32 = x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32;
 		10.0 * libm::log10f(e + 1e-12)
