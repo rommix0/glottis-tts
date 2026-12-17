@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use nice_plug::context::gui::GuiContext;
-use nice_plug::editor::dpi::LogicalSize;
+use nice_plug::editor::dpi::{LogicalSize, PhysicalSize};
 use nice_plug::editor::{ResizeHint, SizeConstraints};
 use nice_plug::prelude::*;
 use egui::{Align2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -48,9 +48,20 @@ pub struct SingerApp {
 	lyrics:  LyricsBar,
 }
 
+#[link(name = "user32")]
+unsafe extern "system" {
+	safe fn GetDpiForSystem() -> u32;
+}
+
+// in pixels: the DAW asks for the size before there is a window to know its display's scale, and makes room for
+// that and no more
+fn window_size(dpi: u32) -> PhysicalSize<u32> {
+	LogicalSize::new(SIZE.0, SIZE.1).to_physical(dpi as f64 / 96.0)
+}
+
 pub fn create(params: Arc<SingerParams>, shared: Arc<Shared>) -> Option<EguiEditor<SingerApp>> {
 	let app = SingerApp::new(params, shared)?;
-	let state = EguiEditorState::from_size(LogicalSize::new(SIZE.0, SIZE.1), 1.0);
+	let state = EguiEditorState::from_size(window_size(GetDpiForSystem()), 1.0);
 	let min_size = Some(LogicalSize::new(MIN_SIZE.0, MIN_SIZE.1));
 	let resize = ResizeHint {
 		can_resize: true,
@@ -223,6 +234,12 @@ mod tests {
 	fn fonts_load() {
 		let fonts = theme::fonts().unwrap();
 		assert_eq!((fonts.families.len(), fonts.font_data.len()), (3, 3));
+	}
+
+	#[test]
+	fn the_window_is_as_large_as_its_display_scales_it() {
+		assert_eq!(window_size(96), PhysicalSize::new(1200, 750));
+		assert_eq!(window_size(144), PhysicalSize::new(1800, 1125));
 	}
 
 	#[test]
