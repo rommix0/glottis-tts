@@ -268,6 +268,8 @@ style: player.set_style(Style::Rap) raps the same plan, and
 player.set_speed(1.2) goes through it faster at the same pitch, to follow a
 tempo while it moves. plan.len() is its length in samples.
 
+singer.syllables("morning") is 2: how many notes a lyric can be spread over.
+
 To rap the notes instead, set singer.style = Style::Rap. The timing stays
 the same, but the pitch is spoken: the voice's own, with the ups and downs of
 speech in place of the melody's. A rest ends a phrase.

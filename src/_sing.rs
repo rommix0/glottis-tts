@@ -991,6 +991,9 @@ impl Singer {
 	/// Whisper: breath takes the place of the voicing.
 	pub fn set_whisper(&mut self, on: bool) { self.synth.whisper = on; }
 
+	/// How many syllables a lyric has, which is how many notes it can be spread over.
+	pub fn syllables(&mut self, lyric: &str) -> usize { syllables(lyric, &mut self.dict).len() }
+
 	/// Sing a passage of notes into `out`. Passages run on into each other: call [`finish`](Self::finish) after
 	/// the last, or its end is cut off.
 	pub async fn sing<O: SpeechSink>(&mut self, notes: &[Note<'_>], out: &mut O) -> Result<(), O::Error> {
@@ -1075,6 +1078,13 @@ mod tests {
 		for x in &p {
 			assert!(matches!(x.part, Part::Sing(_)) && x.ms == 300.0);
 		}
+	}
+
+	#[test]
+	fn syllables_are_counted() {
+		let mut singer = Singer::new();
+		let counts = ["star", "twinkle", "beautiful", "hmm", "42", ""].map(|lyric| singer.syllables(lyric));
+		assert_eq!(counts, [1, 2, 3, 1, 3, 0]);
 	}
 
 	#[test]
