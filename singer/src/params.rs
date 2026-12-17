@@ -3,8 +3,9 @@
 THE PARAMETERS
 
 every voice control is a parameter of the DAW's, so it can be automated while
-a note sounds, and so is the switch from singing to rapping. the voice picked last is a hidden one: it supplies what has no
-control, the pitch the voice is built for.
+a note sounds, and so is the switch from singing to rapping. the voice picked
+last is a hidden one: it supplies what has no control, the pitch the voice is
+built for.
 
 */
 
@@ -49,6 +50,8 @@ pub struct SingerParams {
 	pub volume:  FloatParam,
 	#[id = "voice"]
 	pub voice:   IntParam,		// the number of the voice picked last
+	#[id = "edit"]
+	pub edit:    BoolParam,		// changes with every edit of the song
 	#[persist = "song"]
 	pub song:    Arc<RwLock<SavedSong>>,
 }
@@ -82,6 +85,7 @@ impl Default for SingerParams {
 			rap:     BoolParam::new("Rap", false),
 			volume:  control("Out volume", 0.0, MIN_VOLUME, MAX_VOLUME, " dB", 1),
 			voice:   IntParam::new("Voice", 0, IntRange::Linear { min: 0, max: last_voice }).non_automatable().hide(),
+			edit:    BoolParam::new("Song edit", false).non_automatable().hide(),
 			song:    Arc::default(),
 		}
 	}
@@ -117,6 +121,14 @@ impl SingerParams {
 	pub fn expression_at(&self, samples: u32) -> f32 { self.expression.smoothed.next_step(samples) / 100.0 }
 
 	pub fn style(&self) -> Style { if self.rap.value() { Style::Rap } else { Style::Sing } }
+
+	// the DAW only learns of changes to parameters, and the song isn't one. without this it could close the project
+	// without asking to save it
+	pub fn note_edit(&self, setter: &ParamSetter) {
+		setter.begin_set_parameter(&self.edit);
+		setter.set_parameter(&self.edit, !self.edit.value());
+		setter.end_set_parameter(&self.edit);
+	}
 
 	pub fn pick_voice(&self, setter: &ParamSetter, n: usize) {
 		let mut voice = VOICES[n];

@@ -139,6 +139,7 @@ pub struct Roll {
 	snap:          Snap,
 	pub selected:  Vec<usize>,
 	pub seen:      Score,			// the song as of the last frame
+	pub edits:     usize,			// made here so far, undone ones too
 	left:          f64,				// the beat at the left edge
 	top:           f32,				// points scrolled down from the highest key
 	beat_width:    f32,
@@ -160,6 +161,7 @@ impl Default for Roll {
 			snap: Snap::Eighth,
 			selected: Vec::new(),
 			seen: Score::default(),
+			edits: 0,
 			left: 0.0,
 			top: (MAX_KEY - FIRST_KEY) as f32 * ROW,
 			beat_width: BEAT_WIDTH,
@@ -223,6 +225,7 @@ impl Roll {
 		self.let_go();
 		if now == self.seen { return; }
 		song.write().score = now.clone();
+		self.edits += 1;
 		self.undo.push(std::mem::replace(&mut self.seen, now));
 		if self.undo.len() > UNDO_STEPS { self.undo.remove(0); }
 		self.redo.clear();
@@ -257,6 +260,7 @@ impl Roll {
 	// put another score in the song's place. returns the one that was there
 	fn show(&mut self, song: &RwLock<SavedSong>, score: Score) -> Score {
 		song.write().score = score.clone();
+		self.edits += 1;
 		self.selected.clear();
 		self.let_go();
 		std::mem::replace(&mut self.seen, score)

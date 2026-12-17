@@ -139,6 +139,7 @@ impl SingerApp {
 
 	fn draw(&mut self, ui: &mut Ui, setter: &ParamSetter) {
 		let colors = theme::colors(ui);
+		let edits = self.roll.edits;
 		self.roll.refresh(&self.shared.song);
 		let all = ui.ctx().content_rect();
 		ui.painter().rect_filled(all, 0.0, colors.background);
@@ -158,6 +159,7 @@ impl SingerApp {
 		bar(ui, bottom, bottom.top());
 		let time = self.time();
 		self.lyrics.ui(ui, bottom.shrink2(vec2(20.0, 8.0)), &mut self.roll, &self.shared.song, time);
+		if self.roll.edits != edits { self.params.note_edit(setter); }
 	}
 
 	fn draw_top(&mut self, ui: &Ui, rect: Rect, setter: &ParamSetter) {
@@ -247,7 +249,7 @@ mod tests {
 	use glottis::Style;
 	use nice_plug::editor::{Editor, EditorHandle};
 	use crate::score::SongNote;
-	use crate::test_host::TestHost;
+	use crate::test_host::{Gesture, TestHost};
 	use crate::test_screen::Screen;
 
 	fn app() -> SingerApp {
@@ -305,6 +307,21 @@ mod tests {
 		// the note the click drew can still be deleted
 		screen.key(egui::Key::Delete, draw);
 		assert_eq!((app.params.style(), app.shared.song.read().score.notes().len()), (Style::Sing, 0));
+	}
+
+	#[test]
+	fn the_host_hears_of_every_edit() {
+		let mut app = app();
+		let host = TestHost::new();
+		let mut screen = Screen::new(1200.0, 750.0, 1.0);
+		let edits = || host.gestures.lock().unwrap().iter().filter(|(_, gesture)| *gesture == Gesture::Set).count();
+		let draw: &mut dyn FnMut(&mut Ui) = &mut |ui| app.draw(ui, &ParamSetter::new(&*host));
+		screen.click(pos2(500.0, 400.0), draw);
+		assert_eq!(edits(), 1);
+		screen.frame(vec![], draw);
+		assert_eq!(edits(), 1);
+		screen.key(egui::Key::Delete, draw);
+		assert_eq!(edits(), 2);
 	}
 
 	#[test]
