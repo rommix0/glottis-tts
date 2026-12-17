@@ -375,9 +375,10 @@ mod tests {
 	}
 
 	// sing a long la, the voice at each frame given by its sample
-	fn la_with(voice_at: impl Fn(usize) -> Voice) -> Vec<f32> {
+	fn la_with(expression: f32, voice_at: impl Fn(usize) -> Voice) -> Vec<f32> {
 		let plan = plan("60:3000:la");
 		let mut player = Player::new();
+		player.set_expression(expression);
 		let mut x = Vec::new();
 		for i in 0..ms(2500) {
 			if i % 64 == 0 { player.set_voice(voice_at(i)); }
@@ -402,8 +403,8 @@ mod tests {
 
 	#[test]
 	fn a_gliding_voice_ends_up_as_set() {
-		let moved = la_with(|i| if i < ms(1000) { VOICES[0] } else { VOICES[2] });
-		let still = la_with(|_| VOICES[2]);
+		let moved = la_with(1.0, |i| if i < ms(1000) { VOICES[0] } else { VOICES[2] });
+		let still = la_with(1.0, |_| VOICES[2]);
 		for w in (ms(1300)..ms(2400)).step_by(ms(100)) {
 			let (a, b) = (rms_db(&moved[w..w + ms(100)]), rms_db(&still[w..w + ms(100)]));
 			assert!((a - b).abs() < 1.0, "{} dB for {} at {}", a, b, w);
@@ -434,10 +435,11 @@ mod tests {
 			};
 			let cut = ms(900)..ms(1200);
 			// the sweep passes through every setting, and one in the middle can be the brightest
-			let still = (0..=8).map(|k| loudest_top(&la_with(|_| at(k as f32 / 8.0))[cut.clone()])).fold(f32::MIN, f32::max);
+			// no expression: it eases the louder settings off, and the sweep would be held against a quieter voice
+			let still = (0..=8).map(|k| loudest_top(&la_with(0.0, |_| at(k as f32 / 8.0))[cut.clone()])).fold(f32::MIN, f32::max);
 			let sweep = |i: usize| (i as f32 - from as f32) / (to - from) as f32;
-			let up = loudest_top(&la_with(|i| at(sweep(i).clamp(0.0, 1.0)))[cut.clone()]);
-			let down = loudest_top(&la_with(|i| at(1.0 - sweep(i).clamp(0.0, 1.0)))[cut]);
+			let up = loudest_top(&la_with(0.0, |i| at(sweep(i).clamp(0.0, 1.0)))[cut.clone()]);
+			let down = loudest_top(&la_with(0.0, |i| at(1.0 - sweep(i).clamp(0.0, 1.0)))[cut]);
 			// below -90 dB nothing is heard
 			assert!(up.max(down) < still.max(-90.0) + 6.0, "{}: {} dB up, {} down, {} still", name, up, down, still);
 		}
@@ -446,7 +448,7 @@ mod tests {
 	#[test]
 	fn an_unchanged_voice_glides_to_nothing() {
 		let plan = plan("60:3000:la");
-		assert!(la_with(|_| VOICES[2]) == played(&plan, 2, 0, ms(2500)));
+		assert!(la_with(1.0, |_| VOICES[2]) == played(&plan, 2, 0, ms(2500)));
 	}
 
 	// how much of a core singing takes with every control moving: cargo test --release cost -- --ignored --nocapture

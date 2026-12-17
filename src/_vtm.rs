@@ -60,6 +60,9 @@ const RD_PITCH_POW: f32 = 0.4;
 // a step of effort: the voicing this much louder, and the glottis closing sharper, Rd down by this power of 2
 const EFFORT_DB: f32 = 5.0;
 const EFFORT_RD_OCT: f32 = 0.6;
+// a pressed vowel's level is eased off to keep its peaks this far under the clip, and comes back over this long
+const PRESSED_PEAK: f32 = 0.9 * CLIP_LIMIT;
+const PRESSED_BACK_MS: f32 = 300.0;
 
 // dB to an amplitude ratio
 fn db_amp(db: f32) -> f32 { libm::powf(10.0, db / 20.0) }
@@ -1117,6 +1120,9 @@ pub struct vtm {
 	lip_k:    i32,		// lip radiation's makeup gain (Q28)
 	out_k:    Glide,	// output trim times the voice's level (Q28)
 	out_next: i32,		// what it glides to at the next frame
+	pressed_k: Glide,	// what a pressed vowel is eased off by (Q28)
+	frame_peak: i32,	// the loudest sample since the last frame, before that
+	pressed_peak: f32,	// the loudest lately, falling back
 	parr_quiet: u32,	// samples since the parallel branch last had input
 	voiced:   bool,		// the voicing gain was above 0 last sample
 }
@@ -1214,6 +1220,9 @@ impl vtm {
 			lip_k:   to_q((1.0 - LIP_D) / (1.0 - lip_d), COEF_BITS),
 			out_k:   g,
 			out_next: 0,
+			pressed_k: Glide { now: ONE, step: 0, target: ONE },
+			frame_peak: 0,
+			pressed_peak: 0.0,
 			parr_quiet: 0,
 			voiced:  false,
 		};
@@ -1316,6 +1325,14 @@ impl vtm {
 		self.AV *= db_amp(EFFORT_DB * self.effort);
 		self.RD *= libm::exp2f(-EFFORT_RD_OCT * self.effort);
 	}
+	fn ease_pressed(&mut self) {
+		// the loudest vowels peak just under the clip with no effort at all, and effort would only distort them
+		let back = libm::expf(-(FRAME as f32) / (PRESSED_BACK_MS / 1000.0 * m_sr as f32));
+		self.pressed_peak = (self.frame_peak as f32 * OUT_SCALE).max(self.pressed_peak * back);
+		self.frame_peak = 0;
+		let is_over = self.effort != 0.0 && self.pressed_peak > PRESSED_PEAK;
+		self.pressed_k.to(if is_over { to_q(PRESSED_PEAK / self.pressed_peak, COEF_BITS) } else { ONE });
+	}
 	fn ease_high_notes(&mut self) {
 		// the voice gets louder with its pitch, so a sung high note runs into the soft clip: ease the voicing off
 		if self.ease_from_hz <= 0.0 || self.F0 <= self.ease_from_hz { return; }
@@ -1347,8 +1364,12 @@ impl vtm {
 		self.B1 += 200.0 * near * near;
 
 		// glottal leakage adjust (B1, B2): an open glottis only adds loss, so it never narrows a bandwidth
+		// the source's Ra with the effort taken out: pressing changes the source, not the tract, and B1 would follow it
+		// far more for an open vowel than for a close one
 		let f1 = self.F1 / 500.0;
-		let DB1 = (250.0 * f1 * f1 * (self.glottal.ra * 100.0 - RA_REF) / 12.0).max(0.0);
+		let pressed_ra = self.glottal.ra * 100.0;
+		let ra = pressed_ra + (pressed_ra + 1.0) * (libm::exp2f(EFFORT_RD_OCT * self.effort) - 1.0);
+		let DB1 = (250.0 * f1 * f1 * (ra - RA_REF) / 12.0).max(0.0);
 		let DB2 = DB1 * self.F1 / (2.0 * self.F2);
 		self.B1 += DB1;
 		self.B2 += DB2;
@@ -1377,6 +1398,7 @@ impl vtm {
 		self.set_cascade();
 		self.set_parallel();
 		self.set_gains();
+		self.ease_pressed();
 	}
 	fn glide_upper(&mut self) {
 		// F4 and F5 follow this frame's F3, worked back to the table's Hz
@@ -1540,13 +1562,15 @@ impl vtm {
 			for f in self.AIR.iter_mut() { air = f.step(air); }
 			out = out.saturating_add(mul(out_k, sat((air as i64 * AIR_K) >> 16)));
 		}
-		Self::softclip(out) as f32 * OUT_SCALE
+		self.frame_peak = self.frame_peak.max(out.saturating_abs());
+		Self::softclip(mul(self.pressed_k.next(), out)) as f32 * OUT_SCALE
 	}
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::_phone::AE;
 
 	#[test]
 	fn nasal_zero_moves_smoothly() {
@@ -1702,6 +1726,42 @@ mod tests {
 		let ((low, high), (strong_low, strong_high)) = (levels(-0.5), levels(0.5));
 		let (louder, brighter) = (strong_low - low, strong_high - high - (strong_low - low));
 		assert!((2.5..8.0).contains(&louder) && (2.0..8.0).contains(&brighter), "{} dB, {} dB", louder, brighter);
+	}
+
+	// half a second of an ae, after the first 200 ms
+	fn pressed_ae(voice: Voice, f0: f32, effort: f32) -> (vtm, Vec<f32>) {
+		let mut v = vtm::new();
+		v.set_voice(voice);
+		v.effort = effort;
+		let row = |k: usize| formant_tbl[AE as usize * ROW_LEN + k] as f32;
+		let mut x = Vec::new();
+		for _ in 0..m_sr * 7 / 10 {
+			if v.wants_frame() {
+				v.F0 = f0; v.AV = DB_GAIN[60]; v.RD = 0.8; v.BR = 0.0;
+				(v.F1, v.F2, v.F3) = (row(5), row(6), row(7));
+				(v.B1, v.B2, v.B3) = (row(8), row(9), row(10));
+			}
+			x.push(v.step());
+		}
+		(v, x.split_off(m_sr as usize / 5))
+	}
+
+	#[test]
+	fn a_pressed_vowel_stays_out_of_the_clip() {
+		// the loudest vowel has no room left for effort
+		for (voice, f0) in [(VOICES[0], 110.0), (VOICES[0], 220.0), (VOICES[2], 170.0)] {
+			let peak = |effort: f32| pressed_ae(voice, f0, effort).1.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+			let pressed = peak(1.5);
+			assert!((0.8 * CLIP_LIMIT..=CLIP_LIMIT).contains(&pressed), "peak {} at {} Hz", pressed, f0);
+		}
+	}
+
+	#[test]
+	fn effort_leaves_the_tract_alone() {
+		let b1 = |effort: f32| pressed_ae(VOICES[2], 170.0, effort).0.B1;
+		for effort in [-0.5, 0.5, 1.0] {
+			assert!((b1(effort) - b1(0.0)).abs() < 1.0, "B1 {} at effort {}, {} at 0", b1(effort), effort, b1(0.0));
+		}
 	}
 
 	#[test]
