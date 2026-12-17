@@ -187,7 +187,7 @@ struct Tone {
 }
 
 // a syllable, or a rest, over one or more tones
-struct Span {
+pub(crate) struct Span {
 	tones: Range<usize>,
 	syl:   Option<Syllable>,	// None for a rest
 	ms:    f32,					// the vowel's length, or the pause's
@@ -433,15 +433,15 @@ fn end_phrase(utt: &mut Utterance, phrase_start: &mut usize, end: Boundary) {
 }
 
 // the notes and the segments played, on the song clock
-struct Melody {
+pub(crate) struct Melody {
 	tones: Vec<Tone>,
-	segs:  Vec<(usize, f64, f32)>,		// (stream index, start ms, ms) of every phone played
+	pub(crate) segs: Vec<(usize, f64, f32)>,	// (stream index, start ms, ms) of every phone played
 	wander_st: f32,						// how far the pitch wanders (0: not at all)
 	seed:      u32,
 }
 
 impl Melody {
-	fn hz_at(&self, seg: usize, frac: f32, v: &Voice) -> f32 {
+	pub(crate) fn hz_at(&self, seg: usize, frac: f32, v: &Voice) -> f32 {
 		let k = self.segs.partition_point(|s| s.0 < seg);
 		let t = match self.segs.get(k) {
 			Some(&(s, start, ms)) if s == seg => start + (frac * ms) as f64,
@@ -519,25 +519,25 @@ impl Melody {
 }
 
 // how far a line of song has come: the song clock against what the synthesizer was given
-struct Stream {
-	clock:    f64,		// ms of song so far
+pub(crate) struct Stream {
+	pub(crate) clock: f64,	// ms of song so far
 	played:   i64,		// samples given to the synthesizer, less what it left out
 	next_seg: usize,	// stream index for the next phone
 }
 
 // one phone for the synthesizer
-struct Load {
-	phone:      u8,
+pub(crate) struct Load {
+	pub(crate) phone: u8,
 	next:       u8,		// the phone after it in its syllable, SIL if none
-	ms:         i32,	// 0 or less: no room for it, so it isn't played
+	pub(crate) ms: i32,	// 0 or less: no room for it, so it isn't played
 	stressed:   bool,
 	word_start: bool,
-	seg:        usize,	// stream index
-	start:      f64,	// ms on the song clock
+	pub(crate) seg: usize,	// stream index
+	pub(crate) start: f64,	// ms on the song clock
 }
 
 impl Stream {
-	fn new() -> Stream { Stream { clock: 0.0, played: 0, next_seg: 0 } }
+	pub(crate) fn new() -> Stream { Stream { clock: 0.0, played: 0, next_seg: 0 } }
 
 	// whole ms that bring the playback up to the clock: what rounding and the synthesizer's left-out samples cost
 	fn ms_until_clock(&mut self, synth: &mut _synth::engine) -> i32 {
@@ -558,7 +558,7 @@ impl Stream {
 	}
 
 	// a piece of the pause and silence that play out the end
-	fn flush(&mut self, phone: u8) -> Load {
+	pub(crate) fn flush(&mut self, phone: u8) -> Load {
 		self.clock += FLUSH_MS as f64;
 		self.load(phone, SIL, FLUSH_MS as i32, false, true)
 	}
@@ -566,7 +566,7 @@ impl Stream {
 
 impl Load {
 	// hand it to the synthesizer; false if that gives nothing to play yet
-	fn start(&self, synth: &mut _synth::engine) -> bool {
+	pub(crate) fn start(&self, synth: &mut _synth::engine) -> bool {
 		if self.next != SIL { synth.look_ahead(self.next); }
 		self.ms > 0 && synth.load(self.phone, self.ms, self.stressed, self.seg, self.word_start)
 	}
@@ -583,10 +583,10 @@ struct Due {
 }
 
 // a passage's phones on their way to the synthesizer
-struct Passage { due: vec::IntoIter<Due> }
+pub(crate) struct Passage { due: vec::IntoIter<Due> }
 
 impl Passage {
-	fn new(spans: Vec<Span>) -> Passage {
+	pub(crate) fn new(spans: Vec<Span>) -> Passage {
 		let mut due = Vec::new();
 		for span in spans {
 			let Some(syl) = span.syl else {
@@ -610,12 +610,40 @@ impl Passage {
 	}
 
 	// the next load; start it before asking for another, as its length may depend on what the synthesizer left out
-	fn next(&mut self, stream: &mut Stream, synth: &mut _synth::engine) -> Option<Load> {
+	pub(crate) fn next(&mut self, stream: &mut Stream, synth: &mut _synth::engine) -> Option<Load> {
 		let due = self.due.next()?;
 		stream.clock += due.ms as f64;
 		let ms = if due.held { stream.ms_until_clock(synth) } else { libm::roundf(due.ms) as i32 };
 		Some(stream.load(due.phone, due.next, ms, due.stressed, due.word_start))
 	}
+}
+
+// a synthesizer set up for sung vowels
+pub(crate) fn singing_engine() -> _synth::engine {
+	let mut synth = _synth::engine::new();
+	synth.vowel_glide_ms = Some(DIPHTHONG_GLIDE_MS);
+	synth.vowel_bw_scale = VOWEL_BW_SCALE;
+	synth.vowel_min_b2 = VOWEL_MIN_B2;
+	synth.set_f1_over_f0(F1_OVER_F0);
+	synth.set_high_note_ease(EASE_FROM_HZ, EASE_DB_PER_OCT);
+	// a sung line runs legato from vowel to vowel
+	synth.word_catch = false;
+	synth
+}
+
+// a passage's melody and what its spans sing, from start ms on
+pub(crate) fn arrange(
+	notes: &[Note], dict: &mut dictreader, start: f64, humanize: f32, seed: u32
+) -> (Melody, Vec<Span>) {
+	let (mut tones, mut spans) = lay_out(pieces(notes, dict), start);
+	humanize_tones(&mut tones, humanize, seed);
+	humanize_onsets(&mut tones, &spans, humanize, seed);
+	add_releases(&mut spans);
+	fit(&mut spans, &tones);
+	// a passage ends in a rest, so the next one starts fresh
+	let end = tones.last().map_or(start, |n| n.end);
+	tones.push(Tone { start: end, end, key: 0.0, sung: false, vib: 0.0 });
+	(Melody { tones, segs: Vec::new(), wander_st: HUMAN_WANDER_ST * humanize, seed }, spans)
 }
 
 /// Sings notes with the same voices as [`Speaker`](crate::Speaker), or raps them with the pitch of speech.
@@ -631,7 +659,7 @@ pub struct Singer {
 	synth:     _synth::engine,
 	melody:    Melody,
 	contour:   _f0::Contour,	// the pitch when rapped
-	dict:      dictreader,
+	pub(crate) dict: dictreader,
 	stream:    Stream,
 	prev_seg:  usize,		// stream index and clock where the previous passage starts
 	prev_ms:   f64,
@@ -656,18 +684,10 @@ impl core::fmt::Debug for Singer {
 impl Singer {
 	/// A singer with the default voice, singing, humanized at 1.
 	pub fn new() -> Singer {
-		let mut synth = _synth::engine::new();
-		synth.vowel_glide_ms = Some(DIPHTHONG_GLIDE_MS);
-		synth.vowel_bw_scale = VOWEL_BW_SCALE;
-		synth.vowel_min_b2 = VOWEL_MIN_B2;
-		synth.set_f1_over_f0(F1_OVER_F0);
-		synth.set_high_note_ease(EASE_FROM_HZ, EASE_DB_PER_OCT);
-		// a sung line runs legato from vowel to vowel
-		synth.word_catch = false;
 		let mut contour = _f0::Contour::new();
 		contour.accent_max_ms = RAP_ACCENT_MS;
 		Singer {
-			synth,
+			synth:    singing_engine(),
 			trace:    false,
 			style:    Style::Sing,
 			humanize: 1.0,
@@ -694,21 +714,13 @@ impl Singer {
 		self.melody.drop_before(self.prev_seg, self.prev_ms);
 		(self.prev_seg, self.prev_ms) = (self.stream.next_seg, self.stream.clock);
 
-		let pieces = pieces(notes, &mut self.dict);
-		let (mut tones, mut spans) = lay_out(pieces, self.stream.clock);
-		humanize_tones(&mut tones, self.humanize, self.seed);
-		humanize_onsets(&mut tones, &spans, self.humanize, self.seed);
-		(self.melody.wander_st, self.melody.seed) = (HUMAN_WANDER_ST * self.humanize, self.seed);
-		add_releases(&mut spans);
-		fit(&mut spans, &tones);
+		let (passage, spans) = arrange(notes, &mut self.dict, self.stream.clock, self.humanize, self.seed);
+		self.melody.tones.extend(passage.tones);
+		(self.melody.wander_st, self.melody.seed) = (passage.wander_st, passage.seed);
 		if self.style == Style::Rap {
 			let (utt, stream) = rap_utterance(&spans, self.stream.next_seg);
 			self.contour.add_utterance(&utt, &stream);
 		}
-		// a passage ends in a rest, so the next one starts fresh
-		let end = tones.last().map_or(self.stream.clock, |n| n.end);
-		self.melody.tones.extend(tones);
-		self.melody.tones.push(Tone { start: end, end, key: 0.0, sung: false, vib: 0.0 });
 
 		let mut passage = Passage::new(spans);
 		while let Some(load) = passage.next(&mut self.stream, &mut self.synth) {

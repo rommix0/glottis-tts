@@ -131,6 +131,7 @@ pub fn boundary(left: Side, right: Side, track: usize, tl: f32, tr: f32) -> Edge
 }
 
 // one phone's tracks over its played length: five anchors each, joined by ramps
+#[derive(Clone)]
 pub struct Path {
 	pub len: i32,						// samples
 	times:   [[i32; 5]; TRACKS],

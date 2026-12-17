@@ -281,6 +281,7 @@ fn asp_level(v: &Voice) -> f32 {
 	libm::sqrtf(e) * db_amp(v.db)
 }
 
+#[derive(Clone)]
 struct noise { nxt: u32 }
 impl noise {
 	fn new() -> noise { noise { nxt: 0x2545F491 } }
@@ -436,6 +437,7 @@ fn res_coeffs(bf: f32, bw: f32) -> [f32; 3] {
 	let b = 2.0 * r * cos_hz(bf);
 	[1.0 - b - c, b, c]
 }
+#[derive(Clone)]
 struct resonator {
 	a:     f32,
 	b:     f32,
@@ -508,6 +510,7 @@ fn shrink_per_sample(to: f32, from: f32) -> i32 {
 }
 
 // a resonator in fixed point, gliding to the coefficients set once a frame
+#[derive(Clone)]
 struct fx_res {
 	a:      Glide,
 	b:      Glide,
@@ -566,6 +569,7 @@ impl fx_res {
 }
 
 // a fixed upper formant in fixed point: set once for the voice
+#[derive(Clone)]
 struct fixed_res {
 	a:   i32,
 	b:   i32,
@@ -605,6 +609,7 @@ impl fixed_res {
 
 // the nasal pair in fixed point: the zero and the pole as one filter. the zero alone (an inverted resonator)
 // gains up to 60 dB on the way to the pole, too much range for fixed point
+#[derive(Clone)]
 struct fx_nasal {
 	n0:  Glide,		// the zero, times the pole's gain
 	n1:  Glide,
@@ -704,7 +709,7 @@ impl fx_nasal {
 }
 
 // glottal model (refactoring of Qlatt's version of the Liljencrants-Fant glottal model using filters)
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Biquad {
 	b0: i32,
 	b1: i32,
@@ -786,7 +791,7 @@ impl Biquad {
 	}
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct LpPole {
 	a:  i32,
 	y1: i32,
@@ -823,6 +828,7 @@ fn phase_step(hz: f32) -> i32 { (hz.max(0.0) / m_sr as f32 * 4294967296.0) as i3
 const PULSE_HALF: usize = 4;
 const PULSE_RING: usize = 16;
 
+#[derive(Clone)]
 struct LfSource {
 	phase:      u32,				// how far through the period: 2^32 is a whole period
 	due:        bool,				// the period has run out: a pulse is due
@@ -995,6 +1001,7 @@ const CLIP_Q: i64 = (CLIP_LIMIT * (1u32 << SIG_BITS) as f32) as i64;
 // vocal tract model - the main event
 // AV, AH, AF, A2-A10 and AB are linear gains (1 is full scale, 87 dB), as _synth.rs keeps them; BR is in dB.
 // they and the formants are read once a frame, and the fixed-point DSP glides to them
+#[derive(Clone)]
 pub struct vtm {
 	pub F0:   f32,
 	pub AV:   f32,

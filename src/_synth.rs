@@ -386,6 +386,7 @@ fn stop_timeline(
 	Stop { closure: pdr - burst - asp, burst, asp }
 }
 
+#[derive(Clone)]
 pub struct engine {
 	pub tbl: &'static [u16; TABLE_LEN],	// the formant table, swapped by --table
 	pub vowel_glide_ms: Option<f32>,	// longest a vowel's move from its first target to its second; None: all of it

@@ -252,6 +252,20 @@ backing. singer.humanize sets how much (0 sings exactly as written, 1 is
 the default) and singer.seed picks the take: the same seed always sings the
 same way, so a song renders the same every time.
 
+For an audio callback, or to start anywhere in a song, work the song out ahead
+with singer.plan and sing it with a Player:
+
+    use glottis::{Player, VOICES};
+
+    let plan = singer.plan(&notes);      // allocates: do it on another thread
+    let mut player = Player::new();
+    player.set_voice(VOICES[2]);
+    player.seek(&plan, 22050);           // one second in, at 22050 Hz
+    let x = player.next(&plan);          // one sample, -1 to 1
+
+A Player never allocates, and its voice can change at any sample. A plan is
+always sung, whatever the style. plan.len() is its length in samples.
+
 To rap the notes instead, set singer.style = Style::Rap. The timing stays
 the same, but the pitch is spoken: the voice's own speaking pitch, with the
 melody's ups and downs squeezed to about a third.
