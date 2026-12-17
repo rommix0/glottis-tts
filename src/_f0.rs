@@ -141,22 +141,6 @@ pub struct Contour {
 	clock:   f32,			// ms of utterance time added so far (pauses between utterances left out)
 	prev_seg: usize,		// stream index and clock time where the previous utterance starts
 	prev_ms:  f32,
-	target_hint: usize,		// where the last hz_at found itself in targets
-	bump_hint:   usize,		// and in bumps
-	start_hint:  usize,		// and in starts
-}
-
-// partition_point over v, but try the last answer first:
-// samples come in order, so it usually still holds
-fn find<T>(v: &[T], last: &mut usize, before: impl Fn(&T) -> bool) -> usize {
-	let k = (*last).min(v.len());
-	let k = if (k == 0 || before(&v[k - 1])) && (k == v.len() || !before(&v[k])) {
-		k
-	} else {
-		v.partition_point(before)
-	};
-	*last = k;
-	k
 }
 
 impl Contour {
@@ -164,7 +148,6 @@ impl Contour {
 		Contour {
 			accent_max_ms: f32::INFINITY,
 			targets: Vec::new(), bumps: Vec::new(), starts: Vec::new(), clock: 0.0, prev_seg: 0, prev_ms: 0.0,
-			target_hint: 0, bump_hint: 0, start_hint: 0,
 		}
 	}
 
@@ -199,13 +182,12 @@ impl Contour {
 		for t in &mut self.targets { t.time -= back; }
 		for s in &mut self.starts { s.1 -= back; }
 		self.clock -= back;
-		(self.target_hint, self.bump_hint, self.start_hint) = (0, 0, 0);
 		(self.prev_seg, self.prev_ms) = (first_seg, self.clock);
 	}
 
 	// sum the short offsets at a position, in semitones
-	fn bump_at(&mut self, seg: usize, frac: f32) -> f32 {
-		let k = find(&self.bumps, &mut self.bump_hint, |b| b.seg < seg);
+	fn bump_at(&self, seg: usize, frac: f32) -> f32 {
+		let k = self.bumps.partition_point(|b| b.seg < seg);
 		self.bumps[k..].iter().take_while(|b| b.seg == seg).map(|b| b.shape.at(b.age0 + frac * b.dur)).sum()
 	}
 
@@ -225,9 +207,9 @@ impl Contour {
 		(w0 + w1) / (w0 / d0 + w1 / d1)
 	}
 
-	pub fn hz_at(&mut self, seg: usize, frac: f32) -> f32 {
+	pub fn hz_at(&self, seg: usize, frac: f32) -> f32 {
 		// order by segment first, so the end of one segment comes before the start of the next
-		let j = find(&self.targets, &mut self.target_hint, |t| (t.seg, t.frac) <= (seg, frac));
+		let j = self.targets.partition_point(|t| (t.seg, t.frac) <= (seg, frac));
 		let st = match j {
 			_ if self.targets.is_empty() => 0.0,
 			_ if j == self.targets.len() => self.targets[j - 1].st,
@@ -238,7 +220,7 @@ impl Contour {
 					a.st
 				} else {
 					// between two targets inside a phrase every segment is an utterance segment, so it has a start time
-					let k = find(&self.starts, &mut self.start_hint, |s| s.0 < seg);
+					let k = self.starts.partition_point(|s| s.0 < seg);
 					let x = match self.starts.get(k) {
 						Some(&(s, start, dur)) if s == seg && b.time > a.time =>
 							((start + frac * dur - a.time) / (b.time - a.time)).clamp(0.0, 1.0),
@@ -636,7 +618,7 @@ mod tests {
 	fn contour_stays_small_over_a_long_stream() {
 		// feed sentence after sentence: only the last two are kept and the clock rebases past CLOCK_LIMIT_MS,
 		// and the newest sentence's pitch matches a fresh contour
-		let (u, mut fresh) = utt(&[BAA, DEE, GO, MA, NEE], &[(4, PERIOD)], "w");
+		let (u, fresh) = utt(&[BAA, DEE, GO, MA, NEE], &[(4, PERIOD)], "w");
 		let n = u.segs.len();
 		let ms: f32 = u.segs.iter().map(|s| s.dur_ms).sum();
 		let mut c = Contour::new();
@@ -658,7 +640,7 @@ mod tests {
 	#[test]
 	fn pitch_moves_evenly_in_time() {
 		// halfway in time between two targets the contour is halfway between them, whatever segments lie in between
-		let (u, mut c) = utt(&[BAA, DEE, GO, MA, NEE], &[(4, PERIOD)], "w");
+		let (u, c) = utt(&[BAA, DEE, GO, MA, NEE], &[(4, PERIOD)], "w");
 		let n = c.targets.len();
 		let (a, b) = (0..n - 1)
 			.map(|k| (&c.targets[k], &c.targets[k + 1]))
@@ -687,7 +669,7 @@ mod tests {
 	fn pitch_keeps_moving_through_a_target_on_a_fall_and_levels_at_a_peak() {
 		// st lost over the 5 ms before segment 1's target
 		let drop = |heights: &[f32]| {
-			let mut c = even_targets(heights);
+			let c = even_targets(heights);
 			st(c.hz_at(0, 0.95)) - st(c.hz_at(1, 0.0))
 		};
 		let falling = drop(&[6.0, 3.0, 0.0]);
@@ -707,8 +689,8 @@ mod tests {
 
 	#[test]
 	fn question_ends_higher_than_statement() {
-		let (us, mut cs) = utt(&[BAA, DEE], &[(1, PERIOD)], "w");
-		let (uq, mut cq) = utt(&[BAA, DEE], &[(1, QMARK)], "w");
+		let (us, cs) = utt(&[BAA, DEE], &[(1, PERIOD)], "w");
+		let (uq, cq) = utt(&[BAA, DEE], &[(1, QMARK)], "w");
 		let s = st(cs.hz_at(last_voiced(&us), 1.0));
 		let q = st(cq.hz_at(last_voiced(&uq), 1.0));
 		assert!(q - s >= 11.0, "question {} vs statement {}", q, s);
@@ -716,7 +698,7 @@ mod tests {
 
 	#[test]
 	fn comma_phrase_ends_above_baseline() {
-		let (u, mut c) = utt(&[BAA, DEE, GO, MA], &[(1, COMMA), (3, PERIOD)], "w");
+		let (u, c) = utt(&[BAA, DEE, GO, MA], &[(1, COMMA), (3, PERIOD)], "w");
 		let end = u.words[1].segs.end - 1;
 		let t = c.targets.iter().find(|t| t.kind == TargetKind::End && t.seg == end).unwrap();
 		assert!((t.st - (t.base + CONTINUATION_RISE_ST)).abs() < 0.01);
@@ -831,7 +813,7 @@ mod tests {
 	#[test]
 	fn a_voiced_obstruent_lowers_the_next_onset_and_high_vowels_rise() {
 		// b 'aa, then d 'iy: aa starts low after b; iy, also after a voiced d, is still up at its middle
-		let (u, mut c) = utt(&[BAA, DEE], &[(1, PERIOD)], "w");
+		let (u, c) = utt(&[BAA, DEE], &[(1, PERIOD)], "w");
 		let nucleus = |w: usize| u.syls[u.words[w].syls.start].nucleus.unwrap();
 		assert!(c.bump_at(nucleus(0), 0.0) < -0.5);
 		assert!(c.bump_at(nucleus(1), 0.5) > 0.5);
@@ -926,7 +908,7 @@ mod tests {
 	#[test]
 	fn clamped() {
 		let w = [BAA, DEE, GO, MA, NEE, BAA, DEE, GO, MA, NEE];
-		let (u, mut c) = utt(&w, &[(9, BANG)], "w");
+		let (u, c) = utt(&w, &[(9, BANG)], "w");
 		for s in 0..u.segs.len() {
 			for k in 0..=10 {
 				let hz = c.hz_at(s, k as f32 / 10.0);
@@ -953,36 +935,36 @@ mod tests {
 	#[test]
 	fn obstruents_raise_the_following_sonorant() {
 		// "slow": the l starts raised and the rise carries on, decaying, into the vowel
-		let (_, mut c) = offsets(&[CW, PH_S, PH_L, PH_OW1, PERIOD]);
+		let (_, c) = offsets(&[CW, PH_S, PH_L, PH_OW1, PERIOD]);
 		assert!((c.bump_at(1, 0.0) - VOICELESS_BUMP_ST).abs() < 0.01);
 		assert!(c.bump_at(2, 0.0) > 0.0 && c.bump_at(2, 0.0) < c.bump_at(1, 0.0));
 		// a voiced obstruent lowers it, from nothing at its start (no step in the voice) to deepest at its end
-		let (_, mut c) = offsets(&[CW, PH_D, PH_OW1, PERIOD]);
+		let (_, c) = offsets(&[CW, PH_D, PH_OW1, PERIOD]);
 		assert_eq!(c.bump_at(0, 0.0), 0.0);
 		assert!((c.bump_at(0, 0.5) + VOICED_DIP_ST / 2.0).abs() < 0.01);
 		assert!((c.bump_at(1, 0.0) + VOICED_DIP_ST).abs() < 0.01);
 		// a nasal does nothing
-		let (u, mut c) = offsets(&[CW, PH_M, PH_OW1, PERIOD]);
+		let (u, c) = offsets(&[CW, PH_M, PH_OW1, PERIOD]);
 		assert!((0..u.segs.len()).all(|i| c.bump_at(i, 0.0) == 0.0));
 	}
 
 	#[test]
 	fn word_final_t_before_a_consonant_dips() {
 		// "mitt cow": F0 falls over the end of the vowel and stays low through the t
-		let (u, mut c) = offsets(&[CW, PH_M, PH_IH1, PH_T, CW, PH_K, PH_OW1, PERIOD]);
+		let (u, c) = offsets(&[CW, PH_M, PH_IH1, PH_T, CW, PH_K, PH_OW1, PERIOD]);
 		assert!(u.segs[1].dur_ms > T_DIP_MS);
 		assert_eq!(c.bump_at(1, 0.0), 0.0);
 		assert!((c.bump_at(1, 1.0) + T_DIP_ST).abs() < 0.01);
 		assert!((c.bump_at(2, 0.5) + T_DIP_ST).abs() < 0.01);
 		// "mitt owe": not before a vowel
-		let (_, mut c) = offsets(&[CW, PH_M, PH_IH1, PH_T, CW, PH_OW1, PERIOD]);
+		let (_, c) = offsets(&[CW, PH_M, PH_IH1, PH_T, CW, PH_OW1, PERIOD]);
 		assert_eq!(c.bump_at(2, 0.5), 0.0);
 	}
 
 	#[test]
 	fn stressed_vowel_starting_a_content_word_has_a_glottal_onset() {
 		// "mow it" with a content "it": after ow, F0 falls into the catch over ONSET_LEAD_MS, then comes back
-		let (u, mut c) = offsets(&[CW, PH_M, PH_OW1, CW, PH_IH1, PH_T, PERIOD]);
+		let (u, c) = offsets(&[CW, PH_M, PH_OW1, CW, PH_IH1, PH_T, PERIOD]);
 		let d = u.segs[2].dur_ms;
 		assert_eq!(c.bump_at(2, 0.0), 0.0);
 		// ih is a high vowel, so its own rise rides on top
@@ -990,10 +972,10 @@ mod tests {
 		assert!((c.bump_at(2, ONSET_LEAD_MS / d) - high + ONSET_DIP_ST).abs() < 0.01);
 		assert!(d > ONSET_LEAD_MS + ONSET_DIP_MS && c.bump_at(2, 1.0) == 0.0);
 		// "it" after a pause starts low
-		let (_, mut c) = offsets(&[CW, PH_IH1, PH_T, PERIOD]);
+		let (_, c) = offsets(&[CW, PH_IH1, PH_T, PERIOD]);
 		assert!((c.bump_at(0, 0.0) + ONSET_DIP_ST).abs() < 0.01);
 		// not for a function word
-		let (_, mut c) = offsets(&[CW, PH_M, PH_OW1, FW, PH_IH1, PH_T, PERIOD]);
+		let (_, c) = offsets(&[CW, PH_M, PH_OW1, FW, PH_IH1, PH_T, PERIOD]);
 		assert_eq!(c.bump_at(2, 0.0), 0.0);
 	}
 }
