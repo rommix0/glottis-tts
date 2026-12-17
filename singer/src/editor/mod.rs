@@ -150,7 +150,9 @@ impl SingerApp {
 		let middle = Rect::from_min_max(pos2(left.right() + GAP, body.top()), pos2(right.left() - GAP, body.bottom()));
 
 		self.draw_top(ui, top, setter);
-		voices::list(ui, named_panel(ui, left, "VOICE"), setter, &self.params);
+		let voice = named_panel(ui, left, "VOICE");
+		voices::list(ui, voice, setter, &self.params);
+		voices::style_switch(ui, voice.with_min_y(voice.bottom() - widgets::CONTROL_HEIGHT), setter, &self.params);
 		self.roll.ui(ui, panel(ui, middle), &self.shared.song, self.time());
 		self.draw_controls(ui, named_panel(ui, right, "VOCAL TRACT & SOURCE"), setter);
 		bar(ui, bottom, bottom.top());
@@ -241,6 +243,7 @@ fn bar(ui: &Ui, rect: Rect, line: f32) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use glottis::Style;
 	use nice_plug::editor::{Editor, EditorHandle};
 	use crate::score::SongNote;
 	use crate::test_host::TestHost;
@@ -272,6 +275,22 @@ mod tests {
 		// the third row of the list
 		screen.click(pos2(100.0, 232.0), &mut |ui| app.draw(ui, &ParamSetter::new(&*host)));
 		assert_eq!(app.params.picked(), Some(2));
+	}
+
+	#[test]
+	fn the_switch_changes_between_singing_and_rapping() {
+		let mut app = app();
+		let host = TestHost::new();
+		let mut screen = Screen::new(1200.0, 750.0, 1.0);
+		screen.frame(vec![], &mut |ui| app.draw(ui, &ParamSetter::new(&*host)));
+		let (sing, rap) = (screen.place_of("Sing").unwrap(), screen.place_of("Rap").unwrap());
+		// the half that is on already does nothing
+		let mut styles = Vec::new();
+		for half in [sing, rap, rap, sing] {
+			screen.click(half, &mut |ui| app.draw(ui, &ParamSetter::new(&*host)));
+			styles.push((app.params.style(), host.gestures.lock().unwrap().len()));
+		}
+		assert_eq!(styles, [(Style::Sing, 0), (Style::Rap, 3), (Style::Rap, 3), (Style::Sing, 6)]);
 	}
 
 	#[test]

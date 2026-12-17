@@ -3,13 +3,13 @@
 THE PARAMETERS
 
 every voice control is a parameter of the DAW's, so it can be automated while
-a note sounds. the voice picked last is a hidden one: it supplies what has no
+a note sounds, and so is the switch from singing to rapping. the voice picked last is a hidden one: it supplies what has no
 control, the pitch the voice is built for.
 
 */
 
 use std::sync::Arc;
-use glottis::{VOICES, Voice};
+use glottis::{Style, VOICES, Voice};
 use nice_plug::prelude::*;
 use parking_lot::RwLock;
 use crate::score::SavedSong;
@@ -43,6 +43,8 @@ pub struct SingerParams {
 	pub shimmer: FloatParam,
 	#[id = "expression"]
 	pub expression: FloatParam,	// not part of the voice, so picking one leaves it alone
+	#[id = "rap"]
+	pub rap:     BoolParam,		// rap the notes instead of singing them
 	#[id = "volume"]
 	pub volume:  FloatParam,
 	#[id = "voice"]
@@ -77,6 +79,7 @@ impl Default for SingerParams {
 			jitter:  control("Jitter", male.jit, 0.0, 2.0, " %", 2),
 			shimmer: control("Shimmer", male.shim, 0.0, 1.5, " dB", 2),
 			expression: control("Expression", 100.0, 0.0, 150.0, " %", 0),
+			rap:     BoolParam::new("Rap", false),
 			volume:  control("Out volume", 0.0, MIN_VOLUME, MAX_VOLUME, " dB", 1),
 			voice:   IntParam::new("Voice", 0, IntRange::Linear { min: 0, max: last_voice }).non_automatable().hide(),
 			song:    Arc::default(),
@@ -112,6 +115,8 @@ impl SingerParams {
 
 	// how much expression to sing with, 1 for all of it, this many samples on
 	pub fn expression_at(&self, samples: u32) -> f32 { self.expression.smoothed.next_step(samples) / 100.0 }
+
+	pub fn style(&self) -> Style { if self.rap.value() { Style::Rap } else { Style::Sing } }
 
 	pub fn pick_voice(&self, setter: &ParamSetter, n: usize) {
 		let mut voice = VOICES[n];

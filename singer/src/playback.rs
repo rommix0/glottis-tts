@@ -16,7 +16,7 @@ planned as it is now.
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-use glottis::{Player, VOICES, Voice};
+use glottis::{Player, Style, VOICES, Voice};
 use crate::planner::{Planned, Planner, Shared, plan_key};
 use crate::resample::{ENGINE_RATE, Resampler};
 
@@ -42,6 +42,21 @@ impl Position {
 	}
 
 	fn tempo(&self) -> Option<f64> { self.bpm.filter(|b| b.is_finite() && *b > 0.0) }
+}
+
+// how to sing, as the controls have it
+#[derive(Clone, Copy)]
+pub struct Delivery {
+	pub voice:      Voice,
+	pub expression: f32,
+	pub style:      Style,
+}
+impl Delivery {
+	fn give(&self, player: &mut Player) {
+		player.set_voice(self.voice);
+		player.set_expression(self.expression);
+		player.set_style(self.style);
+	}
 }
 
 fn fade_len(rate: f64) -> usize { (FADE_S * rate) as usize + 1 }
@@ -72,8 +87,7 @@ pub struct Playback {
 	old:       Line,					// what is fading out
 	fade:      usize,					// samples left of the fade
 	fade_len:  usize,
-	voice:     Voice,
-	expression: f32,
+	delivery:  Delivery,
 	voice_due: usize,					// samples until the next look at the voice controls
 }
 impl Playback {
@@ -87,8 +101,7 @@ impl Playback {
 			old: Line::new(rate),
 			fade: 0,
 			fade_len: fade_len(rate),
-			voice: VOICES[0],
-			expression: 1.0,
+			delivery: Delivery { voice: VOICES[0], expression: 1.0, style: Style::Sing },
 			voice_due: 0,
 		}
 	}
@@ -109,23 +122,20 @@ impl Playback {
 		self.voice_due = 0;
 	}
 
-	// fill a block. voice gives the controls, the voice's and the expression, as they are after that many more samples
-	pub fn render(&mut self, pos: Position, out: &mut [f32], mut voice: impl FnMut(usize) -> (Voice, f32)) {
-		if self.voice_due == 0 { self.set_voice(&mut voice); }
+	// fill a block. delivery gives the controls as they are after that many more samples
+	pub fn render(&mut self, pos: Position, out: &mut [f32], mut delivery: impl FnMut(usize) -> Delivery) {
+		if self.voice_due == 0 { self.set_delivery(&mut delivery); }
 		self.follow(pos);
 		for x in out.iter_mut() {
-			if self.voice_due == 0 { self.set_voice(&mut voice); }
+			if self.voice_due == 0 { self.set_delivery(&mut delivery); }
 			self.voice_due -= 1;
 			*x = self.next();
 		}
 	}
 
-	fn set_voice(&mut self, voice: &mut impl FnMut(usize) -> (Voice, f32)) {
-		(self.voice, self.expression) = voice(VOICE_EVERY);
-		for line in [&mut self.now, &mut self.old] {
-			line.player.set_voice(self.voice);
-			line.player.set_expression(self.expression);
-		}
+	fn set_delivery(&mut self, delivery: &mut impl FnMut(usize) -> Delivery) {
+		self.delivery = delivery(VOICE_EVERY);
+		for line in [&mut self.now, &mut self.old] { self.delivery.give(&mut line.player); }
 		self.voice_due = VOICE_EVERY;
 	}
 
@@ -168,8 +178,7 @@ impl Playback {
 		self.fade = self.fade_len;
 		self.now.on = false;
 		if let (Some(at), Some(planned)) = (at, &self.plan) {
-			self.now.player.set_voice(self.voice);
-			self.now.player.set_expression(self.expression);
+			self.delivery.give(&mut self.now.player);
 			self.now.resampler.start(&mut self.now.player, &planned.plan, at);
 			self.now.on = true;
 		}
@@ -216,6 +225,8 @@ mod tests {
 		(Playback::new(Planner::start(shared.clone()), shared.clone(), rate), shared)
 	}
 
+	fn sung(voice: Voice, expression: f32) -> Delivery { Delivery { voice, expression, style: Style::Sing } }
+
 	const SONG: [(f64, f64, &str); 3] = [(0.5, 1.0, "sing"), (1.5, 1.0, "-"), (3.0, 2.0, "morning")];
 
 	fn at(sample: i64, rate: f64) -> Position {
@@ -230,7 +241,7 @@ mod tests {
 		for &size in blocks.iter().cycle() {
 			let end = (done + size).min(n);
 			let pos = at(from + done as i64, rate);
-			p.render(pos, &mut out[done..end], |_| (VOICES[0], 1.0));
+			p.render(pos, &mut out[done..end], |_| sung(VOICES[0], 1.0));
 			done = end;
 			if done == n { break; }
 		}
@@ -299,7 +310,7 @@ mod tests {
 		let straight = largest_step(&x);
 		assert!(loudest(&x[36000..]) > 0.05);
 		let mut out = [0.0; 512];
-		p.render(Position { playing: false, ..at(36864, 48000.0) }, &mut out, |_| (VOICES[0], 1.0));
+		p.render(Position { playing: false, ..at(36864, 48000.0) }, &mut out, |_| sung(VOICES[0], 1.0));
 		x.extend(out);
 		assert!(largest_step(&x) < 1.2 * straight);
 		assert_eq!(loudest(&out[288..]), 0.0);
@@ -315,7 +326,7 @@ mod tests {
 		];
 		for pos in nowhere {
 			let mut out = [1.0; 4096];
-			p.render(pos, &mut out, |_| (VOICES[0], 1.0));
+			p.render(pos, &mut out, |_| sung(VOICES[0], 1.0));
 			assert_eq!(loudest(&out[512..]), 0.0, "{:?}", pos);
 		}
 	}
@@ -329,7 +340,7 @@ mod tests {
 		for (i, block) in x.chunks_mut(512).enumerate() {
 			let beats = i as f64 * 512.0 / 48000.0;
 			let pos = Position { playing: true, beats: Some(beats), bpm: Some(60.0), offline: true };
-			p.render(pos, block, |_| (VOICES[0], 1.0));
+			p.render(pos, block, |_| sung(VOICES[0], 1.0));
 		}
 		let got = onset(&x, 48000.0);
 		assert!((got - 4.0).abs() < 0.03, "{}", got);
@@ -339,7 +350,7 @@ mod tests {
 	fn the_tempo_is_learned_while_stopped() {
 		let (mut p, shared) = playback(&SONG, 48000.0);
 		let stopped = Position { playing: false, beats: Some(0.0), bpm: Some(90.0), offline: false };
-		p.render(stopped, &mut [0.0; 64], |_| (VOICES[0], 1.0));
+		p.render(stopped, &mut [0.0; 64], |_| sung(VOICES[0], 1.0));
 		assert_eq!(shared.bpm.load(Ordering::Relaxed), 90.0);
 	}
 
@@ -350,7 +361,7 @@ mod tests {
 		p.set_rate(96000.0);
 		// a live block, which doesn't wait for a plan
 		let mut out = [0.0; 8192];
-		p.render(Position { offline: false, ..at(96000, 96000.0) }, &mut out, |_| (VOICES[0], 1.0));
+		p.render(Position { offline: false, ..at(96000, 96000.0) }, &mut out, |_| sung(VOICES[0], 1.0));
 		assert!(loudest(&out) > 0.05);
 	}
 
@@ -371,22 +382,40 @@ mod tests {
 	#[test]
 	fn expression_can_move_while_it_sings() {
 		const NOTE: [(f64, f64, &str); 1] = [(0.5, 8.0, "ah")];
-		let sung = |expression: &dyn Fn(usize) -> f32| {
+		let take = |expression: &dyn Fn(usize) -> f32| {
 			let (mut p, _) = playback(&NOTE, 48000.0);
 			let mut x = vec![0.0; 48000 * 4];
 			for (i, block) in x.chunks_mut(512).enumerate() {
-				p.render(at(i as i64 * 512, 48000.0), block, |_| (VOICES[0], expression(i * 512)));
+				p.render(at(i as i64 * 512, 48000.0), block, |_| sung(VOICES[0], expression(i * 512)));
 			}
 			x
 		};
-		let (flat, full) = (sung(&|_| 0.0), sung(&|_| 1.0));
-		let moved = sung(&|sample| if sample < 96000 { 0.0 } else { 1.0 });
+		let (flat, full) = (take(&|_| 0.0), take(&|_| 1.0));
+		let moved = take(&|sample| if sample < 96000 { 0.0 } else { 1.0 });
 		assert!(flat != full);
 		// the same as without any until it moves, and then as loud as with all of it
 		assert!(moved[..95000] == flat[..95000]);
 		let power = |x: &[f32]| x[110000..130000].iter().map(|s| s * s).sum::<f32>();
 		assert!((power(&moved) / power(&full) - 1.0).abs() < 0.05);
 		assert!((power(&flat) / power(&full) - 1.0).abs() > 0.1);
+	}
+
+	#[test]
+	fn rap_can_be_switched_while_it_sings() {
+		let take = |style_at: &dyn Fn(usize) -> Style| {
+			let (mut p, _) = playback(&[(0.5, 8.0, "ah")], 48000.0);
+			let mut x = vec![0.0; 48000 * 4];
+			for (i, block) in x.chunks_mut(512).enumerate() {
+				let delivery = Delivery { style: style_at(i * 512), ..sung(VOICES[0], 1.0) };
+				p.render(at(i as i64 * 512, 48000.0), block, |_| delivery);
+			}
+			x
+		};
+		let (song, rap) = (take(&|_| Style::Sing), take(&|_| Style::Rap));
+		let switched = take(&|sample| if sample < 96000 { Style::Sing } else { Style::Rap });
+		assert!(switched[..95000] == song[..95000]);
+		assert!(switched[97000..] != song[97000..]);
+		assert!(largest_step(&switched) < 1.2 * largest_step(&song).max(largest_step(&rap)));
 	}
 
 	#[test]
@@ -400,9 +429,11 @@ mod tests {
 		let live = |sample: i64| Position { offline: false, ..at(sample, 48000.0) };
 		let before = crate::test_alloc::count();
 		assert!(before > 0, "the counter is off");
-		for i in 1..40 { p.render(live(i * 512), &mut out, |_| (VOICES[0], 1.0)); }
-		for i in 0..40 { p.render(live(96000 + i * 512), &mut out, |_| (VOICES[2], 1.0)); }
-		for _ in 0..4 { p.render(Position { playing: false, ..live(0) }, &mut out, |_| (VOICES[0], 1.0)); }
+		for i in 1..40 { p.render(live(i * 512), &mut out, |_| sung(VOICES[0], 1.0)); }
+		for i in 0..40 { p.render(live(96000 + i * 512), &mut out, |_| sung(VOICES[2], 1.0)); }
+		let rapped = Delivery { style: Style::Rap, ..sung(VOICES[0], 1.0) };
+		for i in 40..80 { p.render(live(96000 + i * 512), &mut out, |_| rapped); }
+		for _ in 0..4 { p.render(Position { playing: false, ..live(0) }, &mut out, |_| sung(VOICES[0], 1.0)); }
 		assert_eq!(crate::test_alloc::count() - before, 0);
 		// and it did change plans on the way
 		assert!(p.planner.plans.is_empty());
@@ -441,7 +472,7 @@ mod tests {
 			notes.push(SongNote { start: beat, len, key, lyric: lyric.into() });
 			beat += len;
 		}
-		let render = |name: &str, voice_at: &dyn Fn(f32) -> (Voice, f32)| {
+		let render = |name: &str, voice_at: &dyn Fn(f32) -> Delivery| {
 			let shared = Arc::new(Shared::new(Arc::default()));
 			shared.song.write().score.replace(&[], notes.clone());
 			let mut p = Playback::new(Planner::start(shared.clone()), shared, 48000.0);
@@ -455,13 +486,19 @@ mod tests {
 			}
 			write_wav(&dir.join(name), &x);
 		};
-		for (n, voice) in VOICES.iter().enumerate() { render(&format!("voice_{}.wav", n), &|_| (*voice, 1.0)); }
+		for (n, voice) in VOICES.iter().enumerate() { render(&format!("voice_{}.wav", n), &|_| sung(*voice, 1.0)); }
 		let sweep = |t: f32, seconds: f32| 0.5 - 0.5 * (t / seconds * std::f32::consts::TAU).cos();
 		let moved = |change: &dyn Fn(&mut Voice, f32), t: f32| {
 			let mut v = VOICES[0];
 			change(&mut v, t);
-			(v, 1.0)
+			sung(v, 1.0)
 		};
+		render("rap_male.wav", &|_| Delivery { style: Style::Rap, ..sung(VOICES[0], 1.0) });
+		render("rap_female.wav", &|_| Delivery { style: Style::Rap, ..sung(VOICES[2], 1.0) });
+		// the third line starts at 8.5 s
+		render("sing_then_rap.wav", &|t| {
+			Delivery { style: if t < 8.45 { Style::Sing } else { Style::Rap }, ..sung(VOICES[0], 1.0) }
+		});
 		render("automated_f1.wav", &|t| moved(&|v, t| v.f1 = 80.0 + 60.0 * sweep(t, 1.0), t));
 		render("automated_tilt.wav", &|t| moved(&|v, t| v.rd = 50.0 + 200.0 * sweep(t, 2.0), t));
 		render("automated_all_formants.wav", &|t| moved(&|v, t| {

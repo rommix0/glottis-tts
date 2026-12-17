@@ -27,7 +27,7 @@ use nice_plug_egui::EguiEditor;
 use editor::SingerApp;
 use params::{SingerParams, gain};
 use planner::{Planner, Shared};
-use playback::{Playback, Position};
+use playback::{Delivery, Playback, Position};
 
 pub struct GlottisSinger {
 	params:   Arc<SingerParams>,
@@ -102,7 +102,11 @@ impl Plugin for GlottisSinger {
 		self.shared.playhead.store(pos.beats.unwrap_or(f64::NAN), Ordering::Relaxed);
 		self.shared.bar.store(beats_in_bar(transport), Ordering::Relaxed);
 		let params = &self.params;
-		playback.render(pos, mono, |samples| (params.voice_at(samples as u32), params.expression_at(samples as u32)));
+		playback.render(pos, mono, |samples| Delivery {
+			voice: params.voice_at(samples as u32),
+			expression: params.expression_at(samples as u32),
+			style: params.style(),
+		});
 		for x in mono.iter_mut() { *x *= gain(params.volume.smoothed.next()); }
 		for other in others { other.copy_from_slice(mono); }
 		ProcessStatus::KeepAlive
