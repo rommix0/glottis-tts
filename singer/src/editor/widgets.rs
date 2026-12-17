@@ -159,6 +159,18 @@ pub fn button(ui: &Ui, rect: Rect, name: &str, is_on: bool) -> Response {
 	r
 }
 
+// pasted text can have several lines, which a field of one can't show
+pub fn join_pasted_lines(ui: &Ui, between: &str) {
+	ui.input_mut(|i| {
+		for event in &mut i.events {
+			let (Event::Text(text) | Event::Paste(text)) = event else { continue };
+			if !text.trim().contains(['\n', '\r']) { continue; }
+			let lines: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+			*text = lines.join(between);
+		}
+	});
+}
+
 // small spaced capitals over a group of controls
 pub fn caption(ui: &Ui, at: Pos2, anchor: Align2, text: &str) -> Rect {
 	let colors = theme::colors(ui);

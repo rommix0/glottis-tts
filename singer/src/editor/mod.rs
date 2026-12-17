@@ -156,7 +156,8 @@ impl SingerApp {
 		self.roll.ui(ui, panel(ui, middle), &self.shared.song, self.time());
 		self.draw_controls(ui, named_panel(ui, right, "VOCAL TRACT & SOURCE"), setter);
 		bar(ui, bottom, bottom.top());
-		self.lyrics.ui(ui, bottom.shrink2(vec2(20.0, 8.0)), &mut self.roll, &self.shared.song);
+		let time = self.time();
+		self.lyrics.ui(ui, bottom.shrink2(vec2(20.0, 8.0)), &mut self.roll, &self.shared.song, time);
 	}
 
 	fn draw_top(&mut self, ui: &Ui, rect: Rect, setter: &ParamSetter) {

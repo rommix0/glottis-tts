@@ -18,6 +18,8 @@ pub const MIN_KEY: u8 = 36;			// C2
 pub const MAX_KEY: u8 = 84;			// C6
 pub const NEW_LYRIC: &str = "la";
 pub const HOLD: &str = "-";			// the word's next syllable, or more of its vowel
+pub const LINE_END: &str = "/";		// ends a line of typed lyrics. it takes no note
+pub const SPACE: &str = "_";			// in typed lyrics, between two words for the same note
 const MAX_LEN: f64 = 64.0;
 const MAX_START: f64 = 10000.0;
 const CLOSE_GAP_MS: f64 = 30.0;		// a shorter gap is an unsteady hand, not a rest
@@ -95,10 +97,13 @@ impl Score {
 		if let (Some(note), Some(lyric)) = (self.notes.get_mut(i), tidy_lyric(lyric)) { note.lyric = lyric.to_string(); }
 	}
 
-	// one word of the text to each of these notes. returns the words left over
+	// one word of the text to each of these notes. returns the words left over, with the line ends among them
 	pub fn apply_lyrics(&mut self, to: &[usize], text: &str) -> Vec<String> {
 		let mut words = text.split_whitespace();
-		for (&i, word) in to.iter().zip(words.by_ref()) { self.set_lyric(i, word); }
+		for &i in to {
+			let Some(word) = words.find(|&word| word != LINE_END) else { break };
+			self.set_lyric(i, &word.replace(SPACE, " "));
+		}
 		words.map(str::to_string).collect()
 	}
 
@@ -231,6 +236,15 @@ mod tests {
 		assert_eq!(lyrics(&s), ["morning", "-", "la", "la"]);
 		assert!(s.apply_lyrics(&[0, 1, 2, 3], "morning - light").is_empty());
 		assert_eq!(lyrics(&s), ["morning", "-", "light", "la"]);
+		assert_eq!(s.apply_lyrics(&[0, 1], "one / two / three"), ["/", "three"]);
+		assert_eq!(lyrics(&s)[..2], ["one", "two"]);
+	}
+
+	#[test]
+	fn a_note_can_take_several_words() {
+		let mut s = score(&[note(0.0, 1.0, "la"), note(1.0, 1.0, "la")]);
+		s.apply_lyrics(&[0, 1], "good_morning light");
+		assert_eq!(lyrics(&s), ["good morning", "light"]);
 	}
 
 	#[test]

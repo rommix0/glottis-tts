@@ -6,6 +6,7 @@ the singing plugin, as VST3 and CLAP: notes and lyrics from its own window,
 sung along with the DAW.
 
 */
+mod draft;
 mod editor;
 mod params;
 mod planner;

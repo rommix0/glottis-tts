@@ -31,6 +31,7 @@ const ZOOM_STEP:   f32 = 1.15;
 const ZOOM_DRAG:   f32 = 20.0;		// points of dragging with the middle button for a step
 const ZOOM_CLICK:  f32 = 3.0;		// steps a click of a zoom button takes
 const FIRST_KEY:   u8 = 72;			// the top row when the window opens
+const NEW_KEY:     u8 = 60;			// for the first notes made from lyrics
 const UNDO_STEPS:  usize = 100;
 const FREE_STEP:   f64 = 0.25;		// beats a click draws with snap off
 const FIELD:       f32 = 90.0;		// the least room to type a lyric in
@@ -141,6 +142,7 @@ pub struct Roll {
 	top:           f32,				// points scrolled down from the highest key
 	beat_width:    f32,
 	beats_in_view: f64,
+	height:        f32,				// of the rows in view, in points
 	drag:          Option<Drag>,
 	erased:        Option<Vec<usize>>,	// the notes to take away when the right button is let go
 	undo:          Vec<Score>,
@@ -161,6 +163,7 @@ impl Default for Roll {
 			top: (MAX_KEY - FIRST_KEY) as f32 * ROW,
 			beat_width: BEAT_WIDTH,
 			beats_in_view: 0.0,
+			height: 0.0,
 			drag: None,
 			erased: None,
 			undo: Vec::new(),
@@ -217,6 +220,20 @@ impl Roll {
 		self.undo.push(std::mem::replace(&mut self.seen, now));
 		if self.undo.len() > UNDO_STEPS { self.undo.remove(0); }
 		self.redo.clear();
+	}
+
+	// where notes can be added without touching the others: from the playhead on or after the last note, whichever is
+	// later. and the key to put them on
+	pub fn free_place(&self, bar: f64) -> (f64, u8) {
+		let playhead = self.snap.round(self.playhead.unwrap_or(0.0).max(0.0));
+		let Some(last) = self.seen.notes().last() else { return (playhead, NEW_KEY) };
+		(playhead.max((last.end() / bar).ceil() * bar), last.key)
+	}
+
+	// put new notes in, selected and in view
+	pub fn add(&mut self, song: &RwLock<SavedSong>, notes: Vec<SongNote>) {
+		self.edit(song, |score| score.replace(&[], notes));
+		if let Some(&first) = self.selected.first() { self.reveal(first); }
 	}
 
 	fn step_back(&mut self, song: &RwLock<SavedSong>) {
@@ -408,6 +425,7 @@ impl Roll {
 	fn start_typing(&mut self, i: usize) {
 		let text = self.seen.notes()[i].lyric.clone();
 		self.selected = vec![i];
+		self.reveal(i);
 		self.typing = Some(Typing { note: i, text, is_new: true });
 	}
 
@@ -426,8 +444,10 @@ impl Roll {
 			ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Tab), i.key_pressed(Key::Escape)));
 		let mut inside = ui.new_child(UiBuilder::new().max_rect(place.shrink2(vec2(6.0, 1.0))));
 		inside.set_clip_rect(place.intersect(grid));
+		let id = Roll::id().with("lyric");
+		if ui.memory(|m| m.has_focus(id)) { widgets::join_pasted_lines(ui, " "); }
 		let field = TextEdit::singleline(&mut typing.text)
-			.id(Roll::id().with("lyric"))
+			.id(id)
 			.font(theme::plain(12.0))
 			.frame(Frame::NONE)
 			.desired_width(f32::INFINITY)
@@ -524,7 +544,8 @@ impl Roll {
 		if let Some(at) = origin { self.zoom(r.rect, at.x, r.drag_delta().x / ZOOM_DRAG); }
 		self.left = self.left.max(0.0);
 		self.beats_in_view = (r.rect.width() / self.beat_width) as f64;
-		let lowest = (MAX_KEY - MIN_KEY + 1) as f32 * ROW - r.rect.height();
+		self.height = r.rect.height();
+		let lowest = (MAX_KEY - MIN_KEY + 1) as f32 * ROW - self.height;
 		self.top = self.top.clamp(0.0, lowest.max(0.0));
 	}
 
@@ -543,11 +564,22 @@ impl Roll {
 		self.left = (beat - (across / self.beat_width) as f64).max(0.0);
 	}
 
+	// scroll to the start of a note, if it is out of view
+	fn reveal(&mut self, note: usize) {
+		const MARGIN: f64 = 1.0;		// beats
+		let note = &self.seen.notes()[note];
+		let room = self.beats_in_view - (FIELD / self.beat_width) as f64;
+		if !(self.left..self.left + room).contains(&note.start) { self.left = (note.start - MARGIN).max(0.0); }
+		let top = (MAX_KEY - note.key) as f32 * ROW;
+		if top < self.top || top + ROW > self.top + self.height { self.top = top - self.height / 2.0; }
+	}
+
 	// keep a moving playhead in view, a page at a time
 	fn follow(&mut self, time: HostTime) {
 		let has_moved = time.playhead != self.playhead;
 		self.playhead = time.playhead;
-		let Some(beat) = time.playhead.filter(|&b| has_moved && b >= 0.0 && self.drag.is_none()) else { return };
+		let is_held = self.drag.is_some() || self.erased.is_some();
+		let Some(beat) = time.playhead.filter(|&b| has_moved && b >= 0.0 && !is_held) else { return };
 		let is_in_view = (self.left..self.left + self.beats_in_view).contains(&beat);
 		if !is_in_view { self.left = (beat / time.bar).floor() * time.bar; }
 	}
