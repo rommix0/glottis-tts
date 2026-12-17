@@ -8,7 +8,7 @@ use std::num::{NonZeroU32, NonZeroUsize};
 use std::ptr::{null_mut, NonNull};
 use windows::Win32::System::Ole::IDropTarget;
 use windows_core::{Error, Interface, InterfaceRef, Result, HRESULT};
-use windows_sys::Win32::Foundation::{SetLastError, FALSE, HWND, POINT, S_OK};
+use windows_sys::Win32::Foundation::{SetLastError, FALSE, HWND, LPARAM, POINT, S_OK, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     MonitorFromWindow, ScreenToClient, MONITOR_DEFAULTTOPRIMARY,
 };
@@ -18,7 +18,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    DestroyWindow, GetWindowLongPtrW, GetWindowLongW, SetParent, SetTimer, SetWindowLongPtrW,
+    DestroyWindow, GetParent, GetWindowLongPtrW, GetWindowLongW, PostMessageW, SetParent, SetTimer, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, GWLP_USERDATA, GWL_EXSTYLE, GWL_STYLE, SWP_NOACTIVATE, SWP_NOMOVE,
     SWP_NOZORDER, SW_HIDE, SW_SHOW, WINDOW_LONG_PTR_INDEX,
 };
@@ -99,6 +99,17 @@ impl HWnd {
         }
 
         Ok(())
+    }
+
+    /// Put a message in the queue of the window this one is inside of, if there is one.
+    pub fn post_to_parent(&self, msg: u32, wparam: WPARAM, lparam: LPARAM) {
+        // SAFETY: This type guarantees the HWND is safe to use, and the parent is checked.
+        unsafe {
+            let parent = GetParent(self.as_raw());
+            if !parent.is_null() {
+                PostMessageW(parent, msg, wparam, lparam);
+            }
+        }
     }
 
     pub fn get_dpi(&self, extended_user32: &ExtendedUser32) -> Option<Dpi> {

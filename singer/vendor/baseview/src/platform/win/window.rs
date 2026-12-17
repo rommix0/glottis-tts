@@ -613,7 +613,11 @@ unsafe fn wnd_proc_inner(
             );
 
             if let Some(event) = opt_event {
-                window_bv.handle_event(Event::Keyboard(event));
+                let status = window_bv.handle_event(Event::Keyboard(event));
+                // CHANGED in this copy: a key the window has no use for goes on to the host's
+                if status == EventStatus::Ignored && !matches!(msg, WM_SYSKEYDOWN | WM_SYSKEYUP) {
+                    window.post_to_parent(msg, wparam, lparam);
+                }
             }
 
             if msg != WM_SYSKEYDOWN {
