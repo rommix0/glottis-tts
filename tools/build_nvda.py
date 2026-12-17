@@ -27,6 +27,9 @@ def build(version):
     flags = [
         # the C runtime goes into the DLL, so it needs nothing installed
         '-Ctarget-feature=+crt-static',
+        # panic messages name source files: without the folders of whoever builds it
+        '--remap-path-prefix=%s=~' % os.path.expanduser('~'),
+        '--remap-path-prefix=%s=glottis' % ROOT,
     ]
     env = dict(os.environ, CARGO_ENCODED_RUSTFLAGS='\x1f'.join(flags))
     resource = version_resource('Glottis for NVDA', details, os.path.join(NVDA, 'target'))
