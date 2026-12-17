@@ -8,6 +8,7 @@ it from what the planner reads too.
 
 */
 pub mod theme;
+mod lyrics;
 mod roll;
 mod voices;
 mod widgets;
@@ -24,6 +25,7 @@ use nice_plug_egui::{
 	EguiEditor, EguiEditorState, EguiNiceSettings, Frame, KeyCapture, NiceEguiApp, RepaintNotifier, baseview,
 	create_egui_editor,
 };
+use lyrics::LyricsBar;
 use roll::{HostTime, Roll};
 use crate::params::SingerParams;
 use crate::planner::Shared;
@@ -43,6 +45,7 @@ pub struct SingerApp {
 	fonts:   egui::FontDefinitions,
 	context: Option<GuiContext>,	// from build() on
 	roll:    Roll,
+	lyrics:  LyricsBar,
 }
 
 pub fn create(params: Arc<SingerParams>, shared: Arc<Shared>) -> Option<EguiEditor<SingerApp>> {
@@ -93,7 +96,7 @@ fn named_panel(ui: &Ui, rect: Rect, name: &str) -> Rect {
 
 impl SingerApp {
 	fn new(params: Arc<SingerParams>, shared: Arc<Shared>) -> Option<SingerApp> {
-		Some(SingerApp { params, shared, fonts: theme::fonts()?, context: None, roll: Roll::default() })
+		Some(SingerApp { params, shared, fonts: theme::fonts()?, context: None, roll: Roll::default(), lyrics: LyricsBar::default() })
 	}
 
 	fn draw(&mut self, ui: &mut Ui, setter: &ParamSetter) {
@@ -112,7 +115,7 @@ impl SingerApp {
 		self.roll.ui(ui, panel(ui, middle), &self.shared.song, self.time());
 		self.draw_controls(ui, named_panel(ui, right, "VOCAL TRACT & SOURCE"), setter);
 		bar(ui, bottom, bottom.top());
-		widgets::caption(ui, pos2(bottom.left() + 20.0, bottom.center().y), Align2::LEFT_CENTER, "LYRICS");
+		self.lyrics.ui(ui, bottom.shrink2(vec2(20.0, 8.0)), &mut self.roll, &self.shared.song);
 	}
 
 	fn draw_top(&self, ui: &Ui, rect: Rect, setter: &ParamSetter) {
@@ -185,6 +188,7 @@ fn bar(ui: &Ui, rect: Rect, line: f32) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use nice_plug::editor::{Editor, EditorHandle};
 	use crate::score::SongNote;
 	use crate::test_host::TestHost;
 	use crate::test_screen::Screen;
@@ -245,5 +249,18 @@ mod tests {
 			for _ in 0..3 { screen.frame(vec![], &mut |ui| app.draw(ui, &ParamSetter::new(&*host))); }
 			screen.save(&folder.join(format!("window_{}_{}.ppm", width, ppp)));
 		}
+	}
+
+	// the real window, with the graphics driver behind it: cargo test real_window -- --ignored
+	#[test]
+	#[ignore]
+	fn real_window_until_it_is_closed() {
+		let params = Arc::new(SingerParams::default());
+		let shared = Arc::new(Shared::new(params.song.clone()));
+		let editor = create(params, shared.clone()).unwrap();
+		let _planner = crate::planner::Planner::start(shared);
+		let spawned = editor.spawn(None, false, None, GuiContext::new(TestHost::new()), None).unwrap();
+		spawned.handle.show(&spawned.window).unwrap();
+		nice_plug_egui::EguiEditorHandle::run_until_closed(spawned.window).unwrap();
 	}
 }

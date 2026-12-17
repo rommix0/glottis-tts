@@ -11,13 +11,13 @@ project was loaded, and the selection and the undo steps go.
 
 */
 use egui::{
-	Align2, CursorIcon, Event, Id, Key, Modifiers, MouseWheelUnit, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
-	Vec2, pos2, vec2,
+	Align2, CursorIcon, Event, EventFilter, Frame, Id, Key, Modifiers, MouseWheelUnit, Pos2, Rect, Response, Sense, Stroke, StrokeKind, TextEdit,
+	Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use super::{theme, widgets};
-use crate::score::{HOLD, MAX_KEY, MIN_KEY, MIN_LEN, NEW_LYRIC, SavedSong, Score, SongNote};
+use crate::score::{HOLD, MAX_KEY, MIN_KEY, MIN_LEN, NEW_LYRIC, Problem, SavedSong, Score, SongNote};
 
 const ROW:         f32 = 24.0;		// points a semitone
 const BEAT_WIDTH:  f32 = 84.0;		// points a beat, before any zooming
@@ -30,6 +30,7 @@ const ZOOM_STEP:   f32 = 1.15;
 const FIRST_KEY:   u8 = 72;			// the top row when the window opens
 const UNDO_STEPS:  usize = 100;
 const FREE_STEP:   f64 = 0.25;		// beats a click draws with snap off
+const FIELD:       f32 = 90.0;		// the least room to type a lyric in
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tool {
@@ -113,6 +114,13 @@ struct Drag {
 #[derive(Serialize, Deserialize)]
 struct Copied { glottis_notes: Vec<SongNote> }
 
+// a lyric being typed on its note
+struct Typing {
+	note:   usize,
+	text:   String,
+	is_new: bool,		// the field isn't on the screen yet
+}
+
 // what the DAW says about time
 #[derive(Clone, Copy)]
 pub struct HostTime {
@@ -133,6 +141,7 @@ pub struct Roll {
 	drag:          Option<Drag>,
 	undo:          Vec<Score>,
 	redo:          Vec<Score>,
+	typing:        Option<Typing>,
 	playhead:      Option<f64>,		// as of the last frame
 }
 
@@ -150,6 +159,7 @@ impl Default for Roll {
 			drag: None,
 			undo: Vec::new(),
 			redo: Vec::new(),
+			typing: None,
 			playhead: None,
 		}
 	}
@@ -163,6 +173,7 @@ impl Roll {
 		self.seen = song.score.clone();
 		self.selected.clear();
 		self.drag = None;
+		self.typing = None;
 		self.undo.clear();
 		self.redo.clear();
 	}
@@ -180,7 +191,9 @@ impl Roll {
 		self.draw_grid(ui, grid, time.bar);
 		self.draw_ruler(ui, grid, time.bar);
 		self.draw_keys(ui, below.with_min_y(grid.top()).with_max_x(grid.left()));
-		self.draw_notes(ui, grid);
+		self.draw_notes(ui, grid, time.bpm);
+		self.type_lyric(ui, grid, id, song);
+		self.explain(&r, time.bpm);
 		if let Some(beat) = time.playhead { self.draw_playhead(ui, grid, beat); }
 	}
 
@@ -214,6 +227,7 @@ impl Roll {
 		song.write().score = score.clone();
 		self.selected.clear();
 		self.drag = None;
+		self.typing = None;
 		std::mem::replace(&mut self.seen, score)
 	}
 
@@ -257,7 +271,9 @@ impl Roll {
 			self.drag = Some(Drag { to: self.place(grid, at), ..drag });
 		}
 		if r.drag_stopped() && let Some(drag) = self.drag.take() { self.finish(song, drag, adds); }
-		if r.clicked() && let Some(at) = r.interact_pointer_pos() { self.click(grid, at, adds, song); }
+		let Some(at) = r.interact_pointer_pos().filter(|_| r.clicked()) else { return };
+		self.click(grid, at, adds, song);
+		if r.double_clicked() && let Some(i) = self.note_at(grid, at) { self.start_typing(i); }
 	}
 
 	fn action_at(&self, grid: Rect, at: Pos2) -> Action {
@@ -325,6 +341,72 @@ impl Roll {
 			}
 			None => self.selected.clear(),
 		}
+	}
+
+	// LYRICS
+
+	fn start_typing(&mut self, i: usize) {
+		let text = self.seen.notes()[i].lyric.clone();
+		self.selected = vec![i];
+		self.typing = Some(Typing { note: i, text, is_new: true });
+	}
+
+	// the field over the note whose lyric is being typed. enter and a click elsewhere keep the lyric, escape drops it,
+	// tab keeps it and goes on to the next note
+	fn type_lyric(&mut self, ui: &mut Ui, grid: Rect, roll: Id, song: &RwLock<SavedSong>) {
+		let Some(mut typing) = self.typing.take() else { return };
+		let note = self.note_rect(grid, &self.seen.notes()[typing.note]);
+		let place = note.with_max_x(note.right().max(note.left() + FIELD));
+		ui.painter().with_clip_rect(grid).rect(
+			place, 4.0, theme::CONTROL, Stroke::new(1.0, theme::ACCENT), StrokeKind::Inside
+		);
+		// before the field can take it for text
+		let (goes_on, is_dropped) =
+			ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Tab), i.key_pressed(Key::Escape)));
+		let mut inside = ui.new_child(UiBuilder::new().max_rect(place.shrink2(vec2(6.0, 1.0))));
+		inside.set_clip_rect(place.intersect(grid));
+		let field = TextEdit::singleline(&mut typing.text)
+			.id(roll.with("lyric"))
+			.font(theme::plain(12.0))
+			.frame(Frame::NONE)
+			.desired_width(f32::INFINITY)
+			.cursor_at_end(true)
+			.event_filter(EventFilter { tab: true, horizontal_arrows: true, ..Default::default() });
+		let r = inside.add(field);
+		if typing.is_new {
+			r.request_focus();
+			typing.is_new = false;
+		} else if goes_on || is_dropped || !r.has_focus() {
+			return self.stop_typing(ui, roll, song, typing, goes_on, is_dropped);
+		}
+		self.typing = Some(typing);
+	}
+
+	fn stop_typing(
+		&mut self, ui: &Ui, roll: Id, song: &RwLock<SavedSong>, typing: Typing, goes_on: bool, is_dropped: bool
+	) {
+		if !is_dropped {
+			let selected = self.selected.clone();
+			self.edit(song, |score| {
+				score.set_lyric(typing.note, &typing.text);
+				selected
+			});
+		}
+		let next = typing.note + 1;
+		if goes_on && next < self.seen.notes().len() { self.start_typing(next); }
+		// back to the roll's own keys
+		ui.memory_mut(|m| m.request_focus(roll));
+	}
+
+	// say why a note is silent
+	fn explain(&self, r: &Response, bpm: f64) {
+		let Some(i) = r.hover_pos().and_then(|at| self.note_at(r.rect, at)) else { return };
+		let text = match self.seen.problem(i, bpm) {
+			Some(Problem::NothingToHold) => "Nothing to hold: put a word before this note, without a gap",
+			Some(Problem::InlineCommand) => "[[ ]] commands can't be sung",
+			None => return,
+		};
+		r.clone().on_hover_text_at_pointer(text);
 	}
 
 	// the notes a box touches
@@ -531,12 +613,17 @@ impl Roll {
 		}
 	}
 
-	fn draw_notes(&self, ui: &Ui, grid: Rect) {
+	fn draw_notes(&self, ui: &Ui, grid: Rect, bpm: f64) {
 		let painter = ui.painter().with_clip_rect(grid);
 		let is_editing = self.drag.is_some_and(|d| matches!(d.action, Action::Move(_) | Action::Resize(_)));
 		for (i, note) in self.seen.notes().iter().enumerate() {
 			let is_selected = self.selected.contains(&i);
-			if !(is_selected && is_editing) { self.draw_note(&painter, grid, note, is_selected); }
+			if is_selected && is_editing { continue; }
+			self.draw_note(&painter, grid, note, is_selected);
+			let rect = self.note_rect(grid, note);
+			if rect.intersects(grid) && self.seen.problem(i, bpm).is_some() {
+				painter.rect_stroke(rect, 4.0, Stroke::new(2.0, theme::WARNING), StrokeKind::Inside);
+			}
 		}
 		let Some(drag) = &self.drag else { return };
 		if drag.action != Action::Frame {
@@ -733,6 +820,36 @@ mod tests {
 		b.with(|screen, draw| screen.type_text(&text, draw));
 		assert_eq!(b.notes()[2..], [(5.0, 1.0, 60), (6.0, 1.0, 62)]);
 		assert_eq!(b.roll.selected, [2, 3]);
+	}
+
+	#[test]
+	fn double_click_edits_a_lyric() {
+		let notes = [(0.0, 1.0, 60, "a"), (2.0, 1.0, 62, "b")];
+		let typed = |end: Key| {
+			let mut b = Bench::new(&notes);
+			let at = b.at(0.5, 60);
+			b.with(|screen, draw| {
+				screen.double_click(at, draw);
+				screen.type_text("h", draw);
+				screen.key(end, draw);
+			});
+			b
+		};
+		let lyrics = |b: &Bench| b.song.read().score.notes().iter().map(|n| n.lyric.clone()).collect::<Vec<_>>();
+		let mut b = typed(Key::Enter);
+		assert_eq!((lyrics(&b), b.roll.typing.is_none()), (vec!["ah".to_string(), "b".into()], true));
+		// the roll's keys are back
+		b.press(CTRL, Key::Z);
+		assert_eq!(lyrics(&b), ["a", "b"]);
+		let b = typed(Key::Escape);
+		assert_eq!((lyrics(&b), b.roll.typing.is_none()), (vec!["a".to_string(), "b".into()], true));
+		let mut b = typed(Key::Tab);
+		assert_eq!(b.roll.typing.as_ref().map(|t| t.note), Some(1));
+		b.with(|screen, draw| {
+			screen.type_text("e", draw);
+			screen.key(Key::Enter, draw);
+		});
+		assert_eq!(lyrics(&b), ["ah", "be"]);
 	}
 
 	#[test]
