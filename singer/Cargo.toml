@@ -10,10 +10,13 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+crossbeam = "0.8.5"
 glottis = { path = "..", features = ["rate-44100"] }
 nice-plug = "0.4.2"
 # 0.6 brings in a crate under a licence that isn't allowed here
 nice-plug-egui = "=0.5.1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 
 # every crate here is under MIT, Apache-2.0 or ISC. these three aren't: stand-ins of our own take their place
 [patch.crates-io]

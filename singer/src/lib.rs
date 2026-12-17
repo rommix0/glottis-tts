@@ -5,6 +5,8 @@ GLOTTIS SINGER
 the singing plugin, as VST3 and CLAP.
 
 */
+mod score;
+
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use nice_plug::prelude::*;
