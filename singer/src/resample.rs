@@ -60,8 +60,8 @@ impl Resampler {
 		Resampler { rows, step: ENGINE_RATE / out_rate, at: 0.0, history: [0.0; 2 * TAPS], newest: 0 }
 	}
 
-	// the next sample's place in the plan
-	pub fn at(&self) -> f64 { self.at }
+	// engine samples per sample out
+	pub fn step(&self) -> f64 { self.step }
 
 	// read from a place in the plan on
 	pub fn start(&mut self, player: &mut Player, plan: &Plan, at: f64) {

@@ -8,6 +8,10 @@ stop, a jump and a new plan each cross over in FADE_S from one line to
 another, so none of them clicks. changes are looked for at the start of each
 block and wait for a fade to finish.
 
+while the tempo moves, the plan there is goes on at the DAW's speed. a new one
+for the new tempo comes once it has settled: a plan for every step on the way
+would be a cross-over for every step.
+
 render() never allocates or locks. only an export may wait, for the song to be
 planned as it is now.
 
@@ -24,6 +28,10 @@ pub const VOICE_EVERY: usize = 64;		// samples between looks at the voice contro
 const FADE_S:     f64 = 0.005;
 const MAX_DRIFT:  f64 = 0.005 * ENGINE_RATE;	// further than this from the DAW is a jump
 const SAME_TEMPO: f64 = 1e-6;			// relative
+const MOVING_DRIFT: f64 = 0.05 * ENGINE_RATE;	// the same as MAX_DRIFT while the tempo moves ...
+const CATCH_UP:     f64 = 0.1 * ENGINE_RATE;	// ... and less than it is made up over this long
+const SETTLED_S:    f64 = 0.25;			// a tempo that stays this long is there to stay
+const FAR_TEMPO:    f64 = 0.2;			// relative. further than this from the plan's it can't wait to settle
 const EXPORT_WAIT: Duration = Duration::from_secs(30);
 
 // where the DAW is at the start of a block
@@ -59,20 +67,41 @@ impl Delivery {
 	}
 }
 
+fn is_same_tempo(a: f64, b: f64) -> bool { (a / b - 1.0).abs() < SAME_TEMPO }
+
 fn fade_len(rate: f64) -> usize { (FADE_S * rate) as usize + 1 }
 
 // one singing of a plan
 struct Line {
 	player:    Player,
 	resampler: Resampler,
+	at:        f64,		// the next sample's place in the plan
+	speed:     f64,		// plan samples to one of the engine's
 	on:        bool,
 }
 impl Line {
-	fn new(rate: f64) -> Line { Line { player: Player::new(), resampler: Resampler::new(rate), on: false } }
+	fn new(rate: f64) -> Line {
+		Line { player: Player::new(), resampler: Resampler::new(rate), at: 0.0, speed: 1.0, on: false }
+	}
+
+	fn start(&mut self, plan: &Planned, at: f64, speed: f64) {
+		self.set_speed(speed);
+		self.resampler.start(&mut self.player, &plan.plan, at);
+		self.at = at;
+		self.on = true;
+	}
+
+	fn set_speed(&mut self, speed: f64) {
+		self.speed = speed;
+		self.player.set_speed(speed as f32);
+	}
 
 	fn next(&mut self, plan: Option<&Planned>) -> f32 {
 		match plan {
-			Some(planned) if self.on => self.resampler.next(&mut self.player, &planned.plan),
+			Some(planned) if self.on => {
+				self.at += self.resampler.step() * self.speed;
+				self.resampler.next(&mut self.player, &planned.plan)
+			}
 			_ => 0.0,
 		}
 	}
@@ -89,6 +118,9 @@ pub struct Playback {
 	fade_len:  usize,
 	delivery:  Delivery,
 	voice_due: usize,					// samples until the next look at the voice controls
+	bpm:       f64,						// the DAW's, as of the last block
+	steady:    usize,					// samples it has stayed the same
+	settled:   usize,					// samples it takes to count as settled
 }
 impl Playback {
 	pub fn new(planner: Planner, shared: Arc<Shared>, rate: f64) -> Playback {
@@ -103,6 +135,9 @@ impl Playback {
 			fade_len: fade_len(rate),
 			delivery: Delivery { voice: VOICES[0], expression: 1.0, style: Style::Sing },
 			voice_due: 0,
+			bpm: 0.0,
+			steady: 0,
+			settled: (SETTLED_S * rate) as usize,
 		}
 	}
 
@@ -111,6 +146,7 @@ impl Playback {
 		self.now = Line::new(rate);
 		self.old = Line::new(rate);
 		self.fade_len = fade_len(rate);
+		self.settled = (SETTLED_S * rate) as usize;
 		self.reset();
 	}
 
@@ -125,7 +161,8 @@ impl Playback {
 	// fill a block. delivery gives the controls as they are after that many more samples
 	pub fn render(&mut self, pos: Position, out: &mut [f32], mut delivery: impl FnMut(usize) -> Delivery) {
 		if self.voice_due == 0 { self.set_delivery(&mut delivery); }
-		self.follow(pos);
+		self.follow(pos, out.len());
+		self.steady += out.len();
 		for x in out.iter_mut() {
 			if self.voice_due == 0 { self.set_delivery(&mut delivery); }
 			self.voice_due -= 1;
@@ -149,38 +186,54 @@ impl Playback {
 		x + (old - x) * left
 	}
 
-	// start, stop, jump or change plans, if the DAW or the song asks for it
-	fn follow(&mut self, pos: Position) {
+	// start, stop, jump, change speed or change plans, if the DAW or the song asks for it. the block is n samples
+	fn follow(&mut self, pos: Position, n: usize) {
 		// while stopped too, so the plan is ready when it starts
-		if let Some(bpm) = pos.tempo() { self.shared.bpm.store(bpm, Ordering::Relaxed); }
+		if let Some(bpm) = pos.tempo() { self.ask_for_tempo(bpm); }
 		let place = pos.place();
-		if let Some((_, bpm)) = place.filter(|_| pos.offline) { self.wait_for_plan(bpm); }
+		if place.is_some() && pos.offline { self.wait_for_plan(); }
 		if self.fade > 0 { return; }
 		self.hand_back();
 		let is_new = self.old_plan.is_none() && self.take_plan();
 		let wanted = place.zip(self.plan.as_ref()).map(|((beats, bpm), planned)| {
-			(beats * 60.0 / planned.bpm * ENGINE_RATE, (bpm / planned.bpm - 1.0).abs() < SAME_TEMPO)
+			(beats * 60.0 / planned.bpm * ENGINE_RATE, if is_same_tempo(bpm, planned.bpm) { 1.0 } else { bpm / planned.bpm })
 		});
 		match wanted {
-			Some((at, same_tempo)) => {
-				// at another tempo than the plan's it can only run on until the new plan is there
-				let is_off = same_tempo && (at - self.now.resampler.at()).abs() > MAX_DRIFT;
-				if is_new || !self.now.on || is_off { self.cross_to(Some(at)); }
+			Some((at, speed)) => {
+				let behind = at - self.now.at;
+				let is_off = behind.abs() > if speed == 1.0 { MAX_DRIFT } else { MOVING_DRIFT };
+				if is_new || !self.now.on || is_off {
+					self.cross_to(Some((at, speed)));
+				} else if speed == 1.0 {
+					self.now.set_speed(1.0);
+				} else {
+					// a long block makes it all up by its end, rather than too much
+					let block = n as f64 * self.now.resampler.step();
+					self.now.set_speed((speed + behind / block.max(CATCH_UP)).max(speed / 2.0));
+				}
 			}
 			None if self.now.on => self.cross_to(None),
 			None => (),
 		}
 	}
 
-	// cross over to singing from a place in the plan, or to silence
-	fn cross_to(&mut self, at: Option<f64>) {
+	// the planner hears of a tempo once it has settled, or is too far from the last one to wait
+	fn ask_for_tempo(&mut self, bpm: f64) {
+		if !is_same_tempo(bpm, self.bpm) { (self.bpm, self.steady) = (bpm, 0); }
+		let asked = self.shared.bpm.load(Ordering::Relaxed);
+		let is_far = (self.bpm / asked - 1.0).abs() > FAR_TEMPO;
+		let is_due = !self.now.on || self.steady >= self.settled || is_far;
+		if is_due && self.bpm != asked { self.shared.bpm.store(self.bpm, Ordering::Relaxed); }
+	}
+
+	// cross over to singing from a place in the plan, at a speed, or to silence
+	fn cross_to(&mut self, to: Option<(f64, f64)>) {
 		std::mem::swap(&mut self.now, &mut self.old);
 		self.fade = self.fade_len;
 		self.now.on = false;
-		if let (Some(at), Some(planned)) = (at, &self.plan) {
+		if let (Some((at, speed)), Some(planned)) = (to, &self.plan) {
 			self.delivery.give(&mut self.now.player);
-			self.now.resampler.start(&mut self.now.player, &planned.plan, at);
-			self.now.on = true;
+			self.now.start(planned, at, speed);
 		}
 	}
 
@@ -195,8 +248,8 @@ impl Playback {
 		if let Some(plan) = self.old_plan.take() { self.old_plan = self.planner.spent.push(plan).err(); }
 	}
 
-	fn wait_for_plan(&self, bpm: f64) {
-		let key = plan_key(&self.shared.song.read().score, bpm);
+	fn wait_for_plan(&self) {
+		let key = plan_key(&self.shared.song.read().score, self.shared.bpm.load(Ordering::Relaxed));
 		let start = Instant::now();
 		while self.shared.done.load(Ordering::Acquire) != key && start.elapsed() < EXPORT_WAIT {
 			std::thread::sleep(Duration::from_millis(1));
@@ -346,6 +399,68 @@ mod tests {
 		assert!((got - 4.0).abs() < 0.03, "{}", got);
 	}
 
+	// play a song of one tempo after another, each the tempo of a block. returns the beat it ended on too
+	fn play_tempos(p: &mut Playback, bpms: impl Iterator<Item = f64>) -> (Vec<f32>, f64) {
+		let mut x = Vec::new();
+		let mut beats = 0.0;
+		for bpm in bpms {
+			let mut block = [0.0; 512];
+			let pos = Position { playing: true, beats: Some(beats), bpm: Some(bpm), offline: true };
+			p.render(pos, &mut block, |_| sung(VOICES[0], 0.0));
+			x.extend(block);
+			beats += 512.0 / 48000.0 * bpm / 60.0;
+		}
+		(x, beats)
+	}
+
+	// how unlike the one before it the most uneven pulse of a steady tone is, 0 to 1
+	fn roughest_pulse(x: &[f32], hz: f64) -> f32 {
+		let period = 48000.0 / hz;
+		let mut worst = 0.0f32;
+		for start in (0..x.len() - 3 * period as usize).step_by(100) {
+			let mut best = 0.0f32;
+			let n = period as usize;
+			for lag in (period * 0.94) as usize..(period * 1.06) as usize {
+				let (a, b) = (&x[start..start + n], &x[start + lag..start + lag + n]);
+				let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+				best = best.max(dot(a, b) / (dot(a, a) * dot(b, b)).sqrt().max(1e-9));
+			}
+			worst = worst.max(1.0 - best);
+		}
+		worst
+	}
+
+	#[test]
+	fn a_moving_tempo_keeps_the_voice_smooth() {
+		const NOTE: [(f64, f64, &str); 1] = [(0.0, 60.0, "ah")];
+		let hz = 440.0 * 2f64.powf(-9.0 / 12.0);
+		let (mut p, _) = playback(&NOTE, 48000.0);
+		let (still, _) = play_tempos(&mut p, (0..300).map(|_| 120.0));
+		let (mut p, _) = playback(&NOTE, 48000.0);
+		// up by a fifth in a second, as a drag of the DAW's tempo
+		let (moved, _) = play_tempos(&mut p, (0..300).map(|i| 120.0 + 22.0 * ((i as f64 - 100.0) / 94.0).clamp(0.0, 1.0)));
+		let part = 48000..48000 * 2;
+		let (still, moved) = (roughest_pulse(&still[part.clone()], hz), roughest_pulse(&moved[part], hz));
+		assert!(moved < 2.0 * still + 0.02, "{} for {}", moved, still);
+	}
+
+	#[test]
+	fn a_moving_tempo_stays_on_the_beat() {
+		let (mut p, _) = playback(&[(0.0, 1.0, "ah"), (8.0, 2.0, "ah")], 48000.0);
+		// down and up again, all the way to the second note
+		let bpms: Vec<f64> = (0..600).map(|i| 120.0 + 60.0 * (i as f64 * 0.02).sin()).collect();
+		let (x, _) = play_tempos(&mut p, bpms.iter().copied());
+		let mut beat = 0.0;
+		let due = bpms.iter().position(|bpm| {
+			beat += 512.0 / 48000.0 * bpm / 60.0;
+			beat >= 8.0
+		});
+		let due = due.unwrap() as f64 * 512.0 / 48000.0;
+		let from = 48000;
+		let got = 1.0 + onset(&x[from..], 48000.0);
+		assert!((got - due).abs() < 0.04, "{} for {}", got, due);
+	}
+
 	#[test]
 	fn the_tempo_is_learned_while_stopped() {
 		let (mut p, shared) = playback(&SONG, 48000.0);
@@ -457,6 +572,36 @@ mod tests {
 		wav.extend((data.len() as u32).to_le_bytes());
 		wav.extend(data);
 		std::fs::write(path, wav).unwrap();
+	}
+
+	// the tune while the DAW's tempo is dragged up and down, in real time: cargo test tempo_drag -- --ignored
+	#[test]
+	#[ignore]
+	fn render_a_tempo_drag_for_listening() {
+		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../experiments/singer");
+		std::fs::create_dir_all(&dir).unwrap();
+		let mut beat = 1.0;
+		let mut notes = Vec::new();
+		for (key, len, lyric) in BIRTHDAY {
+			notes.push(SongNote { start: beat, len, key, lyric: lyric.into() });
+			beat += len;
+		}
+		let shared = Arc::new(Shared::new(Arc::default()));
+		shared.song.write().score.replace(&[], notes);
+		let mut p = Playback::new(Planner::start(shared.clone()), shared, 48000.0);
+		let mut x = vec![0.0; 48000 * 16];
+		let mut beats = 0.0;
+		for (i, block) in x.chunks_mut(512).enumerate() {
+			let t = i as f64 * 512.0 / 48000.0;
+			// still, a drag over 3 s, still again
+			let bpm = 120.0 + 50.0 * (std::f64::consts::TAU * ((t - 3.0) / 3.0).clamp(0.0, 1.0)).sin();
+			p.render(Position { playing: true, beats: Some(beats), bpm: Some(bpm), offline: i == 0 }, block, |_| {
+				sung(VOICES[0], 1.0)
+			});
+			beats += 512.0 / 48000.0 * bpm / 60.0;
+			std::thread::sleep(Duration::from_secs_f64(512.0 / 48000.0));
+		}
+		write_wav(&dir.join("tempo_drag.wav"), &x);
 	}
 
 	// writes WAV files to experiments/singer: cargo test listening -- --ignored
