@@ -110,7 +110,7 @@ See [GUIDE.md](GUIDE.md) for the full guide: voices, rate, inline commands, floa
 
 ## Try it
 
-From a clone of the repository, try it from the command line. On Windows it speaks on the default output device; elsewhere, add `--wav FILE` to save it:
+From a clone of the repository, try it from the command line. It speaks on the default output device, on Linux through `aplay` (in `alsa-utils`); add `--wav FILE` to save it instead:
 
 ```bash
 cargo run --release --example tts_demo -- "this is an example sentence."

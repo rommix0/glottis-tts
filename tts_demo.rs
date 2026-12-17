@@ -5,6 +5,8 @@ use std::fs::File;
 use std::future::Future;
 use std::io::{BufWriter, Cursor, Seek, Write};
 use std::pin::pin;
+#[cfg(not(windows))]
+use std::process::{Command, Stdio};
 use std::task::{Context, Poll, Waker};
 use glottis::{Singer, SpeechSink, Style, Speaker, SAMPLE_RATE, VOICES, normalize, parse_score, phone_token, to_i16};
 use glottis::{TABLE_LEN, TOKEN_CW, TOKEN_PERIOD};
@@ -234,8 +236,15 @@ fn play(wav: &[u8]) -> Result<(), String> {
 }
 
 #[cfg(not(windows))]
-fn play(_wav: &[u8]) -> Result<(), String> {
-	Err("playing on the speaker needs Windows; use --wav FILE to save the speech".to_string())
+fn play(wav: &[u8]) -> Result<(), String> {
+	let failed = |e: std::io::Error| format!("can't play with aplay ({e}); use --wav FILE to save the speech");
+	let mut player = Command::new("aplay").args(["-q", "-"]).stdin(Stdio::piped()).spawn().map_err(failed)?;
+	// the pipe closes after the write, which tells aplay that this is all
+	let sent = player.stdin.take().map_or(Ok(()), |mut pipe| pipe.write_all(wav));
+	let ended = player.wait().map_err(failed)?;
+	sent.map_err(failed)?;
+	if !ended.success() { return Err("aplay can't play; use --wav FILE to save the speech".to_string()); }
+	Ok(())
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

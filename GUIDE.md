@@ -280,7 +280,7 @@ allocator. It does its arithmetic in f32; a CPU with a floating-point unit (a
 Pentium, a Cortex-M4F, an ESP32) runs it well, one without one will be slow.
 
 ## 9. TRYING IT BY HAND
-tts_demo speaks the text on the default output device (on Windows):
+tts_demo speaks the text on the default output device (on Linux through aplay):
 
     cargo run --release --example tts_demo -- "this is an example sentence."
 
