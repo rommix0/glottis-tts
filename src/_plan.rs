@@ -117,6 +117,7 @@ impl Singer {
 pub struct Player {
 	synth:     _synth::engine,
 	f0:        f32,		// the pitch the synthesizer read at its last frame
+	expression: f32,
 	at:        i64,		// the next sample's place in the song
 	next_step: usize,
 	loaded:    usize,	// the step loaded last, which plays once the next one is loaded
@@ -137,11 +138,11 @@ impl core::fmt::Debug for Player {
 }
 
 impl Player {
-	/// A player at the start of a song, with the default voice.
+	/// A player at the start of a song, with the default voice and full expression.
 	pub fn new() -> Player {
 		Player {
-			synth: singing_engine(), f0: REF_HZ, at: 0, next_step: 0, loaded: 0, until_gap: 0, gap_next: 0, gap: 0,
-			fresh: true,
+			synth: singing_engine(), f0: REF_HZ, expression: 1.0, at: 0, next_step: 0, loaded: 0, until_gap: 0,
+			gap_next: 0, gap: 0, fresh: true,
 		}
 	}
 
@@ -151,12 +152,17 @@ impl Player {
 		if self.fresh { self.synth.set_voice(v); } else { self.synth.glide_voice(v); }
 	}
 
+	/// How much the voice swells and shapes each note from the next sample on, as [`Singer::expression`]. It can
+	/// move while a note sounds, like the voice.
+	pub fn set_expression(&mut self, expression: f32) { self.expression = expression; }
+
 	/// Go to a sample of the song. Before its start and after its end there is silence.
 	pub fn seek(&mut self, plan: &Plan, sample: i64) {
-		let voice = self.synth.voice();
+		let (voice, expression) = (self.synth.voice(), self.expression);
 		let k = plan.points.partition_point(|p| p.at <= sample).saturating_sub(1);
 		*self = plan.points[k].clone();
 		self.synth.set_voice(voice);
+		self.expression = expression;
 		if sample < 0 { self.at = sample; }
 		while self.at < sample && !self.is_done(plan) {
 			self.next(plan);
@@ -182,7 +188,9 @@ impl Player {
 		}
 		if self.synth.wants_frame() {
 			let (seg, frac) = self.synth.position();
-			self.f0 = plan.melody.hz_at(seg, frac, &self.synth.voice());
+			let (f0, effort) = plan.melody.sound_at(seg, frac, &self.synth.voice(), self.expression);
+			self.f0 = f0;
+			self.synth.set_effort(effort);
 		}
 		self.at += 1;
 		if self.until_gap > 0 {
@@ -317,6 +325,25 @@ mod tests {
 		for w in (ms(200)..ms(480)).step_by(ms(20)) {
 			let (a, b) = (rms_db(&x[w..w + ms(20)]), rms_db(&all[at + w..at + w + ms(20)]));
 			assert!((a - b).abs() < 1.0, "{} dB for {} at {}", a, b, w);
+		}
+	}
+
+	#[test]
+	fn expression_keeps_a_songs_loudness() {
+		let plan = plan(
+			"r:500 62:700:that 67:1400:saved 71:350:a 67:350:- 71:1400:wretch 69:700:like 74:2800:me r:400 \
+			60:500:there 60:500:was 55:500:farmer 55:500:- 57:500:had 57:500:a 55:750:dog r:500"
+		);
+		for voice in [0, 2] {
+			let level = |expression: f32| {
+				let mut player = Player::new();
+				player.set_voice(VOICES[voice]);
+				player.set_expression(expression);
+				let x: Vec<f32> = (0..plan.len()).map(|_| player.next(&plan)).collect();
+				rms_db(&x)
+			};
+			let louder = level(1.0) - level(0.0);
+			assert!(louder.abs() < 0.6, "voice {} is {} dB louder", voice, louder);
 		}
 	}
 

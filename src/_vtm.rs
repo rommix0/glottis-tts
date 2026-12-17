@@ -57,6 +57,10 @@ const F1_TUNE_GAIN_POW: f32 = 2.0;
 // the glottis stays open longer on a higher pitch: Rd times (F0 / the voice's own pitch) to this power
 const RD_PITCH_POW: f32 = 0.4;
 
+// a step of effort: the voicing this much louder, and the glottis closing sharper, Rd down by this power of 2
+const EFFORT_DB: f32 = 5.0;
+const EFFORT_RD_OCT: f32 = 0.6;
+
 // dB to an amplitude ratio
 fn db_amp(db: f32) -> f32 { libm::powf(10.0, db / 20.0) }
 
@@ -1107,6 +1111,7 @@ pub struct vtm {
 	pub f1_over_f0: f32,	// F1 at least the pitch times this, as a singer opens up on a high note (0: off)
 	pub ease_from_hz: f32,	// above this pitch the voicing eases off by ease_db_per_oct (0: off)
 	pub ease_db_per_oct: f32,
+	pub effort:   f32,		// how hard the voice is pressed: louder and brighter over 0, softer under it
 	fric_a:   i32,		// frication lowpass coefficient (Q28)
 	lip_d:    i32,		// lip radiation coefficient at this rate (Q28)
 	lip_k:    i32,		// lip radiation's makeup gain (Q28)
@@ -1202,6 +1207,7 @@ impl vtm {
 			f1_over_f0: 0.0,
 			ease_from_hz: 0.0,
 			ease_db_per_oct: 0.0,
+			effort: 0.0,
 
 			fric_a:  to_q(libm::expf(-2.0 * PI * fric_lp_hz / m_sr as f32), COEF_BITS),
 			lip_d:   to_q(lip_d, COEF_BITS),
@@ -1303,6 +1309,12 @@ impl vtm {
 		self.BR += v.br;
 		self.tune_f1();
 		self.ease_high_notes();
+		self.apply_effort();
+	}
+	fn apply_effort(&mut self) {
+		if self.effort == 0.0 { return; }
+		self.AV *= db_amp(EFFORT_DB * self.effort);
+		self.RD *= libm::exp2f(-EFFORT_RD_OCT * self.effort);
 	}
 	fn ease_high_notes(&mut self) {
 		// the voice gets louder with its pitch, so a sung high note runs into the soft clip: ease the voicing off
@@ -1668,6 +1680,28 @@ mod tests {
 		// a higher voice's own pitch (before it scales F0) leaves its Rd alone
 		let female = VOICES[2];
 		assert!((rd(female, REF_HZ) - 0.6 * female.rd / 100.0).abs() < 1e-4, "female at its own pitch");
+	}
+
+	#[test]
+	fn effort_makes_the_voice_louder_and_brighter() {
+		// levels below 1 kHz and from 2 to 4 kHz
+		let levels = |effort: f32| {
+			let mut v = vtm::new();
+			v.effort = effort;
+			let mut x = Vec::new();
+			for _ in 0..m_sr / 2 {
+				if v.wants_frame() {
+					v.F0 = 150.0; v.AV = DB_GAIN[50]; v.RD = 0.8; v.BR = 0.0;
+					v.F1 = 600.0; v.F2 = 1400.0; v.B1 = 80.0; v.B2 = 100.0;
+				}
+				x.push(v.step());
+			}
+			let x = &x[m_sr as usize / 4..][..4096];
+			(density_db(x, 100.0, 1000.0), density_db(x, 2000.0, 4000.0))
+		};
+		let ((low, high), (strong_low, strong_high)) = (levels(-0.5), levels(0.5));
+		let (louder, brighter) = (strong_low - low, strong_high - high - (strong_low - low));
+		assert!((2.5..8.0).contains(&louder) && (2.0..8.0).contains(&brighter), "{} dB, {} dB", louder, brighter);
 	}
 
 	#[test]

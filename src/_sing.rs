@@ -23,12 +23,21 @@ pitch, in layers on the notes:
 	+ a scoop up into a note after a rest, a fall at the end of one before a rest
 	+ vibrato that sets in a while into a note and fades before it ends
 
+the glides, scoops and vibrato are fitted to each note by Singer::expression,
+0 for the same on every note. it also gives the voice its effort, louder and
+brighter together:
+
+	+ a phrase, up to a rest or a long syllable, builds and relaxes
+	+ a long syllable swells, a short one is firm at first and eases off
+	+ high notes and stressed syllables take more, function words less
+	+ it moves along with the vibrato
+
 rapped (Style::Rap), the timing is the same but the pitch is spoken: the
 speech contour's, laid over the sung lengths, a phrase between rests.
 
 humanized (Singer::humanize, 0 for none), each syllable lands a little early
-or late and each note a little sharp or flat, the pitch wanders slowly and
-the vibrato varies; the same seed always gives the same take.
+or late and each note a little sharp or flat, the pitch wanders slowly, and
+the vibrato, the effort and how it gets to a note vary; the same seed always gives the same take.
 
 each sing() call is a passage of its own: start it with a rest to give the
 first consonants their time ahead of the beat.
@@ -94,6 +103,41 @@ const ONSET_DRAW:   u32 = 1;
 const DETUNE_DRAW:  u32 = 2;
 const VIBRATO_DRAW: u32 = 3;
 const WANDER_DRAW:  u32 = 4;
+const EFFORT_DRAW:  u32 = 5;
+const LAG_DRAW:     u32 = 6;
+const SCOOP_DRAW:   u32 = 7;
+// expression, at expression 1: where a constant above has a partner here, it gives way to it
+const PHRASE_MIN_MS:    f64 = 2500.0;		// without a rest, a phrase this long ends after ...
+const PHRASE_LAST:      f64 = 1.5;			// ... a syllable this many times as long as its others
+const PHRASE_FULL_MS:   f64 = 3000.0;		// a shorter phrase builds less
+const PHRASE_PEAK_POW:  f64 = 1.36;			// puts its peak 60% of the way in
+const PHRASE_EFFORT:    f32 = 0.6;			// the rise to its peak ...
+const PHRASE_FROM:      f32 = -0.28;		// ... from this, and back to it
+const HEIGHT_EFFORT:    f32 = 0.05;			// a semitone above the phrase's middle ...
+const HEIGHT_EFFORT_MAX: f32 = 0.35;		// ... up to this
+const STRESS_EFFORT:    f32 = 0.12;			// a stressed syllable
+const WEAK_EFFORT:      f32 = -0.15;		// an unstressed one, or a function word
+const CHANCE_EFFORT:    f32 = 0.12;			// humanized, a note is up to this stronger or weaker
+const EFFORT_EASE_MS:   f32 = 80.0;			// from one note's effort to the next's
+const SWELL_EFFORT:     f32 = 0.45;			// a syllable's swell ...
+const SWELL_FROM:       f32 = -0.28;		// ... from this, and back to it
+const ATTACK_MS:        f32 = 60.0;			// a short syllable is strongest this soon
+const SHORT_MS:         f32 = 500.0;		// up to this a note is short: no vibrato, and it eases off from the start
+const LONG_MS:          f32 = 1200.0;		// from this on it swells slowly, with the full vibrato
+const LONG_VIBRATO_ST:  f32 = 0.5;
+const LONG_DELAY_SHARE: f32 = 0.35;			// of the note before its vibrato, within these limits
+const LONG_DELAY_MS: (f32, f32) = (250.0, 600.0);
+const LONG_RISE_MS:     f32 = 700.0;
+const VIBRATO_EFFORT:   f32 = 0.6;			// for each semitone of vibrato
+const STEP_ST:          f32 = 2.0;			// a glide this far or less is light ...
+const LEAP_ST:          f32 = 7.0;			// ... and this far or more heavy
+const STEP_GLIDE:       f32 = 0.75;			// how many times as long they take
+const LEAP_GLIDE:       f32 = 1.6;
+const LAG_MS:           f32 = 40.0;			// a glide ends up to this far into its note, the later the heavier ...
+const LAG_MAX_SHARE:    f32 = 0.1;			// ... within this share of the note
+const LAG_OF_LEAP:      f32 = 0.3;
+const HUMAN_LAG:        f32 = 0.7;
+const HUMAN_SCOOP:      f32 = 0.6;			// a scoop is up to this share deeper and longer, or less
 const MIN_HZ:           f32 = 40.0;
 const MAX_HZ:           f32 = 1600.0;
 
@@ -178,12 +222,28 @@ struct Piece {
 }
 
 // a note on the song clock
+#[derive(Default)]
 struct Tone {
 	start: f64,		// ms
 	end:   f64,
 	key:   f32,		// with its humanized detuning
 	sung:  bool,	// false for a rest
 	vib:   f32,		// humanized vibrato: depth this share more, rate a third of it
+	shape: Shape,
+}
+impl Tone {
+	fn ms(&self) -> f32 { (self.end - self.start) as f32 }
+}
+
+// what full expression makes of a tone
+#[derive(Clone, Default)]
+struct Shape {
+	effort:   f32,			// its own, on top of the phrase's and the syllable's
+	phrase:   (f64, f64),	// where its phrase starts and ends
+	syllable: (f64, f64),	// and its syllable
+	glide:    f32,			// the glide into it takes this many times as long ...
+	lag:      f32,			// ... and ends this many ms after its start
+	scoop:    f32,			// how many times as deep and long a scoop is
 }
 
 // a syllable, or a rest, over one or more tones
@@ -256,7 +316,7 @@ fn lay_out(pieces: Vec<Piece>, start: f64) -> (Vec<Tone>, Vec<Span>) {
 	let mut t = start;
 	for p in pieces {
 		let k = tones.len();
-		tones.push(Tone { start: t, end: t + p.ms as f64, key: p.key, sung: false, vib: 0.0 });
+		tones.push(Tone { start: t, end: t + p.ms as f64, key: p.key, ..Tone::default() });
 		t += p.ms as f64;
 		match (p.part, spans.last_mut()) {
 			(Part::Sing(s), _) => spans.push(Span { tones: k..k + 1, syl: Some(s), ms: 0.0 }),
@@ -309,6 +369,8 @@ fn fit(spans: &mut [Span], tones: &[Tone]) {
 	}
 }
 
+fn lerp(a: f32, b: f32, x: f32) -> f32 { a + (b - a) * x }
+
 fn ease(x: f32) -> f32 { (1.0 - libm::cosf(PI * x.clamp(0.0, 1.0))) / 2.0 }
 
 // 0 at both ends, 1 in the middle, flat at the ends
@@ -330,6 +392,37 @@ fn bend(interval: f32) -> f32 { (BEND_SHARE * interval).clamp(-BEND_MAX_ST, BEND
 fn fall(left: f32, note_ms: f32) -> f32 {
 	let ms = FALL_MS.min(FALL_MAX_SHARE * note_ms).max(1.0);
 	FALL_ST * ms / FALL_MS * ease(1.0 - left / ms)
+}
+
+// the glide from one tone to the next
+struct Glide {
+	ms:  f32,
+	lag: f32,	// how long after the next one's start it ends
+}
+impl Glide {
+	fn new(from: &Tone, to: &Tone, expression: f32) -> Glide {
+		let ms = glide_ms(to.key - from.key, from.ms()) * lerp(1.0, to.shape.glide, expression);
+		let lag = (to.shape.lag * expression).min(LAG_MAX_SHARE * to.ms());
+		Glide { ms: ms.min(GLIDE_MAX_SHARE * from.ms()), lag }
+	}
+	// the share of the way gone with left ms to the next tone's start
+	fn way(&self, left: f32) -> f32 { ease(1.0 - (left + self.lag) / self.ms.max(1.0)) }
+}
+
+// a phrase builds to its peak and relaxes
+fn phrase_effort(t: f64, (start, end): (f64, f64)) -> f32 {
+	let x = ((t - start) / (end - start).max(1.0)).clamp(0.0, 1.0);
+	let full = ((end - start) / PHRASE_FULL_MS).min(1.0) as f32;
+	PHRASE_FROM + PHRASE_EFFORT * full * bump(libm::pow(x, PHRASE_PEAK_POW) as f32)
+}
+
+// a long syllable swells, a short one is strongest at its start
+fn syllable_effort(t: f64, (start, end): (f64, f64)) -> f32 {
+	let (age, ms) = ((t - start) as f32, (end - start) as f32);
+	let attack = ATTACK_MS.min(ms / 2.0).max(1.0);
+	let firm = ease(age / attack) * ease((ms - age) / (ms - attack).max(1.0));
+	let long = ease((ms - SHORT_MS) / (LONG_MS - SHORT_MS));
+	SWELL_FROM + SWELL_EFFORT * lerp(firm, bump(age / ms.max(1.0)), long)
 }
 
 pub(crate) fn key_hz(key: f32) -> f32 { 440.0 * libm::exp2f((key - 69.0) / 12.0) }
@@ -371,6 +464,66 @@ fn humanize_onsets(tones: &mut [Tone], spans: &[Span], amount: f32, seed: u32) {
 		tones[k].start += shift;
 		tones[k - 1].end += shift;
 	}
+}
+
+// what full expression makes of the notes
+fn shape(tones: &mut [Tone], spans: &[Span], humanize: f32, seed: u32) {
+	for span in spans {
+		let Some(syl) = &span.syl else { continue; };
+		let syllable = (tones[span.tones.start].start, tones[span.tones.end - 1].end);
+		let effort = if syl.function || syl.phones[syl.nucleus].stress == 0 { WEAK_EFFORT } else { STRESS_EFFORT };
+		for k in span.tones.clone() {
+			let interval = if k > 0 && tones[k - 1].sung { tones[k].key - tones[k - 1].key } else { 0.0 };
+			let leap = ((interval.abs() - STEP_ST) / (LEAP_ST - STEP_ST)).clamp(0.0, 1.0);
+			let at = libm::round(tones[k].start) as u64;
+			let chance = |draw: u32| humanize * noise(seed, draw, at);
+			tones[k].shape = Shape {
+				effort: effort + CHANCE_EFFORT * chance(EFFORT_DRAW),
+				syllable,
+				glide: lerp(STEP_GLIDE, LEAP_GLIDE, leap),
+				lag: LAG_MS * (LAG_OF_LEAP * leap + HUMAN_LAG * chance(LAG_DRAW)).max(0.0),
+				scoop: 1.0 + HUMAN_SCOOP * chance(SCOOP_DRAW),
+				..Shape::default()
+			};
+		}
+	}
+	for phrase in phrases(tones, spans) {
+		let time = (tones[phrase.start].start, tones[phrase.end - 1].end);
+		let middle = tones[phrase.clone()].iter().map(|t| t.key).sum::<f32>() / phrase.len() as f32;
+		for tone in &mut tones[phrase] {
+			let height = HEIGHT_EFFORT * (tone.key - middle);
+			tone.shape.effort += height.clamp(-HEIGHT_EFFORT_MAX, HEIGHT_EFFORT_MAX);
+			tone.shape.phrase = time;
+		}
+	}
+}
+
+// the tones of each phrase: it ends at a rest, or after a long syllable once it has gone on for a while
+fn phrases(tones: &[Tone], spans: &[Span]) -> Vec<Range<usize>> {
+	let mut out: Vec<Range<usize>> = Vec::new();
+	let mut open = false;		// whether the last phrase goes on
+	let mut syllables = 0;		// in it
+	for (j, span) in spans.iter().enumerate() {
+		if span.syl.is_none() {
+			open = false;
+			continue;
+		}
+		match out.last_mut().filter(|_| open) {
+			Some(phrase) => phrase.end = span.tones.end,
+			None => {
+				out.push(span.tones.clone());
+				syllables = 0;
+			},
+		}
+		syllables += 1;
+		let start = tones[out[out.len() - 1].start].start;
+		let (own, end) = (tones[span.tones.start].start, tones[span.tones.end - 1].end);
+		let others = (own - start) / (syllables - 1).max(1) as f64;
+		let is_last = end - start >= PHRASE_MIN_MS && end - own >= PHRASE_LAST * others;
+		let next_word = spans.get(j + 1).and_then(|s| s.syl.as_ref()).is_none_or(|s| s.phones[0].word_start);
+		open = !(is_last && next_word);
+	}
+	out
 }
 
 // rapped, the passage as an utterance for the speech contour: its words, syllables and stress at the sung
@@ -441,16 +594,18 @@ pub(crate) struct Melody {
 }
 
 impl Melody {
-	pub(crate) fn hz_at(&self, seg: usize, frac: f32, v: &Voice) -> f32 {
+	// the pitch for the synthesizer and the effort, at a (segment, fraction) position
+	pub(crate) fn sound_at(&self, seg: usize, frac: f32, v: &Voice, expression: f32) -> (f32, f32) {
 		let k = self.segs.partition_point(|s| s.0 < seg);
 		let t = match self.segs.get(k) {
 			Some(&(s, start, ms)) if s == seg => start + (frac * ms) as f64,
-			_ => return REF_HZ,
+			_ => return (REF_HZ, 0.0),
 		};
-		match self.key_at(t) {
+		let hz = match self.key_at(t, expression) {
 			Some(key) => voice_input_hz(key_hz(key).clamp(MIN_HZ, MAX_HZ), v),
 			None => REF_HZ,
-		}
+		};
+		(hz, self.effort_at(t, expression))
 	}
 
 	// the tone whose pitch sounds at t: in a rest, the note after it (its consonants come ahead of the beat),
@@ -464,42 +619,74 @@ impl Melody {
 	}
 
 	// the pitch at t, as a MIDI key
-	fn key_at(&self, t: f64) -> Option<f32> {
+	fn key_at(&self, t: f64, expression: f32) -> Option<f32> {
 		let k = self.tone_at(t)?;
 		let tone = &self.tones[k];
-		let prev = k.checked_sub(1).map(|i| &self.tones[i]).filter(|p| p.sung);
-		let next = self.tones.get(k + 1).filter(|n| n.sung);
 		let age = (t - tone.start) as f32;		// below 0 for the consonants ahead of the beat
 		let left = (tone.end - t) as f32;
 		let mut key = tone.key + self.wander(t);
 
 		// INTO THE NOTE
-		match prev {
-			Some(p) => key += bend(tone.key - p.key) * bump(age / OVERSHOOT_MS),
-			None => key -= SCOOP_ST * (1.0 - ease(age / SCOOP_MS)),
+		match self.sung_before(k) {
+			Some(p) => {
+				let interval = tone.key - p.key;
+				let glide = Glide::new(p, tone, expression);
+				key -= interval * (1.0 - glide.way(-age));
+				key += bend(interval) * bump((age - glide.lag) / OVERSHOOT_MS);
+			},
+			None => {
+				let scoop = lerp(1.0, tone.shape.scoop, expression).max(0.1);
+				key -= SCOOP_ST * scoop * (1.0 - ease(age / (SCOOP_MS * scoop)));
+			},
 		}
 
 		// OUT OF IT
-		let mut sustain_left = left;
-		match next {
+		match self.sung_after(k) {
 			Some(n) => {
 				let interval = n.key - tone.key;
-				let g = glide_ms(interval, (tone.end - tone.start) as f32);
-				key += interval * ease(1.0 - left / g.max(1.0));
-				key -= bend(interval) * bump((left - g) / PREP_MS);
-				sustain_left = left - g;
+				let glide = Glide::new(tone, n, expression);
+				key += interval * glide.way(left);
+				key -= bend(interval) * bump((left + glide.lag - glide.ms) / PREP_MS);
 			},
-			None => key -= fall(left, (tone.end - tone.start) as f32),
+			None => key -= fall(left, tone.ms()),
 		}
+		Some(key + self.vibrato(k, t, expression))
+	}
 
-		// VIBRATO
-		let vib_age = age - VIBRATO_DELAY_MS;
-		if vib_age > 0.0 && sustain_left > 0.0 {
-			let shape = (vib_age / VIBRATO_RISE_MS).min(1.0) * (sustain_left / VIBRATO_FADE_MS).min(1.0);
-			let (depth, hz) = (VIBRATO_ST * (1.0 + tone.vib) * shape, VIBRATO_HZ * (1.0 + tone.vib / 3.0));
-			key += depth * libm::sinf(2.0 * PI * hz * vib_age / 1000.0);
-		}
-		Some(key)
+	fn sung_before(&self, k: usize) -> Option<&Tone> {
+		k.checked_sub(1).map(|i| &self.tones[i]).filter(|p| p.sung)
+	}
+	fn sung_after(&self, k: usize) -> Option<&Tone> { self.tones.get(k + 1).filter(|n| n.sung) }
+
+	// tone k's vibrato at t, in semitones
+	fn vibrato(&self, k: usize, t: f64, expression: f32) -> f32 {
+		let tone = &self.tones[k];
+		let out = self.sung_after(k).map_or(0.0, |n| {
+			let glide = Glide::new(tone, n, expression);
+			glide.ms - glide.lag
+		});
+		let long = ease((tone.ms() - SHORT_MS) / (LONG_MS - SHORT_MS));
+		let long_delay = (LONG_DELAY_SHARE * tone.ms()).clamp(LONG_DELAY_MS.0, LONG_DELAY_MS.1);
+		let depth = lerp(VIBRATO_ST, LONG_VIBRATO_ST * long, expression).max(0.0);
+		let delay = lerp(VIBRATO_DELAY_MS, long_delay, expression);
+		let rise = lerp(VIBRATO_RISE_MS, LONG_RISE_MS, expression);
+
+		let age = (t - tone.start) as f32 - delay;
+		let left = (tone.end - t) as f32 - out;
+		if age <= 0.0 || left <= 0.0 { return 0.0; }
+		let shape = (age / rise).min(1.0) * (left / VIBRATO_FADE_MS).min(1.0);
+		let hz = VIBRATO_HZ * (1.0 + tone.vib / 3.0);
+		depth * (1.0 + tone.vib) * shape * libm::sinf(2.0 * PI * hz * age / 1000.0)
+	}
+
+	// how hard the voice is pressed at t, 0 in the middle
+	fn effort_at(&self, t: f64, expression: f32) -> f32 {
+		let Some(k) = self.tone_at(t).filter(|_| expression != 0.0) else { return 0.0; };
+		let tone = &self.tones[k];
+		let before = self.sung_before(k).map_or(tone.shape.effort, |p| p.shape.effort);
+		let own = lerp(before, tone.shape.effort, ease((t - tone.start) as f32 / EFFORT_EASE_MS));
+		let vibrato = VIBRATO_EFFORT * self.vibrato(k, t, expression);
+		expression * (phrase_effort(t, tone.shape.phrase) + syllable_effort(t, tone.shape.syllable) + own + vibrato)
 	}
 
 	// the slow wander at t: a new random height every HUMAN_WANDER_MS, eased between
@@ -638,11 +825,12 @@ pub(crate) fn arrange(
 	let (mut tones, mut spans) = lay_out(pieces(notes, dict), start);
 	humanize_tones(&mut tones, humanize, seed);
 	humanize_onsets(&mut tones, &spans, humanize, seed);
+	shape(&mut tones, &spans, humanize, seed);
 	add_releases(&mut spans);
 	fit(&mut spans, &tones);
 	// a passage ends in a rest, so the next one starts fresh
 	let end = tones.last().map_or(start, |n| n.end);
-	tones.push(Tone { start: end, end, key: 0.0, sung: false, vib: 0.0 });
+	tones.push(Tone { start: end, end, ..Tone::default() });
 	(Melody { tones, segs: Vec::new(), wander_st: HUMAN_WANDER_ST * humanize, seed }, spans)
 }
 
@@ -654,6 +842,9 @@ pub struct Singer {
 	pub style: Style,
 	/// How much the timing and pitch drift like a person's: 0 exactly as written, 1 natural (the default).
 	pub humanize: f32,
+	/// How much the voice swells, leans on words and shapes each note like a singer's: 0 not at all, with every
+	/// note sung the same way, 1 natural (the default).
+	pub expression: f32,
 	/// Which take: the same seed always drifts the same way.
 	pub seed:  u32,
 	synth:     _synth::engine,
@@ -676,13 +867,14 @@ impl core::fmt::Debug for Singer {
 			.field("trace", &self.trace)
 			.field("style", &self.style)
 			.field("humanize", &self.humanize)
+			.field("expression", &self.expression)
 			.field("seed", &self.seed)
 			.finish_non_exhaustive()
 	}
 }
 
 impl Singer {
-	/// A singer with the default voice, singing, humanized at 1.
+	/// A singer with the default voice, singing, with `humanize` and `expression` at 1.
 	pub fn new() -> Singer {
 		let mut contour = _f0::Contour::new();
 		contour.accent_max_ms = RAP_ACCENT_MS;
@@ -691,6 +883,7 @@ impl Singer {
 			trace:    false,
 			style:    Style::Sing,
 			humanize: 1.0,
+			expression: 1.0,
 			seed:     1,
 			melody:   Melody { tones: Vec::new(), segs: Vec::new(), wander_st: 0.0, seed: 1 },
 			contour,
@@ -753,8 +946,13 @@ impl Singer {
 			let v = self.synth.voice();
 			let (melody, contour) = (&self.melody, &mut self.contour);
 			match self.style {
-				Style::Sing => run_synth(&mut self.synth, out, &mut self.f0, |s, f| melody.hz_at(s, f, &v)).await?,
-				Style::Rap  => run_synth(&mut self.synth, out, &mut self.f0, |s, f| contour.hz_at(s, f)).await?,
+				Style::Sing => {
+					let x = self.expression;
+					run_synth(&mut self.synth, out, &mut self.f0, |s, f| melody.sound_at(s, f, &v, x)).await?
+				},
+				Style::Rap  => {
+					run_synth(&mut self.synth, out, &mut self.f0, |s, f| (contour.hz_at(s, f), 0.0)).await?
+				},
 			}
 		}
 		Ok(())
@@ -831,9 +1029,9 @@ mod tests {
 	fn a_short_note_falls_less_before_a_rest() {
 		// a long note falls FALL_ST over its last FALL_MS; one of 250 ms over its last 30%, as far in proportion
 		let at = |note_ms: f64, left: f64| {
-			let tones = vec![Tone { start: 0.0, end: note_ms, key: 60.0, sung: true, vib: 0.0 },
-				Tone { start: note_ms, end: note_ms + 300.0, key: 60.0, sung: false, vib: 0.0 }];
-			60.0 - (Melody { tones, segs: Vec::new(), wander_st: 0.0, seed: 0 }).key_at(note_ms - left).unwrap()
+			let tones = vec![Tone { start: 0.0, end: note_ms, key: 60.0, sung: true, ..Tone::default() },
+				Tone { start: note_ms, end: note_ms + 300.0, key: 60.0, ..Tone::default() }];
+			60.0 - (Melody { tones, segs: Vec::new(), wander_st: 0.0, seed: 0 }).key_at(note_ms - left, 0.0).unwrap()
 		};
 		assert!((at(1000.0, 0.0) - FALL_ST).abs() < 0.01, "falls {} st", at(1000.0, 0.0));
 		assert!((at(250.0, 0.0) - FALL_ST * 0.5).abs() < 0.01, "falls {} st", at(250.0, 0.0));
@@ -874,6 +1072,119 @@ mod tests {
 		let m = Melody { tones, segs: Vec::new(), wander_st: HUMAN_WANDER_ST, seed: 7 };
 		let w: Vec<f32> = (0..300).map(|i| m.wander(i as f64 * 10.0)).collect();
 		assert!(w.iter().all(|x| x.abs() <= HUMAN_WANDER_ST) && w.iter().any(|x| x.abs() > HUMAN_WANDER_ST / 4.0));
+	}
+
+	// the melody of these notes, after and before a rest, with no chance in it
+	fn melody_of(notes: &[Note]) -> Melody {
+		let mut all = vec![note(0, 300.0, "")];
+		all.extend_from_slice(notes);
+		all.push(note(0, 300.0, ""));
+		arrange(&all, &mut dictreader::new(), 0.0, 0.0, 1).0
+	}
+
+	// how far f goes between two times
+	fn range(from: f64, to: f64, f: impl Fn(f64) -> f32) -> f32 {
+		let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+		for k in 0..=((to - from) / 5.0) as usize {
+			let v = f(from + k as f64 * 5.0);
+			(lo, hi) = (lo.min(v), hi.max(v));
+		}
+		hi - lo
+	}
+
+	#[test]
+	fn no_expression_is_no_effort() {
+		let m = melody_of(&[note(60, 1500.0, "la"), note(64, 400.0, "the")]);
+		for t in 0..2500 { assert_eq!(m.effort_at(t as f64, 0.0), 0.0); }
+	}
+
+	#[test]
+	fn a_phrase_builds_and_relaxes() {
+		let m = melody_of(&[note(60, 500.0, "la"); 8]);
+		let at = |k: usize| m.effort_at(300.0 + 500.0 * k as f64 + 60.0, 1.0);
+		assert!(at(4) > at(0) + 0.4 && at(4) > at(7) + 0.3, "{} {} {}", at(0), at(4), at(7));
+	}
+
+	#[test]
+	fn a_long_note_ends_a_phrase_without_a_rest() {
+		let line = [note(60, 500.0, "la"), note(60, 500.0, "la"), note(60, 500.0, "la"), note(60, 500.0, "la"),
+			note(60, 1000.0, "la")];
+		let m = melody_of(&[line, line].concat());
+		assert_eq!(m.tones[1].shape.phrase, (300.0, 3300.0));
+		assert_eq!(m.tones[6].shape.phrase, (3300.0, 6300.0));
+	}
+
+	#[test]
+	fn high_notes_and_strong_words_take_more_effort() {
+		let m = melody_of(&[note(60, 400.0, "dog"), note(60, 400.0, "the"), note(72, 400.0, "dog")]);
+		let effort = |k: usize| m.tones[k].shape.effort;
+		assert!(effort(1) > effort(2) + 0.2 && effort(3) > effort(1) + 0.3);
+	}
+
+	#[test]
+	fn a_long_note_swells_and_a_short_one_eases_off() {
+		let long = melody_of(&[note(60, 2000.0, "la")]);
+		let short = melody_of(&[note(60, 300.0, "la")]);
+		let at = |m: &Melody, t: f64| m.effort_at(300.0 + t, 1.0);
+		assert!(at(&long, 900.0) > at(&long, 100.0) + 0.3 && at(&long, 900.0) > at(&long, 1900.0) + 0.3);
+		assert!(at(&short, 60.0) > at(&short, 250.0) + 0.2);
+	}
+
+	#[test]
+	fn effort_never_jumps() {
+		let m = melody_of(&[note(60, 500.0, "dog"), note(72, 1500.0, "the"), note(55, 300.0, "-"), note(64, 900.0, "I"),
+			note(60, 1800.0, "owe")]);
+		for t in 300..5300 {
+			let step = m.effort_at(t as f64 + 1.0, 1.0) - m.effort_at(t as f64, 1.0);
+			assert!(step.abs() < 0.03, "{} at {}", step, t);
+		}
+	}
+
+	#[test]
+	fn expressive_vibrato_is_for_long_notes() {
+		let depth = |ms: f32, x: f32| {
+			let m = melody_of(&[note(60, ms, "la")]);
+			range(300.0 + 0.5 * ms as f64, 300.0 + ms as f64 - 200.0, |t| m.key_at(t, x).unwrap())
+		};
+		assert!(depth(900.0, 0.0) > 0.3 && depth(500.0, 1.0) < 0.02);
+		assert!(depth(2500.0, 1.0) > depth(2500.0, 0.0) + 0.2, "{} {}", depth(2500.0, 1.0), depth(2500.0, 0.0));
+	}
+
+	#[test]
+	fn vibrato_moves_the_effort() {
+		// two near notes of a long swell are half a cycle apart, so it can't be the swell
+		let m = melody_of(&[note(60, 3000.0, "la")]);
+		let half = 500.0 / VIBRATO_HZ as f64;
+		let swing = range(1800.0, 2200.0, |t| {
+			m.effort_at(t, 1.0) - (m.effort_at(t - half, 1.0) + m.effort_at(t + half, 1.0)) / 2.0
+		});
+		assert!(swing > 0.4, "{}", swing);
+	}
+
+	#[test]
+	fn a_leap_glides_longer_than_a_step() {
+		// ms of the glide from a tenth to nine tenths of the way
+		let glide = |to: u8, x: f32| {
+			let m = melody_of(&[note(60, 1000.0, "la"), note(to, 450.0, "la")]);
+			let way = |t: f64| (m.key_at(t, x).unwrap() - 60.0) / (to as f32 - 60.0);
+			let at = |share: f32| (1100..1500).find(|&t| way(t as f64) > share).unwrap();
+			at(0.9) - at(0.1)
+		};
+		assert!(glide(62, 1.0) < glide(62, 0.0), "{} {}", glide(62, 1.0), glide(62, 0.0));
+		assert!(glide(69, 1.0) > glide(69, 0.0) + 20, "{} {}", glide(69, 1.0), glide(69, 0.0));
+	}
+
+	#[test]
+	fn the_pitch_never_jumps() {
+		let notes = [note(0, 300.0, ""), note(60, 500.0, "dog"), note(72, 700.0, "the"), note(55, 250.0, "-"),
+			note(64, 900.0, "I"), note(0, 300.0, "")];
+		for seed in 0..20 {
+			let m = arrange(&notes, &mut dictreader::new(), 0.0, 1.0, seed).0;
+			for t in 300..2600 {
+				let key = |t: i32| m.key_at(t as f64, 1.0).unwrap();
+				assert!((key(t + 1) - key(t)).abs() < 0.35, "{} st at {} with seed {}", key(t + 1) - key(t), t, seed);
+			}
+		}
 	}
 
 	#[test]

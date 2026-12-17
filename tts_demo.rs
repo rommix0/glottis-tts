@@ -37,6 +37,8 @@ options:
     --rap             with --sing, rap the notes instead of singing them
     --humanize H      with --sing, how human the drift: 0 exact, 1 natural
                       (default), up to 4
+    --expression X    with --sing, how much the voice swells and shapes each note:
+                      0 not at all, 1 natural (default), up to 2
     --seed N          with --sing, the take the drift follows (default 1)
     -h, --help        print this help
 
@@ -65,13 +67,15 @@ struct Opts {
 	sing:  Option<String>,	// a score to sing instead of the text
 	rap:   bool,	// rap the notes instead of singing them
 	humanize: f32,	// how human the singing drifts: 0 exact, 1 natural
+	expression: f32,	// how much it swells and shapes each note: 0 not at all, 1 natural
 	seed:  u32,		// the take the drift follows
 }
 
 fn parse_args() -> Result<Opts, String> {
 	let mut opts = Opts {
 		text: String::new(), rate: 1.0, trace: false, text_only: false, seg_dump: None, pcm16: false, wav: None,
-		voice: 0, whisper: false, phone: None, table: None, sing: None, rap: false, humanize: 1.0, seed: 1
+		voice: 0, whisper: false, phone: None, table: None, sing: None, rap: false, humanize: 1.0, expression: 1.0,
+		seed: 1
 	};
 	let mut have_text = false;
 	let mut args = env::args().skip(1);
@@ -90,6 +94,10 @@ fn parse_args() -> Result<Opts, String> {
 			let h: f32 = args.next().and_then(|v| v.parse().ok()).unwrap_or(-1.0);
 			if !(0.0..=4.0).contains(&h) { return Err("humanize must be between 0 and 4".to_string()); }
 			opts.humanize = h;
+		} else if arg == "--expression" {
+			let x: f32 = args.next().and_then(|v| v.parse().ok()).unwrap_or(-1.0);
+			if !(0.0..=2.0).contains(&x) { return Err("expression must be between 0 and 2".to_string()); }
+			opts.expression = x;
 		} else if arg == "--seed" {
 			opts.seed = args.next().and_then(|v| v.parse().ok()).ok_or("--seed needs a whole number")?;
 		} else if arg == "--whisper" {
@@ -180,6 +188,7 @@ fn render<W: Write + Seek>(opts: &Opts, writer: hound::WavWriter<W>) -> Result<(
 		singer.trace = opts.trace;
 		singer.style = if opts.rap { Style::Rap } else { Style::Sing };
 		singer.humanize = opts.humanize;
+		singer.expression = opts.expression;
 		singer.seed = opts.seed;
 		block_on(async { singer.sing(&notes, &mut out).await?; singer.finish(&mut out).await })?;
 		out.writer.finalize()?;

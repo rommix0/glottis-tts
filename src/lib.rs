@@ -140,15 +140,17 @@ impl<W: WriteSample> SpeechSink for Pcm<W> {
 	}
 }
 
-// play out what the synthesizer has loaded; hz_at gives the pitch at a (segment, fraction) position,
+// play out what the synthesizer has loaded; sound_at gives the pitch and the effort at a (segment, fraction) position,
 // read once a frame, when the synthesizer reads it
 async fn run_synth<O: SpeechSink>(
-	synth: &mut _synth::engine, out: &mut O, f0: &mut f32, mut hz_at: impl FnMut(usize, f32) -> f32
+	synth: &mut _synth::engine, out: &mut O, f0: &mut f32, mut sound_at: impl FnMut(usize, f32) -> (f32, f32)
 ) -> Result<(), O::Error> {
 	while synth.is_running() {
 		if synth.wants_frame() {
 			let (s, f) = synth.position();
-			*f0 = hz_at(s, f);
+			let (hz, effort) = sound_at(s, f);
+			*f0 = hz;
+			synth.set_effort(effort);
 		}
 		let seg = synth.segment();
 		out.sample(synth.sample(*f0), seg).await?;
@@ -326,7 +328,7 @@ impl Speaker {
 		if let Some(v) = self.voice_due.take() { self.synth.set_voice(v); }
 		self.voice_due = self.voice_next.take();
 		if self.synth.load(phone, libm::roundf(dur_ms) as i32, stressed, seg, word_start) {
-			run_synth(&mut self.synth, out, &mut self.f0, |s, f| self.contour.hz_at(s, f)).await?;
+			run_synth(&mut self.synth, out, &mut self.f0, |s, f| (self.contour.hz_at(s, f), 0.0)).await?;
 		}
 		Ok(())
 	}

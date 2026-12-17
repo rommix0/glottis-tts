@@ -689,6 +689,7 @@ impl engine {
 	pub fn glide_voice(&mut self, v: Voice) { self.vtm_eng.glide_voice(v); }
 	pub fn voice(&self) -> Voice { self.vtm_eng.voice() }
 	pub fn set_f1_over_f0(&mut self, k: f32) { self.vtm_eng.f1_over_f0 = k; }
+	pub fn set_effort(&mut self, effort: f32) { self.vtm_eng.effort = effort; }
 	pub fn set_high_note_ease(&mut self, from_hz: f32, db_per_oct: f32) {
 		self.vtm_eng.ease_from_hz = from_hz;
 		self.vtm_eng.ease_db_per_oct = db_per_oct;
