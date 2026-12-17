@@ -264,8 +264,9 @@ with singer.plan and sing it with a Player:
     let x = player.next(&plan);          // one sample, -1 to 1
 
 A Player never allocates, and its voice can change at any sample. So can its
-style: player.set_style(Style::Rap) raps the same plan. plan.len() is its
-length in samples.
+style: player.set_style(Style::Rap) raps the same plan, and
+player.set_speed(1.2) goes through it faster at the same pitch, to follow a
+tempo while it moves. plan.len() is its length in samples.
 
 To rap the notes instead, set singer.style = Style::Rap. The timing stays
 the same, but the pitch is spoken: the voice's own, with the ups and downs of

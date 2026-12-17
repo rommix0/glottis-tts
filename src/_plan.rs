@@ -124,6 +124,8 @@ pub struct Player {
 	f0:        f32,		// the pitch the synthesizer read at its last frame
 	expression: f32,
 	style:     Style,
+	speed:     f32,
+	steps_due: f32,		// the part of a sample the song is ahead of at
 	at:        i64,		// the next sample's place in the song
 	next_step: usize,
 	loaded:    usize,	// the step loaded last, which plays once the next one is loaded
@@ -147,8 +149,8 @@ impl Player {
 	/// A player at the start of a song, singing, with the default voice and full expression.
 	pub fn new() -> Player {
 		Player {
-			synth: singing_engine(), f0: REF_HZ, expression: 1.0, style: Style::Sing, at: 0, next_step: 0, loaded: 0,
-			until_gap: 0, gap_next: 0, gap: 0, fresh: true,
+			synth: singing_engine(), f0: REF_HZ, expression: 1.0, style: Style::Sing, speed: 1.0,
+			steps_due: 0.0, at: 0, next_step: 0, loaded: 0, until_gap: 0, gap_next: 0, gap: 0, fresh: true,
 		}
 	}
 
@@ -165,9 +167,16 @@ impl Player {
 	/// Sing or rap from the next sample on. It can change while a note sounds: the timing is the same.
 	pub fn set_style(&mut self, style: Style) { self.style = style; }
 
+	/// Go through the song this many times as fast from the next sample on, at the same pitch. It is for following a
+	/// tempo while it moves, and can change while a note sounds.
+	pub fn set_speed(&mut self, speed: f32) {
+		self.speed = speed;
+		self.synth.change_speed(speed);
+	}
+
 	/// Go to a sample of the song. Before its start and after its end there is silence.
 	pub fn seek(&mut self, plan: &Plan, sample: i64) {
-		let (voice, expression, style) = (self.synth.voice(), self.expression, self.style);
+		let (voice, expression, style, speed) = (self.synth.voice(), self.expression, self.style, self.speed);
 		let k = plan.points.partition_point(|p| p.at <= sample).saturating_sub(1);
 		*self = plan.points[k].clone();
 		self.synth.set_voice(voice);
@@ -177,6 +186,7 @@ impl Player {
 			self.next(plan);
 			self.skip_gap(sample);
 		}
+		self.set_speed(speed);
 		self.fresh = true;
 	}
 
@@ -184,12 +194,13 @@ impl Player {
 	pub fn next(&mut self, plan: &Plan) -> f32 {
 		self.fresh = false;
 		if self.at < 0 {
-			self.at += 1;
+			self.at += self.song_steps() as i64;
 			return 0.0;
 		}
 		if self.gap > 0 {
-			self.gap -= 1;
-			self.at += 1;
+			let steps = self.song_steps();
+			self.gap = self.gap.saturating_sub(steps);
+			self.at += steps as i64;
 			return 0.0;
 		}
 		while !self.synth.is_running() {
@@ -204,12 +215,21 @@ impl Player {
 			self.f0 = f0;
 			self.synth.set_effort(effort);
 		}
-		self.at += 1;
+		let steps = self.song_steps();
+		self.at += steps as i64;
 		if self.until_gap > 0 {
-			self.until_gap -= 1;
+			self.until_gap = self.until_gap.saturating_sub(steps);
 			if self.until_gap == 0 { self.gap = self.gap_next; }
 		}
 		self.synth.sample(self.f0)
+	}
+
+	// how many samples of the song the next one takes
+	fn song_steps(&mut self) -> usize {
+		self.steps_due += self.speed;
+		let steps = self.steps_due as usize;
+		self.steps_due -= steps as f32;
+		steps
 	}
 
 	fn is_done(&self, plan: &Plan) -> bool {
@@ -330,6 +350,34 @@ mod tests {
 		};
 		assert!(from(Style::Sing) == played(&plan, 0, ms(2000) as i64, ms(500)));
 		assert!(from(Style::Rap) != from(Style::Sing));
+	}
+
+	#[test]
+	fn another_speed_keeps_the_pitch() {
+		let plan = plan("r:200 60:1000:la r:3000 67:1000:la r:200");
+		for speed in [0.5, 1.0, 1.7] {
+			let mut player = Player::new();
+			player.set_speed(speed);
+			let x: Vec<f32> = (0..(plan.len() as f32 / speed) as usize).map(|_| player.next(&plan)).collect();
+			// in the middle of each note, where the song at its own speed has it, at the pitch of its key
+			for (middle, key) in [(700, 60.0), (4700, 67.0)] {
+				let at = (ms(middle) as f32 / speed) as usize;
+				let hz = pitch(&x[at..at + ms(60)]);
+				let cents = 1200.0 * libm::log2f(hz / crate::_sing::key_hz(key));
+				assert!(cents.abs() < 60.0, "{} cents off key {} at {}x", cents, key, speed);
+			}
+			// and silence in the long rest between them
+			let rest = (ms(2500) as f32 / speed) as usize;
+			assert!(rms_db(&x[rest..rest + ms(100)]) < -90.0);
+		}
+	}
+
+	// the pitch of a steady vowel, from the lag it repeats best at
+	fn pitch(x: &[f32]) -> f32 {
+		let half = x.len() / 2;
+		let like = |lag: usize| -> f32 { x[..half].iter().zip(&x[lag..]).map(|(a, b)| a * b).sum() };
+		let lags = m_sr as usize / 600..m_sr as usize / 200;
+		m_sr as f32 / lags.max_by(|&a, &b| like(a).total_cmp(&like(b))).unwrap() as f32
 	}
 
 	#[test]

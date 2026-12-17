@@ -1289,6 +1289,8 @@ impl engine {
 	// play the phones loaded from here on this many times faster than their lengths: their transitions, bursts and
 	// fades shrink along with them
 	pub fn set_speed(&mut self, speed: f32) { self.speed_next = speed; }
+	// the same for the phones that play already
+	pub fn change_speed(&mut self, speed: f32) { (self.speed_c, self.speed_r1, self.speed_next) = (speed, speed, speed); }
 	// how long ms of a phone loaded next will last
 	pub fn real_ms(&self, ms: f32) -> f32 { ms / self.speed_next }
 	// the phone after the one the next load brings, so its rules can see past it; that load forgets it
