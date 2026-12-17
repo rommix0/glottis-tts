@@ -1,0 +1,200 @@
+/*
+
+WIDGETS
+
+the sliders, knobs and buttons of the window. a drag, a step of the wheel and
+a double click (back to the picked voice's value) each reach the DAW as one
+change. shift makes a drag or step finer.
+
+*/
+use std::f32::consts::TAU;
+use nice_plug::prelude::*;
+use egui::{
+	Align2, Event, Pos2, Rangef, Rect, Response, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType, pos2, vec2,
+};
+use egui::text::{LayoutJob, TextFormat};
+use super::theme;
+
+pub const CONTROL_HEIGHT: f32 = 44.0;
+pub const KNOB_HEIGHT:    f32 = 94.0;
+const KNOB_TRAVEL: f32 = 200.0;		// points of dragging over a knob's whole range
+const WHEEL_STEP:  f32 = 0.02;		// of the range
+const FINE:        f32 = 0.1;
+const CORNER:      f32 = 8.0;
+
+// what a drag of a control follows
+enum Travel {
+	Along(Rangef),		// the pointer, along a slider's rail
+	UpDown,
+}
+
+// let the mouse change a parameter. home is where a double click puts it
+fn adjust(ui: &Ui, r: &Response, setter: &ParamSetter, param: &FloatParam, home: f32, travel: Travel) {
+	let now = param.unmodulated_normalized_value();
+	let is_fine = ui.input(|i| i.modifiers.shift);
+	let speed = if is_fine { FINE } else { 1.0 };
+	let at_pointer = match &travel {
+		Travel::Along(rail) if !is_fine => r.interact_pointer_pos().map(|p| (p.x - rail.min) / rail.span()),
+		_ => None,
+	};
+	let set = |value: f32| {
+		let value = value.clamp(0.0, 1.0);
+		if value != now { setter.set_parameter_normalized(param, value); }
+	};
+	let set_once = |value: f32| {
+		setter.begin_set_parameter(param);
+		set(value);
+		setter.end_set_parameter(param);
+	};
+	if r.double_clicked() { return set_once(param.preview_normalized(home)); }
+	if r.clicked() { return at_pointer.map_or((), set_once); }
+	if r.drag_started() { setter.begin_set_parameter(param); }
+	if r.dragged() {
+		let moved = match &travel {
+			Travel::Along(rail) => r.drag_delta().x / rail.span(),
+			Travel::UpDown => -r.drag_delta().y / KNOB_TRAVEL,
+		};
+		set(at_pointer.unwrap_or(now + moved * speed));
+	}
+	if r.drag_stopped() { setter.end_set_parameter(param); }
+	let wheel = if r.hovered() && !r.dragged() { wheel_steps(ui) } else { 0.0 };
+	if wheel != 0.0 { set_once(now + wheel * WHEEL_STEP * speed); }
+}
+
+fn wheel_steps(ui: &Ui) -> f32 {
+	ui.input(|i| {
+		let mut steps = 0.0;
+		for event in &i.events {
+			// with shift held the wheel can arrive as sideways
+			if let Event::MouseWheel { delta, .. } = event { steps += (delta.x + delta.y).clamp(-1.0, 1.0); }
+		}
+		steps
+	})
+}
+
+fn describe(r: &Response, param: &FloatParam) {
+	r.widget_info(|| WidgetInfo::slider(true, param.value() as f64, param.name()));
+}
+
+// the rail of a slider, filled from its left end, with its handle
+fn rail(ui: &Ui, line: Rect, part: f32, is_hot: bool) {
+	let x = line.left() + line.width() * part;
+	ui.painter().rect_filled(line, 2.0, theme::TRACK);
+	ui.painter().rect_filled(line.with_max_x(x), 2.0, theme::ACCENT);
+	ui.painter().circle_filled(pos2(x, line.center().y), if is_hot { 8.0 } else { 7.0 }, theme::ACCENT);
+}
+
+// a labelled slider, CONTROL_HEIGHT tall
+pub fn slider(ui: &Ui, rect: Rect, setter: &ParamSetter, param: &FloatParam, home: f32) {
+	let r = ui.interact(rect, ui.id().with(param.name()), Sense::click_and_drag());
+	describe(&r, param);
+	let line = Rect::from_min_max(pos2(rect.left() + 7.0, rect.top() + 28.0), pos2(rect.right() - 7.0, rect.top() + 32.0));
+	adjust(ui, &r, setter, param, home, Travel::Along(line.x_range()));
+	let y = rect.top() + 10.0;
+	ui.painter().text(pos2(rect.left(), y), Align2::LEFT_CENTER, param.name(), theme::plain(12.0), theme::TEXT_2);
+	ui.painter().text(pos2(rect.right(), y), Align2::RIGHT_CENTER, param, theme::mono(12.0), theme::ACCENT);
+	rail(ui, line, param.unmodulated_normalized_value(), r.hovered() || r.dragged());
+}
+
+// a bare slider for a bar
+pub fn small_slider(ui: &Ui, rect: Rect, setter: &ParamSetter, param: &FloatParam, home: f32) {
+	let r = ui.interact(rect, ui.id().with(param.name()), Sense::click_and_drag());
+	describe(&r, param);
+	let line = Rect::from_center_size(rect.center(), vec2(rect.width() - 14.0, 4.0));
+	adjust(ui, &r, setter, param, home, Travel::Along(line.x_range()));
+	rail(ui, line, param.unmodulated_normalized_value(), r.hovered() || r.dragged());
+	r.on_hover_text(param.to_string());
+}
+
+// a knob with its label and value, KNOB_HEIGHT tall
+pub fn knob(ui: &Ui, rect: Rect, setter: &ParamSetter, param: &FloatParam, home: f32) {
+	const RADIUS: f32 = 24.0;
+	const START: f32 = 0.375;		// of a turn, clockwise from the right
+	const SWEEP: f32 = 0.75;
+	let r = ui.interact(rect, ui.id().with(param.name()), Sense::click_and_drag());
+	describe(&r, param);
+	adjust(ui, &r, setter, param, home, Travel::UpDown);
+	let center = pos2(rect.center().x, rect.top() + 30.0);
+	let part = param.unmodulated_normalized_value();
+	let at = |part: f32, radius: f32| {
+		let (sin, cos) = ((START + SWEEP * part) * TAU).sin_cos();
+		center + radius * vec2(cos, sin)
+	};
+	let arc = |to: f32| -> Vec<Pos2> { (0..=40).map(|i| at(to * i as f32 / 40.0, RADIUS)).collect() };
+	ui.painter().line(arc(1.0), Stroke::new(5.0, theme::TRACK));
+	ui.painter().line(arc(part), Stroke::new(5.0, theme::ACCENT));
+	let edge = if r.hovered() || r.dragged() { theme::ACCENT } else { theme::KNOB_EDGE };
+	ui.painter().circle(center, 15.0, theme::KNOB, Stroke::new(1.0, edge));
+	ui.painter().line_segment([at(part, 7.0), at(part, 14.0)], Stroke::new(2.5, theme::POINTER));
+	let x = rect.center().x;
+	ui.painter().text(pos2(x, rect.top() + 60.0), Align2::CENTER_TOP, param.name(), theme::plain(12.0), theme::TEXT_2);
+	ui.painter().text(pos2(x, rect.top() + 77.0), Align2::CENTER_TOP, param, theme::mono(12.0), theme::ACCENT);
+}
+
+// a button's plate. is_on marks a choice that is made
+pub fn plate(ui: &Ui, rect: Rect, name: &str, is_on: bool) -> Response {
+	let r = ui.interact(rect, ui.id().with(name), Sense::click());
+	r.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, is_on, name));
+	let fill = if is_on { theme::ACCENT_TINT } else { theme::CONTROL };
+	let edge = if is_on {
+		theme::ACCENT
+	} else if r.hovered() || r.has_focus() {
+		theme::MUTED
+	} else {
+		theme::EDGE
+	};
+	ui.painter().rect(rect, CORNER, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+	r
+}
+
+// small spaced capitals over a group of controls
+pub fn caption(ui: &Ui, at: Pos2, anchor: Align2, text: &str) -> Rect {
+	let format = TextFormat { extra_letter_spacing: 1.3, ..TextFormat::simple(theme::bold(11.0), theme::MUTED) };
+	let galley = ui.painter().layout_job(LayoutJob::single_section(text.to_string(), format));
+	let rect = anchor.anchor_size(at, galley.size());
+	ui.painter().galley(rect.min, galley, theme::MUTED);
+	rect
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::params::SingerParams;
+	use crate::test_host::{Gesture, TestHost};
+	use crate::test_screen::Screen;
+
+	const RECT: Rect = Rect::from_min_max(pos2(10.0, 10.0), pos2(210.0, 110.0));
+
+	#[test]
+	fn a_drag_is_one_undo_step_for_the_host() {
+		let params = SingerParams::default();
+		let host = TestHost::new();
+		let mut draw = |ui: &mut Ui| slider(ui, RECT, &ParamSetter::new(&*host), &params.f1, 100.0);
+		Screen::new(300.0, 200.0, 1.0).drag(pos2(60.0, 40.0), pos2(150.0, 40.0), &mut draw);
+		let gestures: Vec<Gesture> = host.gestures.lock().unwrap().iter().map(|(_, gesture)| *gesture).collect();
+		assert_eq!((gestures.first(), gestures.last()), (Some(&Gesture::Begin), Some(&Gesture::End)));
+		assert!(gestures.len() > 3);
+		assert!(gestures[1..gestures.len() - 1].iter().all(|g| *g == Gesture::Set), "{:?}", gestures);
+		// the pointer is 133 of the rail's 186 points along
+		assert!((params.f1.value() - (60.0 + 100.0 * 133.0 / 186.0)).abs() < 0.5, "{}", params.f1.value());
+	}
+
+	#[test]
+	fn a_knob_turns_up_with_the_pointer() {
+		let params = SingerParams::default();
+		let host = TestHost::new();
+		let mut draw = |ui: &mut Ui| knob(ui, RECT, &ParamSetter::new(&*host), &params.tilt, 75.0);
+		Screen::new(300.0, 200.0, 1.0).drag(pos2(100.0, 90.0), pos2(100.0, 50.0), &mut draw);
+		// 40 of 200 points is a fifth of the range
+		assert!((params.tilt.value() - 125.0).abs() < 10.0, "{}", params.tilt.value());
+	}
+
+	#[test]
+	fn a_double_click_resets_a_control() {
+		let params = SingerParams::default();
+		let host = TestHost::new();
+		let mut draw = |ui: &mut Ui| slider(ui, RECT, &ParamSetter::new(&*host), &params.f1, 136.0);
+		Screen::new(300.0, 200.0, 1.0).double_click(pos2(60.0, 40.0), &mut draw);
+		assert!((params.f1.value() - 136.0).abs() < 0.01, "{}", params.f1.value());
+	}
+}

@@ -6,6 +6,7 @@ the singing plugin, as VST3 and CLAP: notes and lyrics from its own window,
 sung along with the DAW.
 
 */
+mod editor;
 mod params;
 mod planner;
 mod playback;
@@ -15,10 +16,14 @@ mod score;
 mod test_alloc;
 #[cfg(test)]
 mod test_host;
+#[cfg(test)]
+mod test_screen;
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use nice_plug::prelude::*;
+use nice_plug_egui::EguiEditor;
+use editor::SingerApp;
 use params::{SingerParams, gain};
 use planner::{Planner, Shared};
 use playback::{Playback, Position};
@@ -51,11 +56,15 @@ impl Plugin for GlottisSinger {
 	}];
 	const SAMPLE_ACCURATE_AUTOMATION: bool = true;
 
-	type Editor = ();
+	type Editor = EguiEditor<SingerApp>;
 	type SysExMessage = ();
 	type BackgroundTask = ();
 
 	fn params(&self) -> Arc<dyn Params> { self.params.clone() }
+
+	fn editor(&mut self, _executor: AsyncExecutor<Self>) -> Option<EguiEditor<SingerApp>> {
+		editor::create(self.params.clone(), self.shared.clone())
+	}
 
 	fn activate(
 		&mut self, _layout: &AudioIOLayout, config: &BufferConfig, _context: &mut impl ActivateContext<Self>

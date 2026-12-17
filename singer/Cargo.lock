@@ -738,6 +738,7 @@ version = "0.1.0"
 dependencies = [
  "atomic_float",
  "crossbeam",
+ "egui",
  "glottis",
  "nice-plug",
  "nice-plug-egui",

@@ -1,0 +1,225 @@
+/*
+
+THE WINDOW
+
+the voices on the left, the piano roll in the middle, the controls on the
+right and the lyrics below. it keeps nothing about the song: every frame reads
+it from what the planner reads too.
+
+*/
+pub mod theme;
+mod voices;
+mod widgets;
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+use nice_plug::context::gui::GuiContext;
+use nice_plug::editor::dpi::LogicalSize;
+use nice_plug::editor::{ResizeHint, SizeConstraints};
+use nice_plug::prelude::*;
+use egui::{Align2, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use nice_plug_egui::{
+	EguiEditor, EguiEditorState, EguiNiceSettings, Frame, KeyCapture, NiceEguiApp, RepaintNotifier, baseview,
+	create_egui_editor,
+};
+use crate::params::SingerParams;
+use crate::planner::Shared;
+
+const SIZE:     (f32, f32) = (1200.0, 750.0);
+const MIN_SIZE: (f32, f32) = (1000.0, 640.0);
+const REDRAW: Duration = Duration::from_millis(33);		// for the playhead and automation
+const BAR:   f32 = 60.0;
+const GAP:   f32 = 12.0;
+const INSET: f32 = 16.0;		// of a panel's contents
+const LEFT:  f32 = 220.0;
+const RIGHT: f32 = 300.0;
+
+pub struct SingerApp {
+	params:  Arc<SingerParams>,
+	shared:  Arc<Shared>,
+	fonts:   egui::FontDefinitions,
+	context: Option<GuiContext>,	// from build() on
+}
+
+pub fn create(params: Arc<SingerParams>, shared: Arc<Shared>) -> Option<EguiEditor<SingerApp>> {
+	let app = SingerApp::new(params, shared)?;
+	let state = EguiEditorState::from_size(LogicalSize::new(SIZE.0, SIZE.1), 1.0);
+	let min_size = Some(LogicalSize::new(MIN_SIZE.0, MIN_SIZE.1));
+	let resize = ResizeHint {
+		can_resize: true,
+		can_resize_horizontally: true,
+		can_resize_vertically: true,
+		size_constraints: SizeConstraints::Logical { min_size, max_size: None },
+		..ResizeHint::default()
+	};
+	let settings = EguiNiceSettings::new().with_tile("Glottis Singer").with_resize_hint(resize);
+	create_egui_editor(state, RepaintNotifier::new(), settings, app)
+}
+
+impl NiceEguiApp for SingerApp {
+	fn build(
+		&mut self, ctx: egui::Context, context: GuiContext, _frame: &mut Frame
+	) -> Result<(), baseview::HandlerError> {
+		theme::apply(&ctx, self.fonts.clone());
+		self.context = Some(context);
+		Ok(())
+	}
+
+	fn ui(&mut self, ui: &mut Ui, frame: &mut Frame) {
+		let Some(context) = self.context.clone() else { return };
+		self.draw(ui, &context.param_setter());
+		// the DAW keeps its keys unless something here is waiting for them
+		let has_focus = ui.memory(|m| m.focused().is_some());
+		frame.set_key_capture(if has_focus { KeyCapture::CaptureAll } else { KeyCapture::IgnoreAll });
+		ui.ctx().request_repaint_after(REDRAW);
+	}
+}
+
+// a panel with its caption. returns where its contents go
+fn panel(ui: &Ui, rect: Rect, name: &str) -> Rect {
+	ui.painter().rect(rect, 10.0, theme::PANEL, Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+	let inside = rect.shrink(INSET);
+	widgets::caption(ui, inside.left_top(), Align2::LEFT_TOP, name);
+	inside.with_min_y(inside.top() + 26.0)
+}
+
+impl SingerApp {
+	fn new(params: Arc<SingerParams>, shared: Arc<Shared>) -> Option<SingerApp> {
+		Some(SingerApp { params, shared, fonts: theme::fonts()?, context: None })
+	}
+
+	fn draw(&mut self, ui: &mut Ui, setter: &ParamSetter) {
+		let all = ui.ctx().content_rect();
+		ui.painter().rect_filled(all, 0.0, theme::BACKGROUND);
+		let top = all.with_max_y(all.top() + BAR);
+		let bottom = all.with_min_y(all.bottom() - BAR);
+		let body = Rect::from_min_max(top.left_bottom(), bottom.right_top()).shrink(GAP);
+		let left = body.with_max_x(body.left() + LEFT);
+		let right = body.with_min_x(body.right() - RIGHT);
+		let middle = Rect::from_min_max(pos2(left.right() + GAP, body.top()), pos2(right.left() - GAP, body.bottom()));
+
+		self.draw_top(ui, top, setter);
+		voices::list(ui, panel(ui, left, "VOICE"), setter, &self.params);
+		panel(ui, middle, "NOTES & LYRICS");
+		self.draw_controls(ui, panel(ui, right, "VOCAL TRACT & SOURCE"), setter);
+		bar(ui, bottom, bottom.top());
+		widgets::caption(ui, pos2(bottom.left() + 20.0, bottom.center().y), Align2::LEFT_CENTER, "LYRICS");
+	}
+
+	fn draw_top(&self, ui: &Ui, rect: Rect, setter: &ParamSetter) {
+		bar(ui, rect, rect.bottom());
+		let middle = rect.center().y;
+		// the wordmark, a pulse of the glottis before it
+		let pulse = [(0, 14), (3, 14), (5, 7), (8, 21), (11, 3), (14, 25), (17, 11), (19, 14), (24, 14)];
+		let points = pulse.map(|(x, y)| pos2(rect.left() + 20.0 + x as f32, middle - 14.0 + y as f32));
+		ui.painter().line(points.to_vec(), Stroke::new(2.0, theme::ACCENT));
+		let name = pos2(rect.left() + 56.0, middle);
+		ui.painter().text(name, Align2::LEFT_CENTER, "GLOTTIS SINGER", theme::bold(20.0), theme::TEXT);
+
+		let out = Rect::from_center_size(pos2(rect.right() - 85.0, middle), vec2(130.0, widgets::CONTROL_HEIGHT));
+		widgets::small_slider(ui, out, setter, &self.params.volume, 0.0);
+		let caption = widgets::caption(ui, pos2(out.left() - 8.0, middle), Align2::RIGHT_CENTER, "OUT");
+		if let Some((text, color)) = self.status() {
+			let at = pos2(caption.left() - 24.0, middle);
+			ui.painter().text(at, Align2::RIGHT_CENTER, text, theme::plain(13.0), color);
+		}
+	}
+
+	// what the person should know about the song
+	fn status(&self) -> Option<(&'static str, egui::Color32)> {
+		if self.shared.failed.load(Ordering::Relaxed) {
+			Some(("The song could not be planned", theme::WARNING))
+		} else if self.shared.song.read().unread.is_some() {
+			Some(("Part of this project could not be read", theme::WARNING))
+		} else if self.shared.planning.load(Ordering::Relaxed) {
+			Some(("planning...", theme::MUTED))
+		} else {
+			None
+		}
+	}
+
+	fn draw_controls(&self, ui: &Ui, rect: Rect, setter: &ParamSetter) {
+		const KNOBS_IN_A_ROW: usize = 3;
+		let mut made = self.params.made_voice();
+		let controls = self.params.controls();
+		let (sliders, knobs) = controls.split_at(4);
+		let mut y = rect.top();
+		for (param, field) in sliders {
+			let row = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), widgets::CONTROL_HEIGHT));
+			widgets::slider(ui, row, setter, param, *field(&mut made));
+			y = row.bottom() + 4.0;
+		}
+		y += 8.0;
+		let size = vec2(rect.width() / KNOBS_IN_A_ROW as f32, widgets::KNOB_HEIGHT);
+		for (i, (param, field)) in knobs.iter().enumerate() {
+			let (column, row) = ((i % KNOBS_IN_A_ROW) as f32, (i / KNOBS_IN_A_ROW) as f32);
+			let cell = Rect::from_min_size(pos2(rect.left() + column * size.x, y + row * (size.y + 10.0)), size);
+			widgets::knob(ui, cell, setter, param, *field(&mut made));
+		}
+	}
+}
+
+// the bar at the top or bottom, with a line on the side of the body
+fn bar(ui: &Ui, rect: Rect, line: f32) {
+	ui.painter().rect_filled(rect, 0.0, theme::BAR);
+	ui.painter().hline(rect.x_range(), line, Stroke::new(1.0, theme::BORDER));
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::test_host::TestHost;
+	use crate::test_screen::Screen;
+
+	fn app() -> SingerApp {
+		let params = Arc::new(SingerParams::default());
+		let shared = Arc::new(Shared::new(params.song.clone()));
+		SingerApp::new(params, shared).unwrap()
+	}
+
+	#[test]
+	fn fonts_load() {
+		let fonts = theme::fonts().unwrap();
+		assert_eq!((fonts.families.len(), fonts.font_data.len()), (3, 3));
+	}
+
+	#[test]
+	fn a_click_picks_a_voice() {
+		let mut app = app();
+		let host = TestHost::new();
+		let mut screen = Screen::new(1200.0, 750.0, 1.0);
+		// the third row of the list
+		screen.click(pos2(100.0, 232.0), &mut |ui| app.draw(ui, &ParamSetter::new(&*host)));
+		assert_eq!(app.params.picked(), Some(2));
+	}
+
+	#[test]
+	fn the_window_says_what_is_wrong() {
+		let mut app = app();
+		let host = TestHost::new();
+		let mut screen = Screen::new(1200.0, 750.0, 1.0);
+		let unread = "Part of this project could not be read";
+		screen.frame(vec![], &mut |ui| app.draw(ui, &ParamSetter::new(&*host)));
+		assert!(!screen.texts().iter().any(|t| t == unread));
+		// a project loaded while the window is open
+		*app.shared.song.write() = "{nope".to_string().into();
+		screen.frame(vec![], &mut |ui| app.draw(ui, &ParamSetter::new(&*host)));
+		assert!(screen.texts().iter().any(|t| t == unread));
+	}
+
+	// writes images of the window to target/: cargo test picture -- --ignored
+	#[test]
+	#[ignore]
+	fn picture_of_the_window() {
+		let mut app = app();
+		let host = TestHost::new();
+		app.params.pick_voice(&ParamSetter::new(&*host), 2);
+		let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+		for (width, height, ppp) in [(1200.0, 750.0, 1.0), (1200.0, 750.0, 1.5), (1000.0, 640.0, 1.0)] {
+			let mut screen = Screen::new(width, height, ppp);
+			for _ in 0..3 { screen.frame(vec![], &mut |ui| app.draw(ui, &ParamSetter::new(&*host))); }
+			screen.save(&folder.join(format!("window_{}_{}.ppm", width, ppp)));
+		}
+	}
+}

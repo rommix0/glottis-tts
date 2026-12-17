@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 atomic_float = "1.1.0"
 crossbeam = "0.8.5"
+egui = { version = "0.36", default-features = false }
 glottis = { path = "..", features = ["rate-44100"] }
 nice-plug = "0.4.2"
 # 0.6 brings in a crate under a licence that isn't allowed here
