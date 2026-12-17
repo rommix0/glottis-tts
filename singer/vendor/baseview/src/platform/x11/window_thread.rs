@@ -188,6 +188,12 @@ impl WindowThreadHandle {
             self.request(WindowThreadRequest::Show)?;
         }
 
+        self.join()
+    }
+
+    // CHANGED in this copy: apart from run_until_closed, for drop. showing a window that closes fails, and then drop
+    // didn't wait for the thread
+    fn join(&self) -> Result<()> {
         let Some(thread) = self.event_loop_handle.take() else { return Ok(()) };
 
         if let Err(panic) = thread.join() {
@@ -267,7 +273,7 @@ impl Drop for WindowThreadHandle {
         self.loop_signal.stop();
         self.loop_signal.wakeup();
 
-        if let Err(e) = self.run_until_closed() {
+        if let Err(e) = self.join() {
             warn!("Error while closing window: {}", e)
         }
     }

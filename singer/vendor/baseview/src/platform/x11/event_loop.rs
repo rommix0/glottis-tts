@@ -356,6 +356,12 @@ impl EventLoop {
     }
 
     fn try_handle_idle(&mut self) -> Result<(), FatalError> {
+        // CHANGED in this copy: a stop from before the loop ran is forgotten as it starts
+        if self.window.main_thread_shared.is_stop_host_requested() {
+            self.stop_now();
+            return Ok(());
+        }
+
         // Check for any events in the internal buffers before going to sleep:
         self.drain_xcb_events()?;
 

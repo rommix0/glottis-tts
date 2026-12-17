@@ -35,7 +35,7 @@ foldhash = { path = "vendor/foldhash" }
 unicode-ident = { path = "vendor/unicode-ident" }
 
 # copies with a bug fixed in each. the places say CHANGED
-baseview = { path = "vendor/baseview" }				# unused keys reach the DAW (Windows), the window draws (Linux)
+baseview = { path = "vendor/baseview" }				# unused keys reach the DAW (Windows), the window draws and closes (Linux)
 egui-baseview = { path = "vendor/egui-baseview" }	# letters with shift held are keys too
 nice-plug = { path = "vendor/nice-plug" }			# an export is known as one from its start (VST3)
 
