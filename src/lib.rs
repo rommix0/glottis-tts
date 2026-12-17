@@ -120,6 +120,10 @@ pub trait SpeechSink {
 	/// Take one line of the trace, sent while `trace` is set on the [`Speaker`] or [`Singer`]. Ignored unless
 	/// implemented.
 	fn trace(&mut self, _line: &str) {}
+	/// Take the number of a `[[mark 5]]` in the text and the segment it stands before. It comes ahead of that
+	/// segment's first sample; after the last word it may name a segment that never plays. Ignored unless
+	/// implemented.
+	fn mark(&mut self, _mark: u32, _seg: usize) {}
 }
 
 /// Convert a float sample to signed 16-bit, clamped to -1..1 first.
@@ -378,6 +382,7 @@ impl Speaker {
 
 		let (stream, ends) = self.stream_indices(&utt);
 		self.contour.add_utterance(&utt, &stream);
+		Self::send_marks(&utt, marks, &stream, &ends, out);
 
 		for (k, (ph, &(release, pause))) in utt.phrases.iter().zip(&ends).enumerate() {
 			let segs = utt.words[ph.words.start].segs.start..utt.words[ph.words.end - 1].segs.end;
@@ -402,6 +407,18 @@ impl Speaker {
 		// a voice chosen after the last word takes over from the next segment on
 		self.change_voice(utt.words.len(), marks);
 		Ok(())
+	}
+
+	// tell the sink which segment each [[mark]] stands before; after the last word, that is the closing pause
+	fn send_marks<O: SpeechSink>(
+		utt: &Utterance, marks: &[(usize, Command)], stream: &[usize], ends: &[(usize, usize)], out: &mut O
+	) {
+		for (at, c) in marks {
+			let Command::Mark(n) = c else { continue };
+			let word_seg = utt.words.get(*at).and_then(|w| stream.get(w.segs.start)).copied();
+			let closing_pause = ends.last().map(|e| e.1);
+			if let Some(seg) = word_seg.or(closing_pause) { out.mark(*n, seg); }
+		}
 	}
 
 	// each word's rate: [[rate]] sets it from its word on, and for the sentences after
@@ -618,6 +635,7 @@ impl Speaker {
 			match c {
 				Command::Pause(ms) => self.play_pause(given_pause(*ms, self.rate), out).await?,
 				Command::Rate(r) => self.rate = *r,
+				Command::Mark(n) => out.mark(*n, self.next_seg),
 				_ => {},
 			}
 		}
@@ -1348,6 +1366,26 @@ mod tests {
 		let t = speak_traced("One [[raet 2]] two.");
 		assert!(t.lines.iter().any(|l| l.starts_with("COMMAND ignored [[raet 2]]")));
 		assert_eq!(t.lines.iter().filter(|l| l.starts_with("WORD")).count(), 2);
+	}
+
+	#[test]
+	fn a_mark_names_the_segment_its_word_starts_with() {
+		struct Marks { marks: Vec<(u32, usize)>, lines: Vec<String> }
+		impl SpeechSink for Marks {
+			type Error = Infallible;
+			async fn sample(&mut self, _x: f32, _seg: usize) -> Result<(), Infallible> { Ok(()) }
+			fn trace(&mut self, line: &str) { self.lines.push(line.to_string()); }
+			fn mark(&mut self, mark: u32, seg: usize) { self.marks.push((mark, seg)); }
+		}
+		let mut out = Marks { marks: Vec::new(), lines: Vec::new() };
+		let mut sp = Speaker::new();
+		sp.trace = true;
+		block_on(sp.speak("[[mark 1]] Ah [[mark 2]] ah. [[mark 3]] Ah. [[mark 4]]", &mut out)).unwrap();
+		let t = Traced { lines: out.lines, ..speak_traced("") };
+		let segs = traced_segs(&t);
+		let vowels: Vec<usize> = segs.iter().filter(|s| s.0 == AA).map(|s| s.1).collect();
+		let after_all = segs.last().unwrap().1 + 1;
+		assert_eq!(out.marks, [(1, vowels[0]), (2, vowels[1]), (3, vowels[2]), (4, after_all)]);
 	}
 
 	#[test]

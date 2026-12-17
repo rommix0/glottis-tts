@@ -9,6 +9,7 @@ reads them, and the speaker applies them where they stand.
 	[[pause 300]]           silence in ms; inside a sentence it is a phrase break
 	[[rate 1.5]]            speaking rate, 0.5 to 2, from the next word on
 	[[voice 2]]             voice 0 to 7, from the next word on
+	[[mark 5]]              tells the sink when the next word starts
 	[[f1 110]] to [[f4 90]] a formant (f4: F4 and up) at this percent of the male voice's, 50 to 200
 	[[ph hh ah1 l ow1]]     a word in phones, a stress digit on each vowel (none: unstressed);
 	                        "/" between words, "_" a pause. a phone may take <ms>, <ms,key> or <,key>:
@@ -32,6 +33,7 @@ pub enum Command {
 	Pause(Option<f32>),			// ms; None: a comma's pause
 	Rate(f32),
 	Voice(usize),
+	Mark(u32),					// a place in the text, by the caller's number
 	Formant(usize, f32),		// formant 1 to 4 (4: F4 and up), percent of the male voice's
 	Word(Vec<Phone>),			// a word given in phones
 }
@@ -60,6 +62,7 @@ pub fn parse(text: &str) -> Result<Vec<Command>, String> {
 		"pause" => Command::Pause(Some(one_number(&mut args, 0.0, MAX_PAUSE_MS)?)),
 		"rate"  => Command::Rate(one_number(&mut args, MIN_RATE, MAX_RATE)?),
 		"voice" => Command::Voice(voice_number(&mut args)?),
+		"mark"  => Command::Mark(mark_number(&mut args)?),
 		"f1" | "f2" | "f3" | "f4" => {
 			let formant = (name.as_bytes()[1] - b'0') as usize;
 			Command::Formant(formant, one_number(&mut args, MIN_FORMANT, MAX_FORMANT)?)
@@ -96,6 +99,11 @@ fn voice_number<'a>(args: &mut impl Iterator<Item = &'a str>) -> Result<usize, S
 		Ok(n) if n < VOICES.len() => Ok(n),
 		_ => Err(format!("{} is not a voice from 0 to {}", arg, VOICES.len() - 1)),
 	}
+}
+
+fn mark_number<'a>(args: &mut impl Iterator<Item = &'a str>) -> Result<u32, String> {
+	let arg = only_arg(args)?;
+	arg.parse::<u32>().map_err(|_| format!("{} is not a mark number", arg))
 }
 
 // the words and pauses of a [[ph]]
@@ -157,12 +165,16 @@ mod tests {
 		assert!(matches!(parse("rate 1.5").unwrap()[..], [Command::Rate(r)] if r == 1.5));
 		assert!(matches!(parse("Voice 2").unwrap()[..], [Command::Voice(2)]));
 		assert!(matches!(parse("f4 90").unwrap()[..], [Command::Formant(4, f)] if f == 90.0));
+		assert!(matches!(parse("mark 5").unwrap()[..], [Command::Mark(5)]));
 		assert!(matches!(parse("pause 300").unwrap()[..], [Command::Pause(Some(ms))] if ms == 300.0));
 	}
 
 	#[test]
 	fn rejects_a_bad_setting() {
-		for bad in ["", "raet 2", "rate", "rate 3", "rate fast", "rate 1 2", "voice 8", "voice 1.5", "f1 20", "f5 100"] {
+		for bad in [
+			"", "raet 2", "rate", "rate 3", "rate fast", "rate 1 2",
+			"voice 8", "voice 1.5", "mark -1", "f1 20", "f5 100",
+		] {
 			assert!(parse(bad).is_err(), "{:?} was read", bad);
 		}
 	}

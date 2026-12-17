@@ -113,6 +113,7 @@ words, timing and vowels.
       [[pause 300]]           silence in ms; inside a sentence a phrase break
       [[rate 1.5]]            speaking rate, 0.5 to 2, from the next word on
       [[voice 2]]             voice 0 to 7, from the next word on
+      [[mark 5]]              tells a SpeechSink when the next word starts
       [[f1 110]] to [[f4 90]] a formant (f4: F4 and up) at this percent of
                               the male voice's, 50 to 200
       [[spell NASA]]          letters and digits one by one
@@ -158,8 +159,11 @@ The segment indices line up with the seg= field of the TRACE lines, which also
 give each segment's phone (see the phone list in section 6) and stress, enough
 to drive lip sync. to_i16 converts a float sample the way synthesize does.
 
-trace has a default that ignores the lines, so a sink that only wants samples
-implements sample alone.
+A [[mark 5]] in the text calls mark(5, seg) on the sink before segment seg
+plays, to follow the speech through the text.
+
+trace and mark have defaults that ignore them, so a sink that only wants
+samples implements sample alone.
 
 ## 6. SAYING PHONES DIRECTLY
 Speaker::sentence skips the text front end and says phone tokens: a word
