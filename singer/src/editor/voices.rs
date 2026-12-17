@@ -16,6 +16,7 @@ const NAMES: [&str; VOICES.len()] =
 	["Male", "Large head", "Female", "Child", "Giant", "Deep, tiny head", "Pulled apart", "Shaky"];
 
 pub fn list(ui: &Ui, rect: Rect, setter: &ParamSetter, params: &SingerParams) {
+	let colors = theme::colors(ui);
 	let picked = params.picked();
 	for (i, (name, voice)) in NAMES.iter().zip(&VOICES).enumerate() {
 		let top = rect.top() + i as f32 * (widgets::CONTROL_HEIGHT + 4.0);
@@ -23,9 +24,9 @@ pub fn list(ui: &Ui, rect: Rect, setter: &ParamSetter, params: &SingerParams) {
 		if widgets::plate(ui, row, name, picked == Some(i)).clicked() { params.pick_voice(setter, i); }
 		let numbers = format!("F1 {:.0} · tilt {:.0}", voice.f1, voice.rd);
 		let x = row.left() + 12.0;
-		ui.painter().text(pos2(x, row.top() + 5.0), Align2::LEFT_TOP, name, theme::bold(14.0), theme::TEXT);
-		ui.painter().text(pos2(x, row.bottom() - 5.0), Align2::LEFT_BOTTOM, numbers, theme::mono(11.0), theme::MUTED);
+		ui.painter().text(pos2(x, row.top() + 5.0), Align2::LEFT_TOP, name, theme::bold(14.0), colors.text);
+		ui.painter().text(pos2(x, row.bottom() - 5.0), Align2::LEFT_BOTTOM, numbers, theme::mono(11.0), colors.muted);
 		let right = pos2(row.right() - 12.0, row.center().y);
-		ui.painter().text(right, Align2::RIGHT_CENTER, i, theme::mono(12.0), theme::MUTED);
+		ui.painter().text(right, Align2::RIGHT_CENTER, i, theme::mono(12.0), colors.muted);
 	}
 }

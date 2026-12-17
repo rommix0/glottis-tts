@@ -379,11 +379,12 @@ impl Roll {
 	// the field over the note whose lyric is being typed. enter and a click elsewhere keep the lyric, escape drops it,
 	// tab keeps it and goes on to the next note
 	fn type_lyric(&mut self, ui: &mut Ui, grid: Rect, song: &RwLock<SavedSong>) {
+		let colors = theme::colors(ui);
 		let Some(mut typing) = self.typing.take() else { return };
 		let note = self.note_rect(grid, &self.seen.notes()[typing.note]);
 		let place = note.with_max_x(note.right().max(note.left() + FIELD));
 		ui.painter().with_clip_rect(grid).rect(
-			place, 4.0, theme::CONTROL, Stroke::new(1.0, theme::ACCENT), StrokeKind::Inside
+			place, 4.0, colors.control, Stroke::new(1.0, colors.accent), StrokeKind::Inside
 		);
 		// before the field can take it for text
 		let (goes_on, is_dropped) =
@@ -594,12 +595,13 @@ impl Roll {
 	}
 
 	fn draw_grid(&self, ui: &Ui, grid: Rect, bar: f64) {
+		let colors = theme::colors(ui);
 		let painter = ui.painter().with_clip_rect(grid);
-		painter.rect_filled(grid, 0.0, theme::ROLL);
+		painter.rect_filled(grid, 0.0, colors.roll);
 		for key in MIN_KEY..=MAX_KEY {
 			let row = Rect::from_min_size(pos2(grid.left(), self.y(grid, key as f64)), vec2(grid.width(), ROW));
-			if is_black(key) { painter.rect_filled(row, 0.0, theme::BLACK_ROW); }
-			painter.hline(grid.x_range(), row.bottom(), Stroke::new(1.0, theme::ROW_LINE));
+			if is_black(key) { painter.rect_filled(row, 0.0, colors.black_row); }
+			painter.hline(grid.x_range(), row.bottom(), Stroke::new(1.0, colors.row_line));
 		}
 		// the steps, unless they are too close to tell apart
 		let per_beat = self.snap.per_beat().filter(|n| self.beat_width as f64 / n >= 8.0).unwrap_or(1.0);
@@ -608,17 +610,18 @@ impl Roll {
 		for step in first..=last {
 			let beat = step as f64 / per_beat;
 			let color = if is_multiple(beat, bar) {
-				theme::BAR_LINE
+				colors.bar_line
 			} else if is_multiple(beat, 1.0) {
-				theme::TRACK
+				colors.beat_line
 			} else {
-				theme::ROW_LINE
+				colors.row_line
 			};
 			painter.vline(self.x(grid, beat), grid.y_range(), Stroke::new(1.0, color));
 		}
 	}
 
 	fn draw_ruler(&self, ui: &Ui, grid: Rect, bar: f64) {
+		let colors = theme::colors(ui);
 		const NARROW: f32 = 34.0;		// beats closer than this get a number at each bar only
 		let painter = ui.painter().with_clip_rect(grid.with_min_y(grid.top() - RULER));
 		let first = self.left.floor() as i64;
@@ -629,53 +632,57 @@ impl Roll {
 			if self.beat_width < NARROW && in_bar != 0.0 { continue; }
 			let at = pos2(self.x(grid, beat) + 2.0, grid.top() - 4.0);
 			let text = format!("{}.{}", (beat / bar).floor() + 1.0, in_bar.floor() + 1.0);
-			painter.text(at, Align2::LEFT_BOTTOM, text, theme::mono(11.0), theme::MUTED);
+			painter.text(at, Align2::LEFT_BOTTOM, text, theme::mono(11.0), colors.muted);
 		}
 	}
 
 	fn draw_keys(&self, ui: &Ui, rect: Rect) {
+		let colors = theme::colors(ui);
 		const NAMES: [&str; 12] = ["C", "", "D", "", "E", "F", "", "G", "", "A", "", "B"];
 		let painter = ui.painter().with_clip_rect(rect);
 		for key in MIN_KEY..=MAX_KEY {
 			let row = Rect::from_min_size(pos2(rect.left(), self.y(rect, key as f64)), vec2(rect.width(), ROW - 1.0));
-			painter.rect_filled(row, 0.0, if is_black(key) { theme::CONTROL } else { theme::TRACK });
+			painter.rect_filled(row, 0.0, if is_black(key) { colors.black_key } else { colors.white_key });
 			if is_black(key) { continue; }
 			let name = format!("{}{}", NAMES[key as usize % 12], key / 12 - 1);
 			let at = row.left_center() + vec2(5.0, 0.0);
-			painter.text(at, Align2::LEFT_CENTER, name, theme::mono(11.0), theme::TEXT_2);
+			painter.text(at, Align2::LEFT_CENTER, name, theme::mono(11.0), colors.text_2);
 		}
 	}
 
 	fn draw_notes(&self, ui: &Ui, grid: Rect, bpm: f64) {
+		let colors = theme::colors(ui);
 		let painter = ui.painter().with_clip_rect(grid);
 		let is_editing = self.drag.is_some_and(|d| matches!(d.action, Action::Move(_) | Action::Resize(_)));
 		for (i, note) in self.seen.notes().iter().enumerate() {
 			let is_selected = self.selected.contains(&i);
 			if is_selected && is_editing { continue; }
-			self.draw_note(&painter, grid, note, is_selected);
+			self.draw_note(ui, grid, note, is_selected);
 			let rect = self.note_rect(grid, note);
 			if rect.intersects(grid) && self.seen.problem(i, bpm).is_some() {
-				painter.rect_stroke(rect, 4.0, Stroke::new(2.0, theme::WARNING), StrokeKind::Inside);
+				painter.rect_stroke(rect, 4.0, Stroke::new(2.0, colors.warning), StrokeKind::Inside);
 			}
 		}
 		let Some(drag) = &self.drag else { return };
 		if drag.action != Action::Frame {
-			for note in self.dragged(drag) { self.draw_note(&painter, grid, &note, true); }
+			for note in self.dragged(drag) { self.draw_note(ui, grid, &note, true); }
 			return;
 		}
 		// a key's place is at the bottom of its row
 		let corner = |(beat, key): (f64, f64)| pos2(self.x(grid, beat), self.y(grid, key) + ROW);
 		let frame = Rect::from_two_pos(corner(drag.from), corner(drag.to));
-		painter.rect(frame, 0.0, theme::FRAME, Stroke::new(1.0, theme::ACCENT), StrokeKind::Inside);
+		painter.rect(frame, 0.0, colors.frame, Stroke::new(1.0, colors.accent), StrokeKind::Inside);
 	}
 
-	fn draw_note(&self, painter: &egui::Painter, grid: Rect, note: &SongNote, is_selected: bool) {
+	fn draw_note(&self, ui: &Ui, grid: Rect, note: &SongNote, is_selected: bool) {
+		let colors = theme::colors(ui);
+		let painter = ui.painter().with_clip_rect(grid);
 		let rect = self.note_rect(grid, note);
 		if !rect.intersects(grid) { return; }
 		let (fill, edge, ink) = if is_selected {
-			(theme::ACCENT, theme::NOTE_SELECTED_EDGE, theme::ON_ACCENT)
+			(colors.accent, colors.selected_edge, colors.on_accent)
 		} else {
-			(theme::NOTE, theme::NOTE_EDGE, theme::TEXT)
+			(colors.note, colors.note_edge, colors.text)
 		};
 		painter.rect(rect, 4.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
 		let lyric = if note.lyric == HOLD { "\u{2013}" } else { &note.lyric };
@@ -684,9 +691,10 @@ impl Roll {
 	}
 
 	fn draw_playhead(&self, ui: &Ui, grid: Rect, beat: f64) {
+		let colors = theme::colors(ui);
 		let x = self.x(grid, beat);
 		if grid.x_range().contains(x) {
-			ui.painter().vline(x, grid.top() - 4.0..=grid.bottom(), Stroke::new(1.5, theme::PLAYHEAD));
+			ui.painter().vline(x, grid.top() - 4.0..=grid.bottom(), Stroke::new(1.5, colors.playhead));
 		}
 	}
 }

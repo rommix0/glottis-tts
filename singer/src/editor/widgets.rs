@@ -78,21 +78,23 @@ fn describe(r: &Response, param: &FloatParam) {
 
 // the rail of a slider, filled from its left end, with its handle
 fn rail(ui: &Ui, line: Rect, part: f32, is_hot: bool) {
+	let colors = theme::colors(ui);
 	let x = line.left() + line.width() * part;
-	ui.painter().rect_filled(line, 2.0, theme::TRACK);
-	ui.painter().rect_filled(line.with_max_x(x), 2.0, theme::ACCENT);
-	ui.painter().circle_filled(pos2(x, line.center().y), if is_hot { 8.0 } else { 7.0 }, theme::ACCENT);
+	ui.painter().rect_filled(line, 2.0, colors.track);
+	ui.painter().rect_filled(line.with_max_x(x), 2.0, colors.accent);
+	ui.painter().circle_filled(pos2(x, line.center().y), if is_hot { 8.0 } else { 7.0 }, colors.accent);
 }
 
 // a labelled slider, CONTROL_HEIGHT tall
 pub fn slider(ui: &Ui, rect: Rect, setter: &ParamSetter, param: &FloatParam, home: f32) {
+	let colors = theme::colors(ui);
 	let r = ui.interact(rect, ui.id().with(param.name()), Sense::click_and_drag());
 	describe(&r, param);
 	let line = Rect::from_min_max(pos2(rect.left() + 7.0, rect.top() + 28.0), pos2(rect.right() - 7.0, rect.top() + 32.0));
 	adjust(ui, &r, setter, param, home, Travel::Along(line.x_range()));
 	let y = rect.top() + 10.0;
-	ui.painter().text(pos2(rect.left(), y), Align2::LEFT_CENTER, param.name(), theme::plain(12.0), theme::TEXT_2);
-	ui.painter().text(pos2(rect.right(), y), Align2::RIGHT_CENTER, param, theme::mono(12.0), theme::ACCENT);
+	ui.painter().text(pos2(rect.left(), y), Align2::LEFT_CENTER, param.name(), theme::plain(12.0), colors.text_2);
+	ui.painter().text(pos2(rect.right(), y), Align2::RIGHT_CENTER, param, theme::mono(12.0), colors.accent_text);
 	rail(ui, line, param.unmodulated_normalized_value(), r.hovered() || r.dragged());
 }
 
@@ -108,6 +110,7 @@ pub fn small_slider(ui: &Ui, rect: Rect, setter: &ParamSetter, param: &FloatPara
 
 // a knob with its label and value, KNOB_HEIGHT tall
 pub fn knob(ui: &Ui, rect: Rect, setter: &ParamSetter, param: &FloatParam, home: f32) {
+	let colors = theme::colors(ui);
 	const RADIUS: f32 = 24.0;
 	const START: f32 = 0.375;		// of a turn, clockwise from the right
 	const SWEEP: f32 = 0.75;
@@ -121,45 +124,48 @@ pub fn knob(ui: &Ui, rect: Rect, setter: &ParamSetter, param: &FloatParam, home:
 		center + radius * vec2(cos, sin)
 	};
 	let arc = |to: f32| -> Vec<Pos2> { (0..=40).map(|i| at(to * i as f32 / 40.0, RADIUS)).collect() };
-	ui.painter().line(arc(1.0), Stroke::new(5.0, theme::TRACK));
-	ui.painter().line(arc(part), Stroke::new(5.0, theme::ACCENT));
-	let edge = if r.hovered() || r.dragged() { theme::ACCENT } else { theme::KNOB_EDGE };
-	ui.painter().circle(center, 15.0, theme::KNOB, Stroke::new(1.0, edge));
-	ui.painter().line_segment([at(part, 7.0), at(part, 14.0)], Stroke::new(2.5, theme::POINTER));
+	ui.painter().line(arc(1.0), Stroke::new(5.0, colors.track));
+	ui.painter().line(arc(part), Stroke::new(5.0, colors.accent));
+	let edge = if r.hovered() || r.dragged() { colors.accent } else { colors.knob_edge };
+	ui.painter().circle(center, 15.0, colors.knob, Stroke::new(1.0, edge));
+	ui.painter().line_segment([at(part, 7.0), at(part, 14.0)], Stroke::new(2.5, colors.pointer));
 	let x = rect.center().x;
-	ui.painter().text(pos2(x, rect.top() + 60.0), Align2::CENTER_TOP, param.name(), theme::plain(12.0), theme::TEXT_2);
-	ui.painter().text(pos2(x, rect.top() + 77.0), Align2::CENTER_TOP, param, theme::mono(12.0), theme::ACCENT);
+	ui.painter().text(pos2(x, rect.top() + 60.0), Align2::CENTER_TOP, param.name(), theme::plain(12.0), colors.text_2);
+	ui.painter().text(pos2(x, rect.top() + 77.0), Align2::CENTER_TOP, param, theme::mono(12.0), colors.accent_text);
 }
 
 // a button's plate. is_on marks a choice that is made
 pub fn plate(ui: &Ui, rect: Rect, name: &str, is_on: bool) -> Response {
+	let colors = theme::colors(ui);
 	let r = ui.interact(rect, ui.id().with(name), Sense::click());
 	r.widget_info(|| WidgetInfo::selected(WidgetType::Button, true, is_on, name));
-	let fill = if is_on { theme::ACCENT_TINT } else { theme::CONTROL };
+	let fill = if is_on { colors.accent_tint } else { colors.control };
 	let edge = if is_on {
-		theme::ACCENT
+		colors.accent
 	} else if r.hovered() || r.has_focus() {
-		theme::MUTED
+		colors.muted
 	} else {
-		theme::EDGE
+		colors.edge
 	};
 	ui.painter().rect(rect, CORNER, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
 	r
 }
 
 pub fn button(ui: &Ui, rect: Rect, name: &str, is_on: bool) -> Response {
+	let colors = theme::colors(ui);
 	let r = plate(ui, rect, name, is_on);
-	let ink = if is_on { theme::ACCENT } else { theme::TEXT };
+	let ink = if is_on { colors.accent_text } else { colors.text };
 	ui.painter().text(rect.center(), Align2::CENTER_CENTER, name, theme::plain(13.0), ink);
 	r
 }
 
 // small spaced capitals over a group of controls
 pub fn caption(ui: &Ui, at: Pos2, anchor: Align2, text: &str) -> Rect {
-	let format = TextFormat { extra_letter_spacing: 1.3, ..TextFormat::simple(theme::bold(11.0), theme::MUTED) };
+	let colors = theme::colors(ui);
+	let format = TextFormat { extra_letter_spacing: 1.3, ..TextFormat::simple(theme::bold(11.0), colors.muted) };
 	let galley = ui.painter().layout_job(LayoutJob::single_section(text.to_string(), format));
 	let rect = anchor.anchor_size(at, galley.size());
-	ui.painter().galley(rect.min, galley, theme::MUTED);
+	ui.painter().galley(rect.min, galley, colors.muted);
 	rect
 }
 

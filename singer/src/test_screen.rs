@@ -22,7 +22,8 @@ pub struct Screen {
 impl Screen {
 	pub fn new(width: f32, height: f32, ppp: f32) -> Screen {
 		let ctx = egui::Context::default();
-		theme::apply(&ctx, theme::fonts().expect("no fonts"));
+		ctx.set_fonts(theme::fonts().expect("no fonts"));
+		theme::apply(&ctx, &theme::Look::default());
 		Screen {
 			ctx,
 			size: Vec2::new(width, height),

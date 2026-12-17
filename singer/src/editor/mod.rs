@@ -8,11 +8,13 @@ it from what the planner reads too.
 
 */
 pub mod theme;
+mod look;
 mod lyrics;
 mod roll;
 mod voices;
 mod widgets;
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -25,6 +27,7 @@ use nice_plug_egui::{
 	EguiEditor, EguiEditorState, EguiNiceSettings, Frame, KeyCapture, NiceEguiApp, RepaintNotifier, baseview,
 	create_egui_editor,
 };
+use look::LookMenu;
 use lyrics::LyricsBar;
 use roll::{HostTime, Roll};
 use crate::params::SingerParams;
@@ -46,6 +49,7 @@ pub struct SingerApp {
 	context: Option<GuiContext>,	// from build() on
 	roll:    Roll,
 	lyrics:  LyricsBar,
+	look:    LookMenu,
 }
 
 #[link(name = "user32")]
@@ -60,7 +64,7 @@ fn window_size(dpi: u32) -> PhysicalSize<u32> {
 }
 
 pub fn create(params: Arc<SingerParams>, shared: Arc<Shared>) -> Option<EguiEditor<SingerApp>> {
-	let app = SingerApp::new(params, shared)?;
+	let app = SingerApp::new(params, shared, look::file())?;
 	let state = EguiEditorState::from_size(window_size(GetDpiForSystem()), 1.0);
 	let min_size = Some(LogicalSize::new(MIN_SIZE.0, MIN_SIZE.1));
 	let resize = ResizeHint {
@@ -78,7 +82,8 @@ impl NiceEguiApp for SingerApp {
 	fn build(
 		&mut self, ctx: egui::Context, context: GuiContext, _frame: &mut Frame
 	) -> Result<(), baseview::HandlerError> {
-		theme::apply(&ctx, self.fonts.clone());
+		ctx.set_fonts(self.fonts.clone());
+		self.look.load(&ctx);
 		self.context = Some(context);
 		Ok(())
 	}
@@ -108,7 +113,8 @@ fn captured_keys(focused: Option<egui::Id>) -> KeyCapture {
 
 // a panel. returns where its contents go
 fn panel(ui: &Ui, rect: Rect) -> Rect {
-	ui.painter().rect(rect, 10.0, theme::PANEL, Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
+	let colors = theme::colors(ui);
+	ui.painter().rect(rect, 10.0, colors.panel, Stroke::new(1.0, colors.border), StrokeKind::Inside);
 	rect.shrink(INSET)
 }
 
@@ -119,15 +125,23 @@ fn named_panel(ui: &Ui, rect: Rect, name: &str) -> Rect {
 }
 
 impl SingerApp {
-	fn new(params: Arc<SingerParams>, shared: Arc<Shared>) -> Option<SingerApp> {
-		let fonts = theme::fonts()?;
-		Some(SingerApp { params, shared, fonts, context: None, roll: Roll::default(), lyrics: LyricsBar::default() })
+	fn new(params: Arc<SingerParams>, shared: Arc<Shared>, look_file: Option<PathBuf>) -> Option<SingerApp> {
+		Some(SingerApp {
+			params,
+			shared,
+			fonts: theme::fonts()?,
+			context: None,
+			roll: Roll::default(),
+			lyrics: LyricsBar::default(),
+			look: LookMenu::new(look_file),
+		})
 	}
 
 	fn draw(&mut self, ui: &mut Ui, setter: &ParamSetter) {
+		let colors = theme::colors(ui);
 		self.roll.refresh(&self.shared.song);
 		let all = ui.ctx().content_rect();
-		ui.painter().rect_filled(all, 0.0, theme::BACKGROUND);
+		ui.painter().rect_filled(all, 0.0, colors.background);
 		let top = all.with_max_y(all.top() + BAR);
 		let bottom = all.with_min_y(all.bottom() - BAR);
 		let body = Rect::from_min_max(top.left_bottom(), bottom.right_top()).shrink(GAP);
@@ -143,17 +157,24 @@ impl SingerApp {
 		self.lyrics.ui(ui, bottom.shrink2(vec2(20.0, 8.0)), &mut self.roll, &self.shared.song);
 	}
 
-	fn draw_top(&self, ui: &Ui, rect: Rect, setter: &ParamSetter) {
+	fn draw_top(&mut self, ui: &Ui, rect: Rect, setter: &ParamSetter) {
+		let colors = theme::colors(ui);
 		bar(ui, rect, rect.bottom());
 		let middle = rect.center().y;
 		// the wordmark, a pulse of the glottis before it
 		let pulse = [(0, 14), (3, 14), (5, 7), (8, 21), (11, 3), (14, 25), (17, 11), (19, 14), (24, 14)];
 		let points = pulse.map(|(x, y)| pos2(rect.left() + 20.0 + x as f32, middle - 14.0 + y as f32));
-		ui.painter().line(points.to_vec(), Stroke::new(2.0, theme::ACCENT));
+		ui.painter().line(points.to_vec(), Stroke::new(2.0, colors.accent));
 		let name = pos2(rect.left() + 56.0, middle);
-		ui.painter().text(name, Align2::LEFT_CENTER, "GLOTTIS SINGER", theme::bold(20.0), theme::TEXT);
+		ui.painter().text(name, Align2::LEFT_CENTER, "GLOTTIS SINGER", theme::bold(20.0), colors.text);
 
 		let mut right = rect.right() - 20.0;
+		let look = Rect::from_min_size(
+			pos2(right - look::BUTTON_WIDTH, middle - widgets::CONTROL_HEIGHT / 2.0),
+			vec2(look::BUTTON_WIDTH, widgets::CONTROL_HEIGHT),
+		);
+		self.look.button(ui, look);
+		right = look.left() - 24.0;
 		for (name, param, home) in [("OUT", &self.params.volume, 0.0), ("EXPRESSION", &self.params.expression, 100.0)] {
 			let slider = Rect::from_min_size(
 				pos2(right - 130.0, middle - widgets::CONTROL_HEIGHT / 2.0), vec2(130.0, widgets::CONTROL_HEIGHT)
@@ -162,7 +183,7 @@ impl SingerApp {
 			let caption = widgets::caption(ui, pos2(slider.left() - 8.0, middle), Align2::RIGHT_CENTER, name);
 			right = caption.left() - 24.0;
 		}
-		if let Some((text, color)) = self.status() {
+		if let Some((text, color)) = self.status(&colors) {
 			let at = pos2(right, middle);
 			ui.painter().text(at, Align2::RIGHT_CENTER, text, theme::plain(13.0), color);
 		}
@@ -177,13 +198,13 @@ impl SingerApp {
 	}
 
 	// what the person should know about the song
-	fn status(&self) -> Option<(&'static str, egui::Color32)> {
+	fn status(&self, colors: &theme::Colors) -> Option<(&'static str, egui::Color32)> {
 		if self.shared.failed.load(Ordering::Relaxed) {
-			Some(("The song could not be planned", theme::WARNING))
+			Some(("The song could not be planned", colors.warning))
 		} else if self.shared.song.read().unread.is_some() {
-			Some(("Part of this project could not be read", theme::WARNING))
+			Some(("Part of this project could not be read", colors.warning))
 		} else if self.shared.planning.load(Ordering::Relaxed) {
-			Some(("planning...", theme::MUTED))
+			Some(("planning...", colors.muted))
 		} else {
 			None
 		}
@@ -212,8 +233,9 @@ impl SingerApp {
 
 // the bar at the top or bottom, with a line on the side of the body
 fn bar(ui: &Ui, rect: Rect, line: f32) {
-	ui.painter().rect_filled(rect, 0.0, theme::BAR);
-	ui.painter().hline(rect.x_range(), line, Stroke::new(1.0, theme::BORDER));
+	let colors = theme::colors(ui);
+	ui.painter().rect_filled(rect, 0.0, colors.bar);
+	ui.painter().hline(rect.x_range(), line, Stroke::new(1.0, colors.border));
 }
 
 #[cfg(test)]
@@ -227,7 +249,7 @@ mod tests {
 	fn app() -> SingerApp {
 		let params = Arc::new(SingerParams::default());
 		let shared = Arc::new(Shared::new(params.song.clone()));
-		SingerApp::new(params, shared).unwrap()
+		SingerApp::new(params, shared, None).unwrap()
 	}
 
 	#[test]
@@ -286,6 +308,13 @@ mod tests {
 			for _ in 0..3 { screen.frame(vec![], &mut |ui| app.draw(ui, &ParamSetter::new(&*host))); }
 			screen.save(&folder.join(format!("window_{}_{}.ppm", width, ppp)));
 		}
+		let mut screen = Screen::new(1200.0, 750.0, 1.0);
+		let draw: &mut dyn FnMut(&mut Ui) = &mut |ui| app.draw(ui, &ParamSetter::new(&*host));
+		screen.click(pos2(1158.0, 30.0), draw);
+		screen.click(screen.place_of("Light").unwrap(), draw);
+		// the menu fades in
+		for _ in 0..30 { screen.frame(vec![], draw); }
+		screen.save(&folder.join("window_light.ppm"));
 	}
 
 	#[test]
@@ -295,7 +324,7 @@ mod tests {
 		let note = SongNote { start: 0.0, len: 1.0, key: 60, lyric: "la".to_string() };
 		shared.song.write().score.replace(&[], vec![note]);
 		let lyric = || shared.song.read().score.notes()[0].lyric.clone();
-		let mut app = SingerApp::new(params, shared.clone()).unwrap();
+		let mut app = SingerApp::new(params, shared.clone(), None).unwrap();
 		let host = TestHost::new();
 		let mut screen = Screen::new(SIZE.0, SIZE.1, 1.0);
 		let draw: &mut dyn FnMut(&mut Ui) = &mut |ui| app.draw(ui, &ParamSetter::new(&*host));

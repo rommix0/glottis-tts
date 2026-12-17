@@ -25,6 +25,7 @@ pub struct LyricsBar {
 }
 impl LyricsBar {
 	pub fn ui(&mut self, ui: &mut Ui, rect: Rect, roll: &mut Roll, song: &RwLock<SavedSong>) {
+		let colors = theme::colors(ui);
 		let notes = if roll.selected.is_empty() { (0..roll.seen.notes().len()).collect() } else { roll.selected.clone() };
 		if !self.is_typed { self.text = lyrics(roll, &notes); }
 
@@ -35,23 +36,24 @@ impl LyricsBar {
 			1 => "1 word left over: add a note for it".to_string(),
 			n => format!("{} words left over: add notes for them", n),
 		};
-		let color = if self.left > 0 { theme::ACCENT } else { theme::MUTED };
+		let color = if self.left > 0 { colors.accent_text } else { colors.muted };
 		let right = pos2(apply.left() - 16.0, rect.center().y);
 		let hint = ui.painter().text(right, Align2::RIGHT_CENTER, hint, theme::plain(12.0), color);
 
 		let place = Rect::from_min_max(pos2(name.right() + 12.0, rect.top()), pos2(hint.left() - 16.0, rect.bottom()));
 		let is_entered = self.field(ui, place);
 		if widgets::plate(ui, apply, "Apply to notes", false).clicked() || is_entered { self.apply(ui, roll, song, &notes); }
-		ui.painter().rect_filled(apply, 8.0, theme::ACCENT);
-		let ink = theme::ON_ACCENT;
+		ui.painter().rect_filled(apply, 8.0, colors.accent);
+		let ink = colors.on_accent;
 		ui.painter().text(apply.center(), Align2::CENTER_CENTER, "Apply to notes", theme::bold(13.0), ink);
 	}
 
 	// true when enter was pressed in it
 	fn field(&mut self, ui: &mut Ui, place: Rect) -> bool {
+		let colors = theme::colors(ui);
 		// the whole plate takes a click, not just the line of text in it
 		let plate = ui.interact(place, ui.id().with("lyrics plate"), Sense::click());
-		ui.painter().rect_filled(place, 8.0, theme::CONTROL);
+		ui.painter().rect_filled(place, 8.0, colors.control);
 		let line = Rect::from_center_size(place.center(), vec2(place.width() - 24.0, 20.0));
 		let field = TextEdit::singleline(&mut self.text).font(theme::mono(14.0)).frame(Frame::NONE).margin(0.0);
 		let r = ui.put(line, field.vertical_align(Align::Center).min_size(line.size()));
