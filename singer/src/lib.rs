@@ -70,10 +70,15 @@ impl Plugin for GlottisSinger {
 	fn activate(
 		&mut self, _layout: &AudioIOLayout, config: &BufferConfig, _context: &mut impl ActivateContext<Self>
 	) -> bool {
-		// the old planner's thread ends before the new one starts
-		self.playback = None;
-		let planner = Planner::start(self.shared.clone());
-		self.playback = Some(Playback::new(planner, self.shared.clone(), config.sample_rate as f64));
+		let rate = config.sample_rate as f64;
+		match &mut self.playback {
+			// the plan is kept: a DAW may do this right before an export
+			Some(playback) => playback.set_rate(rate),
+			None => {
+				let planner = Planner::start(self.shared.clone());
+				self.playback = Some(Playback::new(planner, self.shared.clone(), rate));
+			}
+		}
 		self.offline = config.process_mode == ProcessMode::Offline;
 		true
 	}

@@ -38,10 +38,13 @@ impl Position {
 	// the beat and tempo to sing at, if there is anything to sing
 	fn place(&self) -> Option<(f64, f64)> {
 		let beats = self.beats.filter(|b| self.playing && b.is_finite())?;
-		let bpm = self.bpm.filter(|b| b.is_finite() && *b > 0.0)?;
-		Some((beats, bpm))
+		Some((beats, self.tempo()?))
 	}
+
+	fn tempo(&self) -> Option<f64> { self.bpm.filter(|b| b.is_finite() && *b > 0.0) }
 }
+
+fn fade_len(rate: f64) -> usize { (FADE_S * rate) as usize + 1 }
 
 // one singing of a plan
 struct Line {
@@ -82,10 +85,18 @@ impl Playback {
 			now: Line::new(rate),
 			old: Line::new(rate),
 			fade: 0,
-			fade_len: (FADE_S * rate) as usize + 1,
+			fade_len: fade_len(rate),
 			voice: VOICES[0],
 			voice_due: 0,
 		}
+	}
+
+	// sing at another sample rate. the plan is the same at any
+	pub fn set_rate(&mut self, rate: f64) {
+		self.now = Line::new(rate);
+		self.old = Line::new(rate);
+		self.fade_len = fade_len(rate);
+		self.reset();
 	}
 
 	// silent until the next block
@@ -126,11 +137,10 @@ impl Playback {
 
 	// start, stop, jump or change plans, if the DAW or the song asks for it
 	fn follow(&mut self, pos: Position) {
+		// while stopped too, so the plan is ready when it starts
+		if let Some(bpm) = pos.tempo() { self.shared.bpm.store(bpm, Ordering::Relaxed); }
 		let place = pos.place();
-		if let Some((_, bpm)) = place {
-			self.shared.bpm.store(bpm, Ordering::Relaxed);
-			if pos.offline { self.wait_for_plan(bpm); }
-		}
+		if let Some((_, bpm)) = place.filter(|_| pos.offline) { self.wait_for_plan(bpm); }
 		if self.fade > 0 { return; }
 		self.hand_back();
 		let is_new = self.old_plan.is_none() && self.take_plan();
@@ -318,6 +328,25 @@ mod tests {
 		}
 		let got = onset(&x, 48000.0);
 		assert!((got - 4.0).abs() < 0.03, "{}", got);
+	}
+
+	#[test]
+	fn the_tempo_is_learned_while_stopped() {
+		let (mut p, shared) = playback(&SONG, 48000.0);
+		let stopped = Position { playing: false, beats: Some(0.0), bpm: Some(90.0), offline: false };
+		p.render(stopped, &mut [0.0; 64], |_| VOICES[0]);
+		assert_eq!(shared.bpm.load(Ordering::Relaxed), 90.0);
+	}
+
+	#[test]
+	fn a_new_rate_keeps_the_plan() {
+		let (mut p, _) = playback(&SONG, 48000.0);
+		play(&mut p, 48000.0, 0, 48000, &[512]);
+		p.set_rate(96000.0);
+		// a live block, which doesn't wait for a plan
+		let mut out = [0.0; 8192];
+		p.render(Position { offline: false, ..at(96000, 96000.0) }, &mut out, |_| VOICES[0]);
+		assert!(loudest(&out) > 0.05);
 	}
 
 	#[test]
