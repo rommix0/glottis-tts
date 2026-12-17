@@ -98,7 +98,7 @@ impl Singer {
 		let mut steps = Vec::new();
 		let mut add = |load: Load, timer: &mut _synth::engine| {
 			load.start(timer);
-			if load.ms > 0 { melody.segs.push((load.seg, load.start, load.ms as f32)); }
+			if load.ms > 0 { melody.segs.push((load.seg, load.start, load.ms as f32, load.phone)); }
 			steps.push(Step::new(load));
 		};
 		while let Some(load) = passage.next(&mut stream, &mut timer) { add(load, &mut timer); }

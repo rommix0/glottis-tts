@@ -24,8 +24,14 @@ pitch, in layers on the notes:
 	+ vibrato that sets in a while into a note and fades before it ends
 
 the glides, scoops and vibrato are fitted to each note by Singer::expression,
-0 for the same on every note. it also gives the voice its effort, louder and
-brighter together:
+0 for the same on every note. it also keeps the pitch moving:
+
+	+ a note is sung into from a little below, a repeated one most of all
+	+ it drifts all the time, slowly and quickly, so no note is a straight line
+	+ it dips through voiced consonants
+	+ the vibrato's cycles are uneven in length and depth
+
+and it gives the voice its effort, louder and brighter together:
 
 	+ a phrase, up to a rest or a long syllable, builds and relaxes
 	+ a long syllable swells, a short one is firm at first and eases off
@@ -51,7 +57,7 @@ use crate::{_synth, _vtm::m_sr};
 use crate::_vtm::Voice;
 use crate::_dread::dictreader;
 use crate::_utils::cbuf;
-use crate::_utt::{Utterance, Seg, Syl, Word, Phrase, Boundary, Kind, is_vowel};
+use crate::_utt::{Utterance, Seg, Syl, Word, Phrase, Boundary, Kind, is_obstruent, is_voiced, is_vowel};
 use crate::_dur::{phone_dur, RELEASE_MS};
 use crate::_f0::{self, REF_HZ};
 use crate::_phone::*;
@@ -106,6 +112,10 @@ const WANDER_DRAW:  u32 = 4;
 const EFFORT_DRAW:  u32 = 5;
 const LAG_DRAW:     u32 = 6;
 const SCOOP_DRAW:   u32 = 7;
+const APPROACH_DRAW: u32 = 8;
+const DRIFT_DRAW:   u32 = 9;			// and one more for each of DRIFTS
+const VIBRATO_TIME_DRAW:  u32 = 20;
+const VIBRATO_DEPTH_DRAW: u32 = 21;
 // expression, at expression 1: where a constant above has a partner here, it gives way to it
 const PHRASE_MIN_MS:    f64 = 2500.0;		// without a rest, a phrase this long ends after ...
 const PHRASE_LAST:      f64 = 1.5;			// ... a syllable this many times as long as its others
@@ -122,21 +132,40 @@ const EFFORT_EASE_MS:   f32 = 80.0;			// from one note's effort to the next's
 const SWELL_EFFORT:     f32 = 0.45;			// a syllable's swell ...
 const SWELL_FROM:       f32 = -0.28;		// ... from this, and back to it
 const ATTACK_MS:        f32 = 60.0;			// a short syllable is strongest this soon
-const SHORT_MS:         f32 = 500.0;		// up to this a note is short: no vibrato, and it eases off from the start
-const LONG_MS:          f32 = 1200.0;		// from this on it swells slowly, with the full vibrato
-const LONG_VIBRATO_ST:  f32 = 0.5;
-const LONG_DELAY_SHARE: f32 = 0.35;			// of the note before its vibrato, within these limits
-const LONG_DELAY_MS: (f32, f32) = (250.0, 600.0);
-const LONG_RISE_MS:     f32 = 700.0;
+const SHORT_MS:         f32 = 500.0;		// up to this a syllable is short and eases off from the start
+const LONG_MS:          f32 = 1200.0;		// from this on it swells slowly
+const VIBRATO_FROM_MS:  f32 = 350.0;		// up to this a note has no vibrato ...
+const VIBRATO_FULL_MS:  f32 = 1100.0;		// ... and from this on all of it
+const LONG_VIBRATO_ST:  f32 = 0.55;
+const LONG_DELAY_SHARE: f32 = 0.25;			// of the note before its vibrato, within these limits
+const LONG_DELAY_MS: (f32, f32) = (180.0, 450.0);
+const LONG_RISE_MS:     f32 = 600.0;
 const VIBRATO_EFFORT:   f32 = 0.6;			// for each semitone of vibrato
+const VIBRATO_UNEVEN_MS: f32 = 280.0;		// the vibrato's cycles change this often ...
+const VIBRATO_UNEVEN:   f32 = 0.13;			// ... coming up to this share of a cycle early or late ...
+const VIBRATO_UNEVEN_DEPTH: f32 = 0.35;		// ... and up to this share deeper or shallower
+// the pitch drifts this far (semitones) in a new direction this often (ms)
+const DRIFTS: [(f32, f32); 3] = [(0.24, 620.0), (0.12, 210.0), (0.04, 70.0)];
+const APPROACH_ST:      f32 = 0.3;			// a note is sung into from this far below ...
+const APPROACH_REPEAT_ST: f32 = 0.4;		// ... or this far, on the pitch of the one before ...
+const APPROACH_FALL_ST: f32 = 0.15;			// ... or this far, from a higher one
+const APPROACH_HOLD:    f32 = 0.5;			// ... times this inside a syllable
+const APPROACH_DOWN_MS: f32 = 90.0;			// it sinks over this long before the note ...
+const APPROACH_UP_MS:   f32 = 170.0;		// ... and rises over this long after its start ...
+const APPROACH_SHARE:   f32 = 0.4;			// ... each within this share of the note it is in
+const HUMAN_APPROACH:   f32 = 0.6;			// up to this share deeper or shallower
+const CONSONANT_DIP_ST: f32 = 0.45;			// through a voiced stop or fricative, deepest at its end
+const SOFT_DIP_ST:      f32 = 0.2;			// through a nasal, liquid or glide
+const CONSONANT_DIP_UP_MS: f32 = 90.0;
 const STEP_ST:          f32 = 2.0;			// a glide this far or less is light ...
 const LEAP_ST:          f32 = 7.0;			// ... and this far or more heavy
-const STEP_GLIDE:       f32 = 0.75;			// how many times as long they take
-const LEAP_GLIDE:       f32 = 1.6;
-const LAG_MS:           f32 = 40.0;			// a glide ends up to this far into its note, the later the heavier ...
-const LAG_MAX_SHARE:    f32 = 0.1;			// ... within this share of the note
-const LAG_OF_LEAP:      f32 = 0.3;
-const HUMAN_LAG:        f32 = 0.7;
+const STEP_GLIDE:       f32 = 1.4;			// how many times as long they take
+const LEAP_GLIDE:       f32 = 1.8;
+const LAG_MS:           f32 = 60.0;			// a glide ends up to this far into its note, the later the heavier ...
+const LAG_MAX_SHARE:    f32 = 0.15;			// ... within this share of the note
+const LAG_OF_STEP:      f32 = 0.3;
+const LAG_OF_LEAP:      f32 = 0.6;
+const HUMAN_LAG:        f32 = 0.4;
 const HUMAN_SCOOP:      f32 = 0.6;			// a scoop is up to this share deeper and longer, or less
 const MIN_HZ:           f32 = 40.0;
 const MAX_HZ:           f32 = 1600.0;
@@ -244,6 +273,7 @@ struct Shape {
 	glide:    f32,			// the glide into it takes this many times as long ...
 	lag:      f32,			// ... and ends this many ms after its start
 	scoop:    f32,			// how many times as deep and long a scoop is
+	approach: f32,			// how far below it is sung into, after another note
 }
 
 // a syllable, or a rest, over one or more tones
@@ -409,6 +439,13 @@ impl Glide {
 	fn way(&self, left: f32) -> f32 { ease(1.0 - (left + self.lag) / self.ms.max(1.0)) }
 }
 
+// how far below its key the pitch is, age ms into a note sung after another; below 0 is before its start
+fn approach(from: &Tone, to: &Tone, age: f32) -> f32 {
+	let down = APPROACH_DOWN_MS.min(APPROACH_SHARE * from.ms()).max(1.0);
+	let up = APPROACH_UP_MS.min(APPROACH_SHARE * to.ms()).max(1.0);
+	to.shape.approach * if age < 0.0 { ease(1.0 + age / down) } else { 1.0 - ease(age / up) }
+}
+
 // a phrase builds to its peak and relaxes
 fn phrase_effort(t: f64, (start, end): (f64, f64)) -> f32 {
 	let x = ((t - start) / (end - start).max(1.0)).clamp(0.0, 1.0);
@@ -440,6 +477,14 @@ fn noise(seed: u32, kind: u32, i: u64) -> f32 {
 	x = x.wrapping_mul(0xBF58_476D_1CE4_E5B9);
 	x ^= x >> 32;
 	(x >> 40) as f32 / (1u64 << 23) as f32 - 1.0
+}
+
+// a random line through -1..1: a new height every so many ms, eased between
+fn smooth_noise(seed: u32, kind: u32, t: f64, every_ms: f32) -> f32 {
+	let x = t.max(0.0) / every_ms as f64;
+	let k = x as u64;
+	let (a, b) = (noise(seed, kind, k), noise(seed, kind, k + 1));
+	a + (b - a) * ease((x - k as f64) as f32)
 }
 
 // each sung note's detuning and vibrato, drawn by where it falls in the song
@@ -477,12 +522,20 @@ fn shape(tones: &mut [Tone], spans: &[Span], humanize: f32, seed: u32) {
 			let leap = ((interval.abs() - STEP_ST) / (LEAP_ST - STEP_ST)).clamp(0.0, 1.0);
 			let at = libm::round(tones[k].start) as u64;
 			let chance = |draw: u32| humanize * noise(seed, draw, at);
+			// detuned, a repeated note is a little off the one before
+			let mut approach = match libm::roundf(interval) {
+				x if x > 0.0 => APPROACH_ST,
+				x if x < 0.0 => APPROACH_FALL_ST,
+				_ => APPROACH_REPEAT_ST,
+			};
+			if k > span.tones.start { approach *= APPROACH_HOLD; }
 			tones[k].shape = Shape {
 				effort: effort + CHANCE_EFFORT * chance(EFFORT_DRAW),
 				syllable,
 				glide: lerp(STEP_GLIDE, LEAP_GLIDE, leap),
-				lag: LAG_MS * (LAG_OF_LEAP * leap + HUMAN_LAG * chance(LAG_DRAW)).max(0.0),
+				lag: LAG_MS * (lerp(LAG_OF_STEP, LAG_OF_LEAP, leap) + HUMAN_LAG * chance(LAG_DRAW)).max(0.0),
 				scoop: 1.0 + HUMAN_SCOOP * chance(SCOOP_DRAW),
+				approach: approach * (1.0 + HUMAN_APPROACH * chance(APPROACH_DRAW)).max(0.0),
 				..Shape::default()
 			};
 		}
@@ -588,7 +641,7 @@ fn end_phrase(utt: &mut Utterance, phrase_start: &mut usize, end: Boundary) {
 // the notes and the segments played, on the song clock
 pub(crate) struct Melody {
 	tones: Vec<Tone>,
-	pub(crate) segs: Vec<(usize, f64, f32)>,	// (stream index, start ms, ms) of every phone played
+	pub(crate) segs: Vec<(usize, f64, f32, u8)>,	// (stream index, start ms, ms, phone) of every phone played
 	wander_st: f32,						// how far the pitch wanders (0: not at all)
 	seed:      u32,
 }
@@ -598,7 +651,7 @@ impl Melody {
 	pub(crate) fn sound_at(&self, seg: usize, frac: f32, v: &Voice, expression: f32) -> (f32, f32) {
 		let k = self.segs.partition_point(|s| s.0 < seg);
 		let t = match self.segs.get(k) {
-			Some(&(s, start, ms)) if s == seg => start + (frac * ms) as f64,
+			Some(&(s, start, ms, _)) if s == seg => start + (frac * ms) as f64,
 			_ => return (REF_HZ, 0.0),
 		};
 		let hz = match self.key_at(t, expression) {
@@ -633,6 +686,7 @@ impl Melody {
 				let glide = Glide::new(p, tone, expression);
 				key -= interval * (1.0 - glide.way(-age));
 				key += bend(interval) * bump((age - glide.lag) / OVERSHOOT_MS);
+				key -= expression * approach(p, tone, age);
 			},
 			None => {
 				let scoop = lerp(1.0, tone.shape.scoop, expression).max(0.1);
@@ -647,10 +701,41 @@ impl Melody {
 				let glide = Glide::new(tone, n, expression);
 				key += interval * glide.way(left);
 				key -= bend(interval) * bump((left + glide.lag - glide.ms) / PREP_MS);
+				key -= expression * approach(tone, n, -left);
 			},
 			None => key -= fall(left, tone.ms()),
 		}
+		key += expression * (self.drift(t) - self.consonant_dip(t));
 		Some(key + self.vibrato(k, t, expression))
+	}
+
+	// the voice never holds quite still
+	fn drift(&self, t: f64) -> f32 {
+		let mut st = 0.0;
+		for (i, (depth, every_ms)) in DRIFTS.into_iter().enumerate() {
+			st += depth * smooth_noise(self.seed, DRIFT_DRAW + i as u32, t, every_ms);
+		}
+		st
+	}
+
+	// how far the consonants around t pull the pitch down
+	fn consonant_dip(&self, t: f64) -> f32 {
+		let mut deepest = 0.0f32;
+		let first_after = self.segs.partition_point(|s| s.1 <= t);
+		for &(_, start, ms, phone) in self.segs[..first_after].iter().rev() {
+			let past = (t - start) as f32 - ms;
+			if past > CONSONANT_DIP_UP_MS { break; }
+			let depth = if !is_voiced(phone) || is_vowel(phone) {
+				0.0
+			} else if is_obstruent(phone) {
+				CONSONANT_DIP_ST
+			} else {
+				SOFT_DIP_ST
+			};
+			let down = ease((t - start) as f32 / ms.max(1.0));
+			deepest = deepest.max(depth * down * (1.0 - ease(past / CONSONANT_DIP_UP_MS)));
+		}
+		deepest
 	}
 
 	fn sung_before(&self, k: usize) -> Option<&Tone> {
@@ -665,7 +750,7 @@ impl Melody {
 			let glide = Glide::new(tone, n, expression);
 			glide.ms - glide.lag
 		});
-		let long = ease((tone.ms() - SHORT_MS) / (LONG_MS - SHORT_MS));
+		let long = ease((tone.ms() - VIBRATO_FROM_MS) / (VIBRATO_FULL_MS - VIBRATO_FROM_MS));
 		let long_delay = (LONG_DELAY_SHARE * tone.ms()).clamp(LONG_DELAY_MS.0, LONG_DELAY_MS.1);
 		let depth = lerp(VIBRATO_ST, LONG_VIBRATO_ST * long, expression).max(0.0);
 		let delay = lerp(VIBRATO_DELAY_MS, long_delay, expression);
@@ -676,7 +761,10 @@ impl Melody {
 		if age <= 0.0 || left <= 0.0 { return 0.0; }
 		let shape = (age / rise).min(1.0) * (left / VIBRATO_FADE_MS).min(1.0);
 		let hz = VIBRATO_HZ * (1.0 + tone.vib / 3.0);
-		depth * (1.0 + tone.vib) * shape * libm::sinf(2.0 * PI * hz * age / 1000.0)
+		let uneven = |draw: u32| expression * smooth_noise(self.seed, draw, t, VIBRATO_UNEVEN_MS);
+		let phase = 2.0 * PI * hz * age / 1000.0 + 2.0 * PI * VIBRATO_UNEVEN * uneven(VIBRATO_TIME_DRAW);
+		let depth = depth * (1.0 + tone.vib) * (1.0 + VIBRATO_UNEVEN_DEPTH * uneven(VIBRATO_DEPTH_DRAW));
+		depth * shape * libm::sinf(phase)
 	}
 
 	// how hard the voice is pressed at t, 0 in the middle
@@ -689,13 +777,10 @@ impl Melody {
 		expression * (phrase_effort(t, tone.shape.phrase) + syllable_effort(t, tone.shape.syllable) + own + vibrato)
 	}
 
-	// the slow wander at t: a new random height every HUMAN_WANDER_MS, eased between
+	// the slow wander at t
 	fn wander(&self, t: f64) -> f32 {
 		if self.wander_st == 0.0 { return 0.0; }
-		let x = t.max(0.0) / HUMAN_WANDER_MS as f64;
-		let k = x as u64;
-		let (a, b) = (noise(self.seed, WANDER_DRAW, k), noise(self.seed, WANDER_DRAW, k + 1));
-		self.wander_st * (a + (b - a) * ease((x - k as f64) as f32))
+		self.wander_st * smooth_noise(self.seed, WANDER_DRAW, t, HUMAN_WANDER_MS)
 	}
 
 	// drop what is older than the previous passage: the synth is never more than a phone or two behind
@@ -935,7 +1020,7 @@ impl Singer {
 
 	async fn play<O: SpeechSink>(&mut self, out: &mut O, load: Load) -> Result<(), O::Error> {
 		if load.ms > 0 {
-			self.melody.segs.push((load.seg, load.start, load.ms as f32));
+			self.melody.segs.push((load.seg, load.start, load.ms as f32, load.phone));
 			if self.trace {
 				out.trace(&format!(
 					"TRACE {} {} seg={} dur={} at={:.0}", load.phone, load.stressed as u8, load.seg, load.ms, load.start
@@ -1144,9 +1229,9 @@ mod tests {
 	fn expressive_vibrato_is_for_long_notes() {
 		let depth = |ms: f32, x: f32| {
 			let m = melody_of(&[note(60, ms, "la")]);
-			range(300.0 + 0.5 * ms as f64, 300.0 + ms as f64 - 200.0, |t| m.key_at(t, x).unwrap())
+			range(300.0 + 0.5 * ms as f64, 300.0 + ms as f64 - 200.0, |t| m.vibrato(1, t, x))
 		};
-		assert!(depth(900.0, 0.0) > 0.3 && depth(500.0, 1.0) < 0.02);
+		assert!(depth(900.0, 0.0) > 0.3 && depth(350.0, 1.0) < 0.02);
 		assert!(depth(2500.0, 1.0) > depth(2500.0, 0.0) + 0.2, "{} {}", depth(2500.0, 1.0), depth(2500.0, 0.0));
 	}
 
@@ -1163,15 +1248,55 @@ mod tests {
 
 	#[test]
 	fn a_leap_glides_longer_than_a_step() {
-		// ms of the glide from a tenth to nine tenths of the way
 		let glide = |to: u8, x: f32| {
 			let m = melody_of(&[note(60, 1000.0, "la"), note(to, 450.0, "la")]);
-			let way = |t: f64| (m.key_at(t, x).unwrap() - 60.0) / (to as f32 - 60.0);
-			let at = |share: f32| (1100..1500).find(|&t| way(t as f64) > share).unwrap();
-			at(0.9) - at(0.1)
+			Glide::new(&m.tones[1], &m.tones[2], x).ms
 		};
-		assert!(glide(62, 1.0) < glide(62, 0.0), "{} {}", glide(62, 1.0), glide(62, 0.0));
-		assert!(glide(69, 1.0) > glide(69, 0.0) + 20, "{} {}", glide(69, 1.0), glide(69, 0.0));
+		assert!(glide(62, 1.0) > glide(62, 0.0), "{} {}", glide(62, 1.0), glide(62, 0.0));
+		assert!(glide(69, 1.0) > glide(62, 1.0) + 50.0, "{} {}", glide(69, 1.0), glide(62, 1.0));
+	}
+
+	// the pitch of the note at 300 ms against its key, at t ms into it
+	fn off_key(m: &Melody, t: f64, x: f32) -> f32 { m.key_at(300.0 + t, x).unwrap() - m.tones[1].key }
+
+	#[test]
+	fn a_held_note_is_never_still_and_never_out_of_tune() {
+		let m = melody_of(&[note(60, 3000.0, "la")]);
+		for start in (400..2600).step_by(200) {
+			let moves = range(start as f64, start as f64 + 200.0, |t| off_key(&m, t, 1.0));
+			assert!(moves > 0.02, "{} st from {}", moves, start);
+		}
+		let mean = (500..2500).map(|t| off_key(&m, t as f64, 1.0)).sum::<f32>() / 2000.0;
+		assert!(mean.abs() < 0.1, "{}", mean);
+	}
+
+	#[test]
+	fn a_repeated_note_is_sung_into_from_below() {
+		let m = melody_of(&[note(60, 500.0, "la"), note(60, 500.0, "dog")]);
+		let lowest = |x: f32| (400..600).map(|t| off_key(&m, t as f64, x)).fold(f32::MAX, f32::min);
+		assert!(lowest(0.0) > -0.02 && lowest(1.0) < -0.3, "{} {}", lowest(0.0), lowest(1.0));
+	}
+
+	#[test]
+	fn a_voiced_consonant_lowers_the_pitch() {
+		let mut m = melody_of(&[note(60, 1000.0, "la")]);
+		m.segs = vec![(0, 300.0, 400.0, AA), (1, 700.0, 80.0, Z), (2, 780.0, 500.0, AA)];
+		let dip = |t: f64| m.consonant_dip(t);
+		assert_eq!((dip(650.0), dip(1000.0)), (0.0, 0.0));
+		assert!((dip(780.0) - CONSONANT_DIP_ST).abs() < 0.05 && dip(820.0) > 0.0 && dip(820.0) < dip(780.0));
+	}
+
+	#[test]
+	fn vibrato_is_uneven() {
+		// the time between its upward crossings, over a long note
+		let m = melody_of(&[note(60, 5000.0, "la")]);
+		let mut crossings = Vec::new();
+		for t in 1800..5000 {
+			if m.vibrato(1, t as f64, 1.0) < 0.0 && m.vibrato(1, t as f64 + 1.0, 1.0) >= 0.0 { crossings.push(t); }
+		}
+		let cycles: Vec<i32> = crossings.windows(2).map(|w| w[1] - w[0]).collect();
+		let (shortest, longest) = (*cycles.iter().min().unwrap(), *cycles.iter().max().unwrap());
+		assert!(longest - shortest > 8 && shortest > 130 && longest < 240, "{:?}", cycles);
 	}
 
 	#[test]
