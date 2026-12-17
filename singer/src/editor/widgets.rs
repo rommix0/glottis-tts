@@ -37,24 +37,28 @@ fn adjust(ui: &Ui, r: &Response, setter: &ParamSetter, param: &FloatParam, home:
 		Travel::Along(rail) if !is_fine => r.interact_pointer_pos().map(|p| (p.x - rail.min) / rail.span()),
 		_ => None,
 	};
-	let set = |value: f32| {
-		let value = value.clamp(0.0, 1.0);
-		if value != now { setter.set_parameter_normalized(param, value); }
-	};
 	let set_once = |value: f32| {
+		let value = value.clamp(0.0, 1.0);
 		setter.begin_set_parameter(param);
-		set(value);
+		if value != now { setter.set_parameter_normalized(param, value); }
 		setter.end_set_parameter(param);
 	};
 	if r.double_clicked() { return set_once(param.preview_normalized(home)); }
 	if r.clicked() { return at_pointer.map_or((), set_once); }
-	if r.drag_started() { setter.begin_set_parameter(param); }
+	if r.drag_started() {
+		setter.begin_set_parameter(param);
+		ui.data_mut(|d| d.insert_temp(r.id, now));
+	}
 	if r.dragged() {
+		// the parameter can be a few frames late: the DAW hands it the new value with its next block
+		let last = ui.data(|d| d.get_temp(r.id)).unwrap_or(now);
 		let moved = match &travel {
 			Travel::Along(rail) => r.drag_delta().x / rail.span(),
 			Travel::UpDown => -r.drag_delta().y / KNOB_TRAVEL,
 		};
-		set(at_pointer.unwrap_or(now + moved * speed));
+		let value = at_pointer.unwrap_or(last + moved * speed).clamp(0.0, 1.0);
+		if value != last { setter.set_parameter_normalized(param, value); }
+		ui.data_mut(|d| d.insert_temp(r.id, value));
 	}
 	if r.drag_stopped() { setter.end_set_parameter(param); }
 	let wheel = if r.hovered() && !r.dragged() { wheel_steps(ui) } else { 0.0 };
@@ -212,6 +216,17 @@ mod tests {
 		Screen::new(300.0, 200.0, 1.0).drag(pos2(100.0, 90.0), pos2(100.0, 50.0), &mut draw);
 		// 40 of 200 points is a fifth of the range
 		assert!((params.tilt.value() - 125.0).abs() < 10.0, "{}", params.tilt.value());
+	}
+
+	#[test]
+	fn a_knob_keeps_up_when_the_host_is_late() {
+		let params = SingerParams::default();
+		let host = TestHost::new();
+		host.is_late.store(true, std::sync::atomic::Ordering::Relaxed);
+		let mut draw = |ui: &mut Ui| knob(ui, RECT, &ParamSetter::new(&*host), &params.tilt, 75.0);
+		Screen::new(300.0, 200.0, 1.0).drag(pos2(100.0, 90.0), pos2(100.0, 50.0), &mut draw);
+		let moved = *host.asked.lock().unwrap() - params.tilt.unmodulated_normalized_value();
+		assert!((moved - 0.2).abs() < 0.04, "{}", moved);
 	}
 
 	#[test]
