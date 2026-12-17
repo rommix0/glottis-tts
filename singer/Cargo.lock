@@ -140,8 +140,6 @@ dependencies = [
 [[package]]
 name = "baseview"
 version = "0.3.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "398beed857a4f7300a2b0c35d968768a5bfdb3264c12c166d478f9d728c6db5c"
 dependencies = [
  "block2 0.6.2",
  "bytemuck",
@@ -506,8 +504,6 @@ dependencies = [
 [[package]]
 name = "egui-baseview"
 version = "0.7.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f197eade3efd9bfe76b9cbf8357beb6a48e0a2ac262901b0f52c736e2710fdaf"
 dependencies = [
  "baseview",
  "copypasta",
@@ -1076,8 +1072,6 @@ dependencies = [
 [[package]]
 name = "nice-plug"
 version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f47be74bed3e8aa17bb055d4ff89af1fb016aa0d2756cd9b6c029a3743676a5"
 dependencies = [
  "anyhow",
  "anymap3",

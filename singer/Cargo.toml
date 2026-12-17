@@ -31,6 +31,11 @@ clipboard-win = { path = "vendor/clipboard-win" }
 foldhash = { path = "vendor/foldhash" }
 unicode-ident = { path = "vendor/unicode-ident" }
 
+# copies, to fix bugs in. the places say CHANGED
+baseview = { path = "vendor/baseview" }
+egui-baseview = { path = "vendor/egui-baseview" }
+nice-plug = { path = "vendor/nice-plug" }
+
 [profile.release]
 lto = true
 
