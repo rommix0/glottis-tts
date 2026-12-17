@@ -6,8 +6,9 @@ each segment's duration is
 
 	dur = (min + (inherent - min) * product_of_rule_factors / TEMPO) / rate
 
-the rules stretch only the part above the minimum; the speaking rate scales the whole segment,
-so rate 2 is twice as fast.
+the rules stretch only the part above the minimum; a rate below 1 stretches the whole segment.
+a rate above 1 leaves the lengths as they are: the synthesizer plays them faster (clock_speed), so a
+segment's transitions and bursts still fit inside it.
 
 */
 use crate::_utt::{Utterance, Boundary, is_vowel, is_voiced, is_obstruent, is_stop};
@@ -19,7 +20,7 @@ pub struct PhoneDur { pub inherent: f32, pub min: f32 }
 
 const TEMPO: f32 = 1.165;					// the pace at rate 1
 pub const MIN_RATE: f32 = 0.5;				// the speaking rate's range
-pub const MAX_RATE: f32 = 2.0;
+pub const MAX_RATE: f32 = 4.0;
 pub const START_PAUSE_MS: f32 = 50.0;		// silence before the first phone of the input
 pub const RELEASE_MS:     f32 = 80.0;		// phrase-end release phone (AXP/IXP)
 const COMMA_PAUSE_MS:     f32 = 160.0;
@@ -105,13 +106,17 @@ pub fn pause_after(end: Boundary, rate: f32) -> f32 {
 		Boundary::Minor => MINOR_PAUSE_MS,
 		_ => SENTENCE_PAUSE_MS
 	};
-	ms / (TEMPO * speed(rate))
+	ms / (TEMPO * planned_rate(rate))
 }
 
 // the speaking rate clamped to MIN_RATE..MAX_RATE (NaN means the normal rate)
 fn speed(rate: f32) -> f32 { if rate.is_nan() { 1.0 } else { rate.clamp(MIN_RATE, MAX_RATE) } }
 
-// each segment's length, at its word's rate
+// the part of the rate the lengths here take on, and the part the synthesizer's clock does
+fn planned_rate(rate: f32) -> f32 { speed(rate).min(1.0) }
+pub fn clock_speed(rate: f32) -> f32 { speed(rate).max(1.0) }
+
+// each segment's length before the clock's speed, at its word's rate
 pub fn assign(utt: &mut Utterance) {
 	let mut accented = vec![false; utt.segs.len()];
 	for k in 0..utt.phrases.len() {
@@ -121,7 +126,7 @@ pub fn assign(utt: &mut Utterance) {
 		let (factor, rules) = rule_factor(utt, i, accented[i]);
 		let pd = phone_dur(utt.segs[i].phone);
 		let rate = utt.words[utt.segs[i].word].rate;
-		utt.segs[i].dur_ms = (pd.min + (pd.inherent - pd.min) * factor / TEMPO) / speed(rate);
+		utt.segs[i].dur_ms = (pd.min + (pd.inherent - pd.min) * factor / TEMPO) / planned_rate(rate);
 		utt.segs[i].rules = rules;
 	}
 }
@@ -216,7 +221,7 @@ mod tests {
 	}
 
 	#[test]
-	fn rate_divides_every_segment_and_pause() {
+	fn plan_and_clock_together_divide_every_length_by_the_rate() {
 		// k 'ae t  s 'ae t .
 		let toks = [CW, 56, 16, 76, CW, 72, 16, 76, PERIOD];
 		for rate in [MIN_RATE, 1.5, MAX_RATE] {
@@ -226,10 +231,11 @@ mod tests {
 			for w in &mut b.words { w.rate = rate; }
 			assign(&mut b);
 			for i in 0..a.segs.len() {
-				assert!((b.segs[i].dur_ms * rate - a.segs[i].dur_ms).abs() < 0.01,
+				assert!((b.segs[i].dur_ms / clock_speed(rate) * rate - a.segs[i].dur_ms).abs() < 0.01,
 					"{}: {} ms at rate {}, {} at 1", i, b.segs[i].dur_ms, rate, a.segs[i].dur_ms);
 			}
-			assert!((pause_after(Boundary::Comma, rate) * rate - pause_after(Boundary::Comma, 1.0)).abs() < 0.01);
+			let pause = pause_after(Boundary::Comma, rate) / clock_speed(rate);
+			assert!((pause * rate - pause_after(Boundary::Comma, 1.0)).abs() < 0.01);
 		}
 	}
 
@@ -331,6 +337,6 @@ mod tests {
 	#[test]
 	fn pause_values() {
 		assert_eq!(pause_after(Boundary::Comma, 1.0), 160.0 / TEMPO);
-		assert_eq!(pause_after(Boundary::Period, 2.0), 450.0 / (2.0 * TEMPO));
+		assert_eq!(pause_after(Boundary::Period, 0.5), 450.0 / (0.5 * TEMPO));
 	}
 }

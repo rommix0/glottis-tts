@@ -68,7 +68,7 @@ Speaker gives the settings that synthesize leaves at their defaults:
     use glottis::{Speaker, VOICES};
 
     let mut sp = Speaker::new();
-    sp.rate = 1.2;                          // 0.5 (slow) to 2.0 (fast)
+    sp.rate = 1.2;                          // 0.5 (slow) to 4.0 (fast)
     sp.set_voice(VOICES[2]);
     let Ok(()) = block_on(sp.synthesize("Hello again.", &mut out));
 
@@ -111,7 +111,7 @@ words, timing and vowels.
     Speaker too):
 
       [[pause 300]]           silence in ms; inside a sentence a phrase break
-      [[rate 1.5]]            speaking rate, 0.5 to 2, from the next word on
+      [[rate 1.5]]            speaking rate, 0.5 to 4, from the next word on
       [[voice 2]]             voice 0 to 7, from the next word on
       [[mark 5]]              tells a SpeechSink when the next word starts
       [[f1 110]] to [[f4 90]] a formant (f4: F4 and up) at this percent of
@@ -274,7 +274,7 @@ Options:
     --wav FILE        save the speech to a WAV file instead of playing it
     --voice N         voice 0 to 7
     --whisper         whisper instead of voicing (also with --sing)
-    --rate R          speaking rate, 0.5 to 2.0 (default 1.0)
+    --rate R          speaking rate, 0.5 to 4.0 (default 1.0)
     --16bit           with --wav, 16-bit samples instead of 32-bit float
     --text            print the normalized text instead of speaking
     --trace           print each word's and segment's plan

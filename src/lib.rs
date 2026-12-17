@@ -169,9 +169,12 @@ pub fn phone_token(p: u8) -> Option<u8> {
 	stressed_token(p, 1)
 }
 
-// a [[pause]]'s length, or a comma's for a pause given none
+// a [[pause]]'s length before the clock's speed, or a comma's for a pause given none
 fn given_pause(ms: Option<f32>, rate: f32) -> f32 {
-	ms.unwrap_or_else(|| _dur::pause_after(Boundary::Comma, rate))
+	match ms {
+		Some(ms) => ms * _dur::clock_speed(rate),
+		None => _dur::pause_after(Boundary::Comma, rate),
+	}
 }
 
 // a MIDI key as the contour's pitch input (semitones from REF_HZ), for the voice's pitch scaling to land on it
@@ -244,7 +247,7 @@ pub fn normalize(text: &str) -> String {
 /// lead-in silence, the segment numbers keep counting, and the voice carries on where it left off. Use a new
 /// `Speaker` to start fresh.
 pub struct Speaker {
-	/// Speaking rate: 1 is normal, 2 twice as fast, 0.5 half as fast; outside 0.5 to 2 it is clamped. An inline
+	/// Speaking rate: 1 is normal, 2 twice as fast, 0.5 half as fast; outside 0.5 to 4 it is clamped. An inline
 	/// `[[rate 1.5]]` changes it from its word on.
 	pub rate:  f32,
 	/// Send each word's and segment's plan to [`SpeechSink::trace`].
@@ -369,6 +372,8 @@ impl Speaker {
 			Self::trace_words(&utt, out);
 		}
 
+		let first_rate = utt.words.first().map_or(self.rate, |w| w.rate);
+		self.synth.set_speed(_dur::clock_speed(first_rate));
 		if !self.started {
 			self.started = true;
 			let seg = self.take_seg();
@@ -376,7 +381,7 @@ impl Speaker {
 		}
 		for (_, c) in marks.iter().filter(|m| m.0 == 0) {
 			if let Command::Pause(ms) = c {
-				self.play_pause(given_pause(*ms, self.rate), out).await?;
+				self.play_pause(*ms, first_rate, out).await?;
 			}
 		}
 
@@ -391,6 +396,7 @@ impl Speaker {
 				let word_start = utt.words[s.word].segs.start == i;
 				if word_start {
 					self.change_voice(s.word, marks);
+					self.synth.set_speed(_dur::clock_speed(utt.words[s.word].rate));
 				}
 				if self.trace {
 					self.trace_seg(s, stream[i], out);
@@ -443,7 +449,7 @@ impl Speaker {
 					let given: Vec<usize> = utt.words[*at].segs.clone().filter(|&i| !utt.segs[i].glide).collect();
 					for (i, p) in given.into_iter().zip(phones) {
 						if let Some(ms) = p.ms {
-							utt.segs[i].dur_ms = ms;
+							utt.segs[i].dur_ms = ms * _dur::clock_speed(utt.words[*at].rate);
 							utt.segs[i].rules = vec!["given"];
 						}
 						utt.segs[i].note = p.key.map(|k| note_st(k, &voice));
@@ -489,10 +495,12 @@ impl Speaker {
 		}
 	}
 
-	async fn play_pause<O: SpeechSink>(&mut self, ms: f32, out: &mut O) -> Result<(), O::Error> {
+	async fn play_pause<O: SpeechSink>(&mut self, ms: Option<f32>, rate: f32, out: &mut O) -> Result<(), O::Error> {
 		let seg = self.take_seg();
+		let ms = given_pause(ms, rate);
+		self.synth.set_speed(_dur::clock_speed(rate));
 		if self.trace {
-			out.trace(&format!("TRACE {} 0 seg={} dur={:.0} rules=pause", PAU, seg, ms));
+			out.trace(&format!("TRACE {} 0 seg={} dur={:.0} rules=pause", PAU, seg, self.synth.real_ms(ms)));
 		}
 		self.play(out, PAU, ms, false, seg, true).await
 	}
@@ -523,7 +531,7 @@ impl Speaker {
 	fn trace_seg<O: SpeechSink>(&self, s: &Seg, seg: usize, out: &mut O) {
 		let mut line = format!(
 			"TRACE {} {} seg={} dur={:.0} rules={}",
-			s.phone, s.stress, seg, s.dur_ms, s.rules.join(",")
+			s.phone, s.stress, seg, self.synth.real_ms(s.dur_ms), s.rules.join(",")
 		);
 		line.push_str(" targets=");
 		for (k, t) in self.contour.targets_of(seg).enumerate() {
@@ -541,8 +549,9 @@ impl Speaker {
 	) -> Result<(), O::Error> {
 		let release = release_phone(last_phone);
 		if self.trace {
-			out.trace(&format!("TRACE {} 0 seg={} dur={:.0} rules=release", release, r, _dur::RELEASE_MS));
-			out.trace(&format!("TRACE {} 0 seg={} dur={:.0} rules=pause", PAU, p, pause));
+			let (release_ms, pause_ms) = (self.synth.real_ms(_dur::RELEASE_MS), self.synth.real_ms(pause));
+			out.trace(&format!("TRACE {} 0 seg={} dur={:.0} rules=release", release, r, release_ms));
+			out.trace(&format!("TRACE {} 0 seg={} dur={:.0} rules=pause", PAU, p, pause_ms));
 		}
 		self.play(out, release, _dur::RELEASE_MS, false, r, true).await?;
 		self.play(out, PAU, pause, false, p, true).await?;
@@ -633,7 +642,7 @@ impl Speaker {
 	async fn loose_marks<O: SpeechSink>(&mut self, marks: &[(usize, Command)], out: &mut O) -> Result<(), O::Error> {
 		for (_, c) in marks {
 			match c {
-				Command::Pause(ms) => self.play_pause(given_pause(*ms, self.rate), out).await?,
+				Command::Pause(ms) => self.play_pause(*ms, self.rate, out).await?,
 				Command::Rate(r) => self.rate = *r,
 				Command::Mark(n) => out.mark(*n, self.next_seg),
 				_ => {},
@@ -1396,6 +1405,33 @@ mod tests {
 		let (plain, fast) = (ow_ms(&plain), ow_ms(&fast));
 		assert_eq!(plain[..2], fast[..2]);
 		assert!(fast[2] < plain[2] && fast[3] < plain[3]);
+	}
+
+	// how long segment seg plays, in ms
+	fn heard_ms(t: &Traced, seg: usize) -> f32 {
+		t.segs.iter().filter(|&&s| s == seg).count() as f32 * 1000.0 / m_sr as f32
+	}
+
+	#[test]
+	fn given_lengths_are_real_ms_at_any_rate() {
+		for rate in ["0.5", "1", "3"] {
+			let t = speak_traced(&format!("[[rate {}]] One [[pause 400]] [[ph aa1<300>]] two.", rate));
+			let segs = traced_segs(&t);
+			let pause = segs.iter().find(|s| s.0 == PAU && s.2 == 400.0).unwrap();
+			// the end of the sound before it plays out in the pause's first few ms
+			assert!((heard_ms(&t, pause.1) - 400.0).abs() < 10.0, "pause {} ms at {}", heard_ms(&t, pause.1), rate);
+			assert!(segs.iter().any(|s| s.0 == AA && s.2 == 300.0), "no 300 ms aa at {}", rate);
+		}
+	}
+
+	#[test]
+	fn a_fast_rate_divides_the_whole_length() {
+		let heard = |rate: &str| speak_traced(&format!("[[rate {}]] The kettle whistled, then stopped.", rate)).x.len() as f32;
+		let normal = heard("1");
+		for (text, rate) in [("1.5", 1.5), ("2", 2.0), ("4", 4.0)] {
+			let faster = normal / heard(text);
+			assert!((faster / rate - 1.0).abs() < 0.02, "{} times faster at rate {}", faster, rate);
+		}
 	}
 
 	#[test]

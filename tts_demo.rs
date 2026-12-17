@@ -25,7 +25,7 @@ options:
     --voice N         voice 0 to 7: 0 male, 1 large head, 2 female, 3 child,
                       4 giant, 5 deep voice tiny head, 6 pulled apart, 7 shaky
     --whisper         whisper instead of voicing (also with --sing)
-    --rate R          speaking rate, 0.5 to 2.0 (default 1.0)
+    --rate R          speaking rate, 0.5 to 4.0 (default 1.0)
     --16bit           with --wav, 16-bit samples instead of 32-bit float
     --text            print the normalized text instead of speaking
     --trace           print each word's and segment's plan
@@ -114,7 +114,7 @@ fn parse_args() -> Result<Opts, String> {
 			opts.voice = n;
 		} else if arg == "--rate" {
 			let r: f32 = args.next().and_then(|v| v.parse().ok()).unwrap_or(0.0);
-			if !(0.5..=2.0).contains(&r) { return Err("rate must be between 0.5 and 2.0".to_string()); }
+			if !(0.5..=4.0).contains(&r) { return Err("rate must be between 0.5 and 4.0".to_string()); }
 			opts.rate = r;
 		} else if !have_text {
 			opts.text = arg;

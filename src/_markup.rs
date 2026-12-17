@@ -7,7 +7,7 @@ one on between its command marks ([[spell ...]] it reads itself); this
 reads them, and the speaker applies them where they stand.
 
 	[[pause 300]]           silence in ms; inside a sentence it is a phrase break
-	[[rate 1.5]]            speaking rate, 0.5 to 2, from the next word on
+	[[rate 1.5]]            speaking rate, 0.5 to 4, from the next word on
 	[[voice 2]]             voice 0 to 7, from the next word on
 	[[mark 5]]              tells the sink when the next word starts
 	[[f1 110]] to [[f4 90]] a formant (f4: F4 and up) at this percent of the male voice's, 50 to 200
@@ -172,7 +172,7 @@ mod tests {
 	#[test]
 	fn rejects_a_bad_setting() {
 		for bad in [
-			"", "raet 2", "rate", "rate 3", "rate fast", "rate 1 2",
+			"", "raet 2", "rate", "rate 5", "rate fast", "rate 1 2",
 			"voice 8", "voice 1.5", "mark -1", "f1 20", "f5 100",
 		] {
 			assert!(parse(bad).is_err(), "{:?} was read", bad);

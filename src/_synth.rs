@@ -413,7 +413,11 @@ pub struct engine {
 	marker_BA: i32,
 	is_first: bool,
 	lost: i32,				// samples of phones the synthesizer left out (an unreleased stop's) since take_lost_samples
-	counter: i32,
+	counter: i32,			// control steps into this phone: one a sample, more while the speech is sped up
+	steps_due: f32,			// the fraction of a step left over from the last sample
+	speed_c:    f32,		// control steps a sample for the playing phone
+	speed_r1:   f32,
+	speed_next: f32,		// for the phone the next load brings, and the ones after it
 	phn_l1: u8,
 	phn_c:  u8,
 	phn_r1: u8,
@@ -533,6 +537,10 @@ impl engine {
 		engine {
 			tbl: &formant_tbl,
 			vowel_glide_ms: None,
+			steps_due:  0.0,
+			speed_c:    1.0,
+			speed_r1:   1.0,
+			speed_next: 1.0,
 			vowel_bw_scale: 1.0,
 			vowel_min_b2: 0.0,
 			vowel_min_reduction: MIN_VOWEL_REDUCTION,
@@ -694,6 +702,8 @@ impl engine {
 		self.pft_r1 = feats(phone);
 		self.pdr_c  = self.pdr_r1;
 		self.pdr_r1 = samples(dur_ms as f32);
+		self.speed_c  = self.speed_r1;
+		self.speed_r1 = self.speed_next;
 		self.pst_l1 = self.pst_c;
 		self.pst_c  = self.pst_r1;
 		self.pst_r1 = stressed;
@@ -1273,6 +1283,11 @@ impl engine {
 		self.phn_r2 = SIL;
 		self.is_ready()
 	}
+	// play the phones loaded from here on this many times faster than their lengths: their transitions, bursts and
+	// fades shrink along with them
+	pub fn set_speed(&mut self, speed: f32) { self.speed_next = speed; }
+	// how long ms of a phone loaded next will last
+	pub fn real_ms(&self, ms: f32) -> f32 { ms / self.speed_next }
 	// the phone after the one the next load brings, so its rules can see past it; that load forgets it
 	pub fn look_ahead(&mut self, phone: u8) { self.phn_r2 = phone; }
 	// a k or g here closes forward: before a front vowel, or before an l and then one
@@ -1543,22 +1558,30 @@ impl engine {
 		let frac = if len > 0 { (self.counter - self.seg_start) as f32 / len as f32 } else { 1.0 };
 		(self.seg_c, frac.clamp(0.0, 1.0))
 	}
+	// the control steps this sample takes
+	fn clock_steps(&mut self) -> i32 {
+		self.steps_due += self.speed_c;
+		let steps = self.steps_due as i32;
+		self.steps_due -= steps as f32;
+		steps
+	}
 	fn step(&mut self, frame: bool) {
 		// the registers are only worked out for a frame, or for an event that reads them
-		self.counter += 1;
+		let steps = self.clock_steps();
+		self.counter += steps;
 		if frame { self.update_amp_registers(); }
 		if self.counter >= 0 && self.counter < self.marker_A {
 			// the glottalizer lowers the voicing into a voiceless phone
 			if self.pft_c & VOICED == 0 && self.GL_V > 0.75 {
-				self.GL_V -= glot_time;
+				self.GL_V -= glot_time * steps as f32;
 			}
 		} else if self.counter > self.marker_A && self.counter < self.marker_B {
 			// and brings it back in a voiced one
 			if self.pft_c & VOICED != 0 && self.GL_V < 1.0 {
-				self.GL_V = (self.GL_V + glot_time).min(1.0);
+				self.GL_V = (self.GL_V + glot_time * steps as f32).min(1.0);
 			}
 			if !matches!(self.phn_c, AXP | IXP) && self.master_fade < 1.0 {
-				self.master_fade = (self.master_fade + optime).min(1.0);
+				self.master_fade = (self.master_fade + optime * steps as f32).min(1.0);
 			}
 		}
 		if matches!(self.phn_c, AXP | IXP) {
@@ -1568,22 +1591,22 @@ impl engine {
 			self.master_fade = self.master_fade.min(left.clamp(0.0, 1.0));
 		}
 		if frame { self.update_registers(); }
+		self.update_lip_hold(steps);
 	}
 	pub fn wants_frame(&self) -> bool { self.vtm_eng.wants_frame() }
 	pub fn sample(&mut self, f0: f32) -> f32 {
 		let frame = self.vtm_eng.wants_frame();
 		self.step(frame);
-		self.update_lip_hold();
 		if frame { self.set_vtm_inputs(f0); }
 		self.vtm_eng.step()
 	}
-	fn update_lip_hold(&mut self) {
+	fn update_lip_hold(&mut self, steps: i32) {
 		// a lip release: low and falling whatever the vowel
 		let ramp = samples(LIP_RAMP_MS);
 		let lips = self.stop_on && self.stop_labial && self.burst_len > 0 && self.counter >= self.marker_A - ramp;
 		if !lips && self.lip_hold == 0.0 { return; }
-		let dir = if lips { 1.0 } else { -1.0 };
-		self.lip_hold = (self.lip_hold + dir / ramp as f32).clamp(0.0, 1.0);
+		let change = if lips { steps } else { -steps };
+		self.lip_hold = (self.lip_hold + change as f32 / ramp as f32).clamp(0.0, 1.0);
 	}
 	// whisper: the voicing's breath through the tract; a voiced closure stays silent rather than hiss
 	fn whisper_breath(&self, av: f32) -> f32 {
@@ -1723,6 +1746,31 @@ mod tests {
 	fn targets_for(p: u8, d: i32) -> [f32; 3] {
 		let e = loaded(&[(1, 150, true), (p, d, true), (1, 150, true)], p);
 		[e.F1_A_src, e.F2_A_src, e.F3_A_src]
+	}
+
+	#[test]
+	fn a_faster_clock_moves_the_formants_through_the_same_track() {
+		// F2 at each step of "t ay": twice the speed passes the same values at the same steps, in half the samples
+		let track = |speed: f32| {
+			let mut e = engine::new();
+			e.set_speed(speed);
+			let mut f2: Vec<(u8, i32, f32)> = Vec::new();
+			for (p, ms) in [(PAU, 80), (T, 100), (AY, 160), (PAU, 100), (SIL, 50)] {
+				if !e.load(p, ms, true, 0, true) { continue; }
+				while e.is_running() {
+					let frame = e.wants_frame();
+					e.sample(120.0);
+					if frame { f2.push((e.phn_c, e.counter, e.F2_reg)); }
+				}
+			}
+			f2
+		};
+		let (normal, fast) = (track(1.0), track(2.0));
+		assert!((normal.len() as f32 / fast.len() as f32 - 2.0).abs() < 0.05);
+		for &(phone, at, f2) in fast.iter().filter(|x| x.0 == AY) {
+			let near = normal.iter().filter(|x| x.0 == phone).min_by_key(|x| (x.1 - at).abs()).unwrap();
+			assert!((near.2 - f2).abs() < 40.0, "F2 {} at step {}, {} at normal speed", f2, at, near.2);
+		}
 	}
 
 	#[test]

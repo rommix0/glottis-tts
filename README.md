@@ -99,7 +99,7 @@ For another voice or rate, use a `Speaker`:
 use glottis::{Speaker, VOICES};
 
 let mut sp = Speaker::new();
-sp.rate = 1.2;                  // 0.5 (slow) to 2 (fast)
+sp.rate = 1.2;                  // 0.5 (slow) to 4 (fast)
 sp.set_voice(VOICES[2]);        // female
 let Ok(()) = block_on(sp.synthesize("Hello again.", &mut out));
 ```
