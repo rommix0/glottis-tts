@@ -4,6 +4,8 @@
 
 A formant text-to-speech synthesizer for English, written in Rust.
 
+The release section includes both the Windows and NVDA builds.
+
 It turns plain English text into mono, signed 16-bit speech at 22050 Hz, or at 44100 Hz with the `rate-44100` feature for music hosts (the same voice, at twice the DSP work). The library is `#![no_std]` and needs only an allocator, so the same code runs on a desktop or on a microcontroller with an FPU.
 
 ```
