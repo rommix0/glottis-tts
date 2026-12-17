@@ -330,8 +330,9 @@ impl EventLoop {
                 Ok(())
             }
             WindowThreadRequest::Show => {
+                // CHANGED in this copy: only the MapNotify tells visibility_state of it. it starts the frames when
+                // that makes the window visible, which it was already if told here
                 self.window.xcb_window.map_window()?.check()?;
-                self.window.visibility_state.window_mapped(self.window.xcb_window.id());
                 Ok(())
             }
             WindowThreadRequest::Hide => {
