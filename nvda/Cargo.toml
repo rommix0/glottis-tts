@@ -1,0 +1,20 @@
+# the synthesizer as a DLL for the NVDA add-on; tools/build_nvda.py builds and packs it
+[package]
+name = "glottis_nvda"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+glottis = { path = ".." }
+
+[profile.release]
+lto = true
+
+# the tests render speech, too slow to wait on unoptimized
+[profile.dev]
+opt-level = 3

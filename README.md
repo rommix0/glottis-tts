@@ -128,6 +128,7 @@ The repository's `tools/` folder, which is not part of the crate, holds Python s
 - `build_samples.py` renders the samples above (needs `ffmpeg`)
 - `compare_rates.py` compares the 22050 Hz and 44100 Hz builds band by band
 - `build_dist.py` gathers the release demo, docs and licences into a zip
+- `build_nvda.py` builds the NVDA add-on in `nvda/` (64-bit NVDA 2026.1 or later)
 
 ## About
 
