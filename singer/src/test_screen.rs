@@ -87,13 +87,23 @@ impl Screen {
 	}
 
 	pub fn drag(&mut self, from: Pos2, to: Pos2, draw: &mut dyn FnMut(&mut Ui)) {
+		self.drag_with(PointerButton::Primary, from, to, draw);
+	}
+
+	pub fn middle_drag(&mut self, from: Pos2, to: Pos2, draw: &mut dyn FnMut(&mut Ui)) {
+		self.drag_with(PointerButton::Middle, from, to, draw);
+	}
+
+	fn drag_with(&mut self, button: PointerButton, from: Pos2, to: Pos2, draw: &mut dyn FnMut(&mut Ui)) {
 		const STEPS: i32 = 8;
+		let modifiers = self.modifiers;
+		let press = |pos, pressed| Event::PointerButton { pos, button, pressed, modifiers };
 		self.frame(vec![Event::PointerMoved(from)], draw);
-		self.frame(vec![self.button(from, true)], draw);
+		self.frame(vec![press(from, true)], draw);
 		for i in 1..=STEPS {
 			self.frame(vec![Event::PointerMoved(from + (to - from) * (i as f32 / STEPS as f32))], draw);
 		}
-		self.frame(vec![self.button(to, false)], draw);
+		self.frame(vec![press(to, false)], draw);
 		self.frame(vec![], draw);
 		// far enough apart not to make a double click of two drags
 		self.time += 1.0;
@@ -110,10 +120,17 @@ impl Screen {
 	}
 
 	// all the text of the last frame, piece by piece
-	pub fn texts(&self) -> Vec<String> {
-		fn collect(shape: &egui::Shape, into: &mut Vec<String>) {
+	pub fn texts(&self) -> Vec<String> { self.placed_texts().into_iter().map(|(text, _)| text).collect() }
+
+	// the middle of the last piece of text that says this
+	pub fn place_of(&self, text: &str) -> Option<Pos2> {
+		self.placed_texts().iter().rev().find(|(found, _)| found == text).map(|(_, place)| place.center())
+	}
+
+	fn placed_texts(&self) -> Vec<(String, Rect)> {
+		fn collect(shape: &egui::Shape, into: &mut Vec<(String, Rect)>) {
 			match shape {
-				egui::Shape::Text(text) => into.push(text.galley.text().to_string()),
+				egui::Shape::Text(text) => into.push((text.galley.text().to_string(), text.visual_bounding_rect())),
 				egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| collect(s, into)),
 				_ => (),
 			}

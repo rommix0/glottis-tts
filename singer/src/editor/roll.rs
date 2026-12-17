@@ -11,8 +11,8 @@ project was loaded, and the selection and the undo steps go.
 
 */
 use egui::{
-	Align2, CursorIcon, Event, EventFilter, Frame, Id, Key, Modifiers, MouseWheelUnit, Pos2, Rect, Response,
-	Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
+	Align2, CursorIcon, Event, EventFilter, Frame, Id, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect,
+	Response, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,8 @@ const RULER:       f32 = 18.0;
 const EDGE:        f32 = 7.0;		// points from a note's end where a drag changes its length
 const LINE:        f32 = 40.0;		// points a step of the wheel scrolls
 const ZOOM_STEP:   f32 = 1.15;
+const ZOOM_DRAG:   f32 = 20.0;		// points of dragging with the middle button for a step
+const ZOOM_CLICK:  f32 = 3.0;		// steps a click of a zoom button takes
 const FIRST_KEY:   u8 = 72;			// the top row when the window opens
 const UNDO_STEPS:  usize = 100;
 const FREE_STEP:   f64 = 0.25;		// beats a click draws with snap off
@@ -184,9 +186,9 @@ impl Roll {
 	}
 
 	pub fn ui(&mut self, ui: &mut Ui, rect: Rect, song: &RwLock<SavedSong>, time: HostTime) {
-		self.draw_tools(ui, rect.with_max_y(rect.top() + widgets::CONTROL_HEIGHT));
 		let below = rect.with_min_y(rect.top() + widgets::CONTROL_HEIGHT + 8.0);
 		let grid = Rect::from_min_max(below.min + vec2(KEYS_WIDTH, RULER), below.max);
+		self.draw_tools(ui, rect.with_max_y(rect.top() + widgets::CONTROL_HEIGHT), grid);
 		let r = ui.interact(grid, Roll::id(), Sense::click_and_drag());
 		self.scroll(ui, &r);
 		self.follow(time);
@@ -270,15 +272,17 @@ impl Roll {
 
 	fn point(&mut self, ui: &Ui, r: &Response, song: &RwLock<SavedSong>) {
 		if self.is_ending_the_typing(ui, r, song) { return; }
+		if r.dragged_by(PointerButton::Middle) { return ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal); }
 		let grid = r.rect;
+		let is_starting = r.drag_started_by(PointerButton::Primary);
 		let (adds, origin) = ui.input(|i| (i.modifiers.shift || i.modifiers.ctrl, i.pointer.press_origin()));
 		if let Some(at) = r.hover_pos() { self.set_cursor(ui, grid, at); }
-		if r.clicked() || r.drag_started() { r.request_focus(); }
-		if let Some(at) = origin.filter(|_| r.drag_started()) { self.start_drag(grid, at, adds); }
+		if r.clicked() || is_starting { r.request_focus(); }
+		if let Some(at) = origin.filter(|_| is_starting) { self.start_drag(grid, at, adds); }
 		if let (Some(drag), Some(at)) = (self.drag, r.interact_pointer_pos()) {
 			self.drag = Some(Drag { to: self.place(grid, at), ..drag });
 		}
-		if r.drag_stopped() && let Some(drag) = self.drag.take() { self.finish(song, drag, adds); }
+		if r.drag_stopped_by(PointerButton::Primary) && let Some(drag) = self.drag.take() { self.finish(song, drag, adds); }
 		let Some(at) = r.interact_pointer_pos().filter(|_| r.clicked()) else { return };
 		self.click(grid, at, adds, song);
 		if r.double_clicked() && let Some(i) = self.note_at(grid, at) { self.start_typing(i); }
@@ -479,6 +483,9 @@ impl Roll {
 				self.wheel(r.rect, at, points, modifiers);
 			}
 		}
+		// the middle button zooms in to the right and out to the left, around where it was pressed
+		let origin = ui.input(|i| i.pointer.press_origin()).filter(|_| r.dragged_by(PointerButton::Middle));
+		if let Some(at) = origin { self.zoom(r.rect, at.x, r.drag_delta().x / ZOOM_DRAG); }
 		self.left = self.left.max(0.0);
 		self.beats_in_view = (r.rect.width() / self.beat_width) as f64;
 		let lowest = (MAX_KEY - MIN_KEY + 1) as f32 * ROW - r.rect.height();
@@ -486,17 +493,18 @@ impl Roll {
 	}
 
 	fn wheel(&mut self, grid: Rect, at: Pos2, points: Vec2, modifiers: Modifiers) {
-		if modifiers.ctrl {
-			// the beat under the pointer stays there
-			let (beat, _) = self.place(grid, at);
-			let width = self.beat_width * ZOOM_STEP.powf(points.y / LINE);
-			self.beat_width = width.clamp(BEAT_WIDTHS.0, BEAT_WIDTHS.1);
-			self.left = beat - ((at.x - grid.left()) / self.beat_width) as f64;
-			return;
-		}
+		if modifiers.ctrl { return self.zoom(grid, at.x, points.y / LINE); }
 		let points = if modifiers.shift { vec2(points.x + points.y, 0.0) } else { points };
 		self.left -= (points.x / self.beat_width) as f64;
 		self.top -= points.y;
+	}
+
+	// make the beats wider by this many steps. the one at x stays there
+	fn zoom(&mut self, grid: Rect, x: f32, steps: f32) {
+		let across = x - grid.left();
+		let beat = self.left + (across / self.beat_width) as f64;
+		self.beat_width = (self.beat_width * ZOOM_STEP.powf(steps)).clamp(BEAT_WIDTHS.0, BEAT_WIDTHS.1);
+		self.left = (beat - (across / self.beat_width) as f64).max(0.0);
 	}
 
 	// keep a moving playhead in view, a page at a time
@@ -559,8 +567,8 @@ impl Roll {
 
 	// DRAWING
 
-	fn draw_tools(&mut self, ui: &Ui, rect: Rect) {
-		widgets::caption(ui, rect.left_center(), Align2::LEFT_CENTER, "NOTES & LYRICS");
+	fn draw_tools(&mut self, ui: &Ui, rect: Rect, grid: Rect) {
+		const CAPTION: f32 = 130.0;
 		let snap_name = format!("Snap {}", self.snap.name());
 		let mut right = rect.right();
 		let mut button = |width: f32, name: &str, is_on: bool| {
@@ -571,6 +579,13 @@ impl Roll {
 		let snap = button(130.0, &snap_name, false);
 		if button(64.0, "Draw", self.tool == Tool::Draw).clicked() { self.tool = Tool::Draw; }
 		if button(64.0, "Select", self.tool == Tool::Select).clicked() { self.tool = Tool::Select; }
+		let zoom_in = button(36.0, "+", false).on_hover_text("Zoom in (or drag right with the middle button)");
+		let zoom_out = button(36.0, "\u{2212}", false).on_hover_text("Zoom out (or drag left with the middle button)");
+		if zoom_in.clicked() { self.zoom(grid, grid.center().x, ZOOM_CLICK); }
+		if zoom_out.clicked() { self.zoom(grid, grid.center().x, -ZOOM_CLICK); }
+		if right - rect.left() > CAPTION {
+			widgets::caption(ui, rect.left_center(), Align2::LEFT_CENTER, "NOTES & LYRICS");
+		}
 		egui::Popup::menu(&snap).id(Id::new("snap")).show(|ui| {
 			for choice in Snap::ALL {
 				if ui.selectable_label(choice == self.snap, choice.name()).clicked() { self.snap = choice; }
@@ -802,6 +817,32 @@ mod tests {
 		let mut b = Bench::new(&[(1.1, 1.0, 60, "a")]);
 		b.drag((1.5, 60), (1.55, 63));
 		assert_eq!(b.notes(), [(1.1, 1.0, 63)]);
+	}
+
+	#[test]
+	fn the_middle_button_zooms_around_where_it_was_pressed() {
+		let mut b = Bench::new(&[(2.0, 1.0, 60, "a")]);
+		b.roll.left = 1.0;
+		let from = b.at(3.0, 60);
+		b.with(|screen, draw| screen.middle_drag(from, from + vec2(100.0, 30.0), draw));
+		assert!(b.roll.beat_width > 1.5 * BEAT_WIDTH, "{}", b.roll.beat_width);
+		assert!((b.at(3.0, 60).x - from.x).abs() < 0.5, "the beat went to {}", b.at(3.0, 60).x);
+		b.with(|screen, draw| screen.middle_drag(from, from - vec2(100.0, 0.0), draw));
+		assert!((b.roll.beat_width - BEAT_WIDTH).abs() < 0.5, "{}", b.roll.beat_width);
+		// and it neither draws nor moves a note
+		assert_eq!(b.notes(), [(2.0, 1.0, 60)]);
+	}
+
+	#[test]
+	fn the_zoom_buttons_zoom() {
+		let mut b = Bench::new(&[]);
+		b.with(|screen, draw| screen.frame(vec![], draw));
+		let place = b.screen.place_of("+").unwrap();
+		b.with(|screen, draw| screen.click(place, draw));
+		assert!(b.roll.beat_width > 1.4 * BEAT_WIDTH);
+		let place = b.screen.place_of("\u{2212}").unwrap();
+		b.with(|screen, draw| screen.click(place, draw));
+		assert!((b.roll.beat_width - BEAT_WIDTH).abs() < 0.01);
 	}
 
 	#[test]

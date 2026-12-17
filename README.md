@@ -122,7 +122,7 @@ There is also a [browser demo](https://rommix0.github.io/glottis/) for speaking,
 
 ## Singing plugin
 
-`singer/` is Glottis Singer, a VST3 and CLAP instrument for Windows with its own piano roll: draw the notes, type a word on each, and it sings along with the DAW's position and tempo. A `-` on a note takes the next syllable of the word before it, or holds its vowel. The voice's formants, tilt, breath, level, flutter, jitter and shimmer can be automated, and so can its expression: how much it swells, leans on words and shapes each note. It sings the notes in its own window, not MIDI from the DAW.
+`singer/` is Glottis Singer, a VST3 and CLAP instrument for Windows with its own piano roll: draw the notes, type a word on each, and it sings along with the DAW's position and tempo. A `-` on a note takes the next syllable of the word before it, or holds its vowel. The voice's formants, tilt, breath, level, flutter, jitter and shimmer can be automated, and so can its expression: how much it swells, leans on words and shapes each note. It sings the notes in its own window, not MIDI from the DAW. Zoom the roll with ctrl and the wheel, by dragging sideways with the middle button, or with its - and + buttons.
 
 ```bash
 python tools/build_singer.py
