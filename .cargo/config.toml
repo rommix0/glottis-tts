@@ -1,0 +1,4 @@
+# two functions of glibc 2.39 that std does without where they are missing. with them set to 0 it finds them missing, and
+# the builds run on older systems too
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-Wl,--defsym=pidfd_spawnp=0,--defsym=pidfd_getpid=0"]

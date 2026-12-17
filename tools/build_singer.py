@@ -1,4 +1,5 @@
-"""Build the singing plugin into dist/: Glottis Singer.vst3, Glottis Singer.clap and the licences of what is inside.
+"""Build the singing plugin for the system this runs on, Windows or Linux, into dist/glottis-singer-v<version>-<system>/
+and an archive of it: Glottis Singer.vst3, Glottis Singer.clap and the licences of what is inside.
 
 Who made it is in the files' Windows details, in the VST3's manifest and at the top of the licences. All of that comes
 from singer/Cargo.toml.
@@ -18,10 +19,16 @@ import sys
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 SINGER = os.path.join(ROOT, 'singer')
 DIST = os.path.join(ROOT, 'dist')
-TARGET = 'x86_64-pc-windows-msvc'
-DLL = os.path.join(SINGER, 'target', TARGET, 'release', 'glottis_singer.dll')
+if sys.platform == 'win32':
+    SYSTEM, TARGET, ARCHIVE = 'windows', 'x86_64-pc-windows-msvc', 'zip'
+    LIBRARY, VST3_FOLDER, VST3_ENDING = 'glottis_singer.dll', 'x86_64-win', '.vst3'
+else:
+    SYSTEM, TARGET, ARCHIVE = 'linux', 'x86_64-unknown-linux-gnu', 'gztar'
+    LIBRARY, VST3_FOLDER, VST3_ENDING = 'libglottis_singer.so', 'x86_64-linux', '.so'
+BUILT = os.path.join(SINGER, 'target', TARGET, 'release', LIBRARY)
 NAME = 'Glottis Singer'
 ALLOWED = {'MIT', 'Apache-2.0', 'ISC'}
+NEWEST_GLIBC = 35  # 2.35: Ubuntu 22.04, Debian 12 and later
 
 # what the plugin's own factory says, for the manifest
 CLASS_ID = b'GlottisSingerV1_'
@@ -183,29 +190,48 @@ def licence_texts(crates):
     return '\n'.join(parts)
 
 
+def build(plugin):
+    command = ['cargo', 'rustc', '--lib', '--release', '--locked', '--target', TARGET, '--']
+    env = dict(os.environ)
+    if SYSTEM == 'windows':
+        # the C runtime goes into the plugin, so it needs nothing installed
+        env['RUSTFLAGS'] = '-C target-feature=+crt-static'
+        command += ['-C', 'link-arg=' + version_resource(plugin)]
+    else:
+        command += ['-C', 'strip=symbols']
+    subprocess.run(command, cwd=SINGER, env=env, check=True)
+
+
+def check_glibc(built):
+    """Stop if a Linux build would not run on the oldest systems it is for: here it would, so nothing else tells."""
+    with open(built, 'rb') as f:
+        needed = max(int(minor) for minor in re.findall(rb'GLIBC_2\.(\d+)', f.read()))
+    if needed > NEWEST_GLIBC:
+        sys.exit('%s needs glibc 2.%d, newer than 2.%d' % (built, needed, NEWEST_GLIBC))
+
+
 def main():
     plugin, crates = packages()
     check_licences(crates)
+    build(plugin)
+    if SYSTEM == 'linux':
+        check_glibc(BUILT)
 
-    # the C runtime goes into the plugin, so it needs nothing installed
-    env = dict(os.environ, RUSTFLAGS='-C target-feature=+crt-static')
-    command = ['cargo', 'rustc', '--lib', '--release', '--locked', '--target', TARGET]
-    command += ['--', '-C', 'link-arg=' + version_resource(plugin)]
-    subprocess.run(command, cwd=SINGER, env=env, check=True)
-
-    contents = os.path.join(DIST, NAME + '.vst3', 'Contents')
-    binaries, resources = os.path.join(contents, 'x86_64-win'), os.path.join(contents, 'Resources')
-    os.makedirs(binaries, exist_ok=True)
-    os.makedirs(resources, exist_ok=True)
-    shutil.copyfile(DLL, os.path.join(binaries, NAME + '.vst3'))
-    shutil.copyfile(DLL, os.path.join(DIST, NAME + '.clap'))
+    out = os.path.join(DIST, 'glottis-singer-v%s-%s' % (plugin['version'], SYSTEM))
+    shutil.rmtree(out, ignore_errors=True)
+    contents = os.path.join(out, NAME + '.vst3', 'Contents')
+    binaries, resources = os.path.join(contents, VST3_FOLDER), os.path.join(contents, 'Resources')
+    os.makedirs(binaries)
+    os.makedirs(resources)
+    shutil.copyfile(BUILT, os.path.join(binaries, NAME + VST3_ENDING))
+    shutil.copyfile(BUILT, os.path.join(out, NAME + '.clap'))
     with open(os.path.join(resources, 'moduleinfo.json'), 'w', encoding='utf-8') as f:
         json.dump(manifest(plugin), f, indent=2)
-    licences = os.path.join(DIST, NAME + ' licences.txt')
+    licences = os.path.join(out, NAME + ' licences.txt')
     with open(licences, 'w', encoding='utf-8') as f:
         f.write(credits(plugin) + '\n' + licence_texts(crates))
     shutil.copyfile(licences, os.path.join(resources, 'licences.txt'))
-    print('plugin ready in', DIST)
+    print('plugin ready:', out, 'and', shutil.make_archive(out, ARCHIVE, DIST, os.path.basename(out)))
 
 
 if __name__ == '__main__':

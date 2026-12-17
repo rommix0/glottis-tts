@@ -4,7 +4,7 @@
 
 A formant text-to-speech synthesizer for English, written in Rust.
 
-The release section includes both the Windows and NVDA builds.
+The release section includes the Windows, Linux and NVDA builds.
 
 It turns plain English text into mono, signed 16-bit speech at 22050 Hz, or at 44100 Hz with the `rate-44100` feature for music hosts (the same voice, at twice the DSP work). The library is `#![no_std]` and needs only an allocator, so the same code runs on a desktop or on a microcontroller with an FPU.
 
@@ -122,13 +122,13 @@ There is also a [browser demo](https://rommix0.github.io/glottis/) for speaking,
 
 ## Singing plugin
 
-`singer/` is Glottis Singer, a VST3 and CLAP instrument for Windows with its own piano roll: draw the notes, type a word on each, and it sings along with the DAW's position and tempo. A `-` on a note takes the next syllable of the word before it, or holds its vowel. To start from lyrics, type or paste them in the bar below and press Make notes: each syllable gets a note, and each line or punctuation mark ends a phrase. In the bar a `_` joins words that share a note. The right button removes the notes it clicks or is dragged over. The voice's formants, tilt, breath, level, flutter, jitter and shimmer can be automated, and so can its expression: how much it swells, leans on words and shapes each note. The Sing and Rap buttons, which can be automated too, choose between the notes' pitch and the pitch of speech on the same timing; expression is for singing only. It sings the notes in its own window, not MIDI from the DAW. Zoom the roll with ctrl and the wheel, by dragging sideways with the middle button, or with its - and + buttons; the round button at the top right has the dark and light modes and the color of the controls.
+`singer/` is Glottis Singer, a VST3 and CLAP instrument for 64-bit Windows and Linux with its own piano roll: draw the notes, type a word on each, and it sings along with the DAW's position and tempo. A `-` on a note takes the next syllable of the word before it, or holds its vowel. To start from lyrics, type or paste them in the bar below and press Make notes: each syllable gets a note, and each line or punctuation mark ends a phrase. In the bar a `_` joins words that share a note. The right button removes the notes it clicks or is dragged over. The voice's formants, tilt, breath, level, flutter, jitter and shimmer can be automated, and so can its expression: how much it swells, leans on words and shapes each note. The Sing and Rap buttons, which can be automated too, choose between the notes' pitch and the pitch of speech on the same timing; expression is for singing only. It sings the notes in its own window, not MIDI from the DAW. Zoom the roll with ctrl and the wheel, by dragging sideways with the middle button, or with its - and + buttons; the round button at the top right has the dark and light modes and the color of the controls.
 
 ```bash
 python tools/build_singer.py
 ```
 
-This puts the plugin and the licences of what is inside it in `dist/`. Copy `Glottis Singer.vst3` to `C:\Program Files\Common Files\VST3`, or `Glottis Singer.clap` to `C:\Program Files\Common Files\CLAP`.
+This builds the plugin for the system it runs on and puts it in `dist/`, with the licences of what is inside it. On Windows, copy `Glottis Singer.vst3` to `C:\Program Files\Common Files\VST3`, or `Glottis Singer.clap` to `C:\Program Files\Common Files\CLAP`. On Linux, copy them to `~/.vst3` or `~/.clap`; the plugin needs glibc 2.35 or later (Ubuntu 22.04, Debian 12), X11 or XWayland, OpenGL, and `fc-match` from `fontconfig`.
 
 ## Tools
 
@@ -139,7 +139,7 @@ The repository's `tools/` folder, which is not part of the crate, holds Python s
 - `formant_editor.py` is a Tk GUI for editing the formant table with live preview
 - `build_samples.py` renders the samples above (needs `ffmpeg`)
 - `compare_rates.py` compares the 22050 Hz and 44100 Hz builds band by band
-- `build_dist.py` gathers the release demo, docs and licences into a zip
+- `build_dist.py` gathers the release demo, docs and licences into an archive for the system it runs on
 - `build_singer.py` builds the singing plugin in `singer/`
 - `build_nvda.py` builds the NVDA add-on in `nvda/` (64-bit NVDA 2026.1 or later)
 

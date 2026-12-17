@@ -1,4 +1,5 @@
-"""Build the release demo and gather it with the docs and licences into dist/glottis-tts-v<version>/ and a zip of it.
+"""Build the release demo for the system this runs on and gather it with the docs and licences into dist/: in
+glottis-tts-v<version>/ and a zip of it on Windows, glottis-tts-v<version>-linux/ and a .tar.gz of it on Linux.
 
 usage: python tools/build_dist.py <version>      e.g. python tools/build_dist.py 1.01
 
@@ -9,28 +10,32 @@ import shutil
 import subprocess
 import sys
 
+from build_singer import check_glibc
+
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 DIST = os.path.join(ROOT, 'dist')
 DOCS = ['README.md', 'GUIDE.md', 'LICENSE-MIT', 'LICENSE-APACHE']
-EXE = '.exe' if sys.platform == 'win32' else ''
+SUFFIX, EXE, ARCHIVE = ('', '.exe', 'zip') if sys.platform == 'win32' else ('-linux', '', 'gztar')
 
 
 def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
-    name = 'glottis-tts-v' + sys.argv[1]
+    name = 'glottis-tts-v' + sys.argv[1] + SUFFIX
     out = os.path.join(DIST, name)
 
     subprocess.run(['cargo', 'build', '--release', '--example', 'tts_demo'], cwd=ROOT, check=True)
+    demo = os.path.join(ROOT, 'target', 'release', 'examples', 'tts_demo' + EXE)
+    if sys.platform == 'linux':
+        check_glibc(demo)
 
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
-    shutil.copy2(os.path.join(ROOT, 'target', 'release', 'examples', 'tts_demo' + EXE),
-                 os.path.join(out, 'glottis-tts' + EXE))
+    shutil.copy2(demo, os.path.join(out, 'glottis-tts' + EXE))
     for doc in DOCS:
         shutil.copy2(os.path.join(ROOT, doc), out)
-    zip_path = shutil.make_archive(out, 'zip', DIST, name)
-    print('dist ready:', out, 'and', zip_path)
+    archive = shutil.make_archive(out, ARCHIVE, DIST, name)
+    print('dist ready:', out, 'and', archive)
 
 
 if __name__ == '__main__':
