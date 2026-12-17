@@ -1,6 +1,7 @@
 use crate::platform::gl::CreationFailedError;
 use libloading::Library;
 use std::ffi::{c_void, CStr};
+use std::mem::ManuallyDrop;
 use std::rc::Rc;
 
 mod bound_api;
@@ -24,7 +25,9 @@ pub use surface::EglSurface;
 pub use sys::MissingSymbolError;
 
 struct EglInner {
-    _library: Library,
+    // CHANGED in this copy: never unloaded. loading it again takes memory for thread locals that the process has little
+    // of and doesn't get back
+    _library: ManuallyDrop<Library>,
     functions: Functions,
 }
 
@@ -40,7 +43,7 @@ impl Egl {
 
         let functions = unsafe { Functions::load_from(&library)? };
 
-        Ok(Self { inner: Rc::new(EglInner { _library: library, functions }) })
+        Ok(Self { inner: Rc::new(EglInner { _library: ManuallyDrop::new(library), functions }) })
     }
 
     pub fn with_opengl<T>(&self, handler: impl FnOnce(&BoundApi) -> T) -> Result<T, EglError> {
