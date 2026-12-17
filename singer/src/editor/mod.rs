@@ -142,11 +142,17 @@ impl SingerApp {
 		let name = pos2(rect.left() + 56.0, middle);
 		ui.painter().text(name, Align2::LEFT_CENTER, "GLOTTIS SINGER", theme::bold(20.0), theme::TEXT);
 
-		let out = Rect::from_center_size(pos2(rect.right() - 85.0, middle), vec2(130.0, widgets::CONTROL_HEIGHT));
-		widgets::small_slider(ui, out, setter, &self.params.volume, 0.0);
-		let caption = widgets::caption(ui, pos2(out.left() - 8.0, middle), Align2::RIGHT_CENTER, "OUT");
+		let mut right = rect.right() - 20.0;
+		for (name, param, home) in [("OUT", &self.params.volume, 0.0), ("EXPRESSION", &self.params.expression, 100.0)] {
+			let slider = Rect::from_min_size(
+				pos2(right - 130.0, middle - widgets::CONTROL_HEIGHT / 2.0), vec2(130.0, widgets::CONTROL_HEIGHT)
+			);
+			widgets::small_slider(ui, slider, setter, param, home);
+			let caption = widgets::caption(ui, pos2(slider.left() - 8.0, middle), Align2::RIGHT_CENTER, name);
+			right = caption.left() - 24.0;
+		}
 		if let Some((text, color)) = self.status() {
-			let at = pos2(caption.left() - 24.0, middle);
+			let at = pos2(right, middle);
 			ui.painter().text(at, Align2::RIGHT_CENTER, text, theme::plain(13.0), color);
 		}
 	}

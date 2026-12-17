@@ -41,6 +41,8 @@ pub struct SingerParams {
 	pub jitter:  FloatParam,
 	#[id = "shimmer"]
 	pub shimmer: FloatParam,
+	#[id = "expression"]
+	pub expression: FloatParam,	// not part of the voice, so picking one leaves it alone
 	#[id = "volume"]
 	pub volume:  FloatParam,
 	#[id = "voice"]
@@ -74,6 +76,7 @@ impl Default for SingerParams {
 			flutter: control("Flutter", male.fl, 0.0, 250.0, "", 0),
 			jitter:  control("Jitter", male.jit, 0.0, 2.0, " %", 2),
 			shimmer: control("Shimmer", male.shim, 0.0, 1.5, " dB", 2),
+			expression: control("Expression", 100.0, 0.0, 150.0, " %", 0),
 			volume:  control("Out volume", 0.0, MIN_VOLUME, MAX_VOLUME, " dB", 1),
 			voice:   IntParam::new("Voice", 0, IntRange::Linear { min: 0, max: last_voice }).non_automatable().hide(),
 			song:    Arc::default(),
@@ -106,6 +109,9 @@ impl SingerParams {
 		for (param, field) in self.controls() { *field(&mut voice) = param.smoothed.next_step(samples); }
 		voice
 	}
+
+	// how much expression to sing with, 1 for all of it, this many samples on
+	pub fn expression_at(&self, samples: u32) -> f32 { self.expression.smoothed.next_step(samples) / 100.0 }
 
 	pub fn pick_voice(&self, setter: &ParamSetter, n: usize) {
 		let mut voice = VOICES[n];
@@ -187,6 +193,20 @@ mod tests {
 		assert_eq!(params.picked(), None);
 		setter.set_parameter(&params.f1, VOICES[2].f1);
 		assert_eq!(params.picked(), Some(2));
+	}
+
+	#[test]
+	fn expression_is_full_by_default_and_not_part_of_the_voice() {
+		let params = SingerParams::default();
+		let host = TestHost::new();
+		let setter = ParamSetter::new(&*host);
+		settle(&params);
+		assert_eq!(params.expression_at(64), 1.0);
+		setter.set_parameter(&params.expression, 0.0);
+		settle(&params);
+		assert_eq!((params.expression_at(64), params.picked()), (0.0, Some(0)));
+		params.pick_voice(&setter, 2);
+		assert_eq!(params.expression.value(), 0.0);
 	}
 
 	#[test]
