@@ -199,7 +199,12 @@ impl Roll {
 		self.scroll(ui, &r);
 		self.follow(time);
 		self.point(ui, &r, song);
-		if ui.memory(|m| m.has_focus(Roll::id())) { self.keys(ui, song, time); }
+		if ui.memory(|m| m.has_focus(Roll::id())) {
+			self.keys(ui, song, time);
+			// or the arrows and tab would move on to a button, for the next space to press
+			let own = EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+			ui.memory_mut(|m| m.set_focus_lock_filter(Roll::id(), own));
+		}
 		self.draw_grid(ui, grid, time.bar);
 		self.draw_ruler(ui, grid, time.bar);
 		self.draw_keys(ui, below.with_min_y(grid.top()).with_max_x(grid.left()));
@@ -296,6 +301,8 @@ impl Roll {
 
 	fn point(&mut self, ui: &Ui, r: &Response, song: &RwLock<SavedSong>) {
 		if self.is_ending_the_typing(ui, r, song) || self.is_erasing(ui, r, song) { return; }
+		// letting go of any button ends it
+		if r.drag_stopped() && !r.drag_stopped_by(PointerButton::Primary) { self.drag = None; }
 		if r.dragged_by(PointerButton::Middle) { return ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal); }
 		let grid = r.rect;
 		let is_starting = r.drag_started_by(PointerButton::Primary);
@@ -430,8 +437,8 @@ impl Roll {
 		self.typing = Some(Typing { note: i, text, is_new: true });
 	}
 
-	// the field over the note whose lyric is being typed. enter and a click elsewhere keep the lyric, escape drops it,
-	// tab keeps it and goes on to the next note
+	// the field over the note whose lyric is being typed. enter and a click elsewhere, in the DAW too, keep the
+	// lyric, escape drops it, tab keeps it and goes on to the next note
 	fn type_lyric(&mut self, ui: &mut Ui, grid: Rect, song: &RwLock<SavedSong>) {
 		let colors = theme::colors(ui);
 		let Some(mut typing) = self.typing.take() else { return };
@@ -441,8 +448,10 @@ impl Roll {
 			place, 4.0, colors.control, Stroke::new(1.0, colors.accent), StrokeKind::Inside
 		);
 		// before the field can take it for text
-		let (goes_on, is_dropped) =
-			ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::Tab), i.key_pressed(Key::Escape)));
+		let (goes_on, is_dropped, is_left) = ui.input_mut(|i| {
+			let is_left = i.events.contains(&Event::WindowFocused(false));
+			(i.consume_key(Modifiers::NONE, Key::Tab), i.key_pressed(Key::Escape), is_left)
+		});
 		let mut inside = ui.new_child(UiBuilder::new().max_rect(place.shrink2(vec2(6.0, 1.0))));
 		inside.set_clip_rect(place.intersect(grid));
 		let id = Roll::id().with("lyric");
@@ -458,7 +467,7 @@ impl Roll {
 		if typing.is_new {
 			r.request_focus();
 			typing.is_new = false;
-		} else if goes_on || is_dropped || !r.has_focus() {
+		} else if goes_on || is_dropped || is_left || !r.has_focus() {
 			if !is_dropped { self.keep_lyric(song, &typing); }
 			let next = typing.note + 1;
 			if goes_on && next < self.seen.notes().len() { self.start_typing(next); }
@@ -1038,6 +1047,36 @@ mod tests {
 			let lyrics: Vec<&str> = song.score.notes().iter().map(|n| n.lyric.as_str()).collect();
 			assert_eq!((lyrics, b.roll.typing.is_none()), (vec!["a", "bx"], true));
 		}
+	}
+
+	#[test]
+	fn leaving_the_window_keeps_the_lyric() {
+		let mut b = Bench::new(&[(0.0, 1.0, 60, "a")]);
+		let at = b.at(0.5, 60);
+		b.with(|screen, draw| {
+			screen.double_click(at, draw);
+			screen.type_text("h", draw);
+			screen.frame(vec![Event::WindowFocused(false)], draw);
+		});
+		assert_eq!(b.song.read().score.notes()[0].lyric, "ah");
+	}
+
+	#[test]
+	fn another_button_ends_a_drag_without_a_trace() {
+		let mut b = Bench::new(&[(1.0, 1.0, 60, "a")]);
+		let (from, to) = (b.at(1.5, 60), b.at(3.5, 62));
+		let right = |pressed| Event::PointerButton {
+			pos: to, button: PointerButton::Secondary, pressed, modifiers: Modifiers::NONE
+		};
+		b.with(|screen, draw| {
+			screen.frame(vec![], draw);
+			screen.press(from, true, draw);
+			screen.frame(vec![Event::PointerMoved(to)], draw);
+			screen.frame(vec![right(true)], draw);
+			screen.frame(vec![right(false)], draw);
+			screen.press(to, false, draw);
+		});
+		assert_eq!((b.notes(), b.roll.drag.is_none()), (vec![(1.0, 1.0, 60)], true));
 	}
 
 	#[test]

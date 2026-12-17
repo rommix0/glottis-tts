@@ -295,6 +295,19 @@ mod tests {
 	}
 
 	#[test]
+	fn an_arrow_key_in_the_roll_stays_there() {
+		let mut app = app();
+		let host = TestHost::new();
+		let mut screen = Screen::new(1200.0, 750.0, 1.0);
+		let draw: &mut dyn FnMut(&mut Ui) = &mut |ui| app.draw(ui, &ParamSetter::new(&*host));
+		screen.click(pos2(500.0, 400.0), draw);
+		for key in [egui::Key::ArrowLeft, egui::Key::Tab, egui::Key::ArrowUp, egui::Key::Space] { screen.key(key, draw); }
+		// the note the click drew can still be deleted
+		screen.key(egui::Key::Delete, draw);
+		assert_eq!((app.params.style(), app.shared.song.read().score.notes().len()), (Style::Sing, 0));
+	}
+
+	#[test]
 	fn the_window_says_what_is_wrong() {
 		let mut app = app();
 		let host = TestHost::new();
