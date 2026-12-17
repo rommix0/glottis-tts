@@ -4,6 +4,10 @@ name = "glottis_singer"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
+# the plugin and its manifest give these as its credits
+authors = ["Anthony C. Bartman"]
+description = "Sings the notes and lyrics you draw"
+repository = "https://github.com/rommix0/glottis-tts"
 publish = false
 
 [lib]

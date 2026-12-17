@@ -46,8 +46,8 @@ impl Default for GlottisSinger {
 
 impl Plugin for GlottisSinger {
 	const NAME: &'static str = "Glottis Singer";
-	const VENDOR: &'static str = "Anthony C. Bartman";
-	const URL: &'static str = "https://github.com/rommix0/glottis-tts";
+	const VENDOR: &'static str = env!("CARGO_PKG_AUTHORS");
+	const URL: &'static str = env!("CARGO_PKG_REPOSITORY");
 	const EMAIL: &'static str = "";
 	const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 	const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
@@ -119,7 +119,7 @@ fn beats_in_bar(transport: &Transport) -> f64 {
 
 impl ClapPlugin for GlottisSinger {
 	const CLAP_ID: &'static str = "com.glottis.singer";
-	const CLAP_DESCRIPTION: Option<&'static str> = Some("Sings the notes and lyrics you draw");
+	const CLAP_DESCRIPTION: Option<&'static str> = Some(env!("CARGO_PKG_DESCRIPTION"));
 	const CLAP_MANUAL_URL: Option<&'static str> = None;
 	const CLAP_SUPPORT_URL: Option<&'static str> = None;
 	const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::Instrument, ClapFeature::Synthesizer];
