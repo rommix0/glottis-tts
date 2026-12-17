@@ -81,6 +81,11 @@ impl Screen {
 		self.click(at, draw);
 	}
 
+	// press or let go of the button
+	pub fn press(&mut self, at: Pos2, pressed: bool, draw: &mut dyn FnMut(&mut Ui)) {
+		self.frame(vec![Event::PointerMoved(at), self.button(at, pressed)], draw);
+	}
+
 	pub fn drag(&mut self, from: Pos2, to: Pos2, draw: &mut dyn FnMut(&mut Ui)) {
 		const STEPS: i32 = 8;
 		self.frame(vec![Event::PointerMoved(from)], draw);
