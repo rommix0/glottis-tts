@@ -11,8 +11,8 @@ project was loaded, and the selection and the undo steps go.
 
 */
 use egui::{
-	Align2, CursorIcon, Event, EventFilter, Frame, Id, Key, Modifiers, MouseWheelUnit, Pos2, Rect, Response, Sense, Stroke, StrokeKind, TextEdit,
-	Ui, UiBuilder, Vec2, pos2, vec2,
+	Align2, CursorIcon, Event, EventFilter, Frame, Id, Key, Modifiers, MouseWheelUnit, Pos2, Rect, Response,
+	Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
