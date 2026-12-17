@@ -120,6 +120,16 @@ Options include `--wav FILE`, `--voice N`, `--whisper`, `--rate R`, `--16bit`, `
 
 There is also a [browser demo](https://rommix0.github.io/glottis/) for speaking, singing and rapping. It is built from the repository's `web/` crate as WebAssembly; `web/src/lib.rs` says how.
 
+## Singing plugin
+
+`singer/` is Glottis Singer, a VST3 and CLAP instrument for Windows with its own piano roll: draw the notes, type a word on each, and it sings along with the DAW's position and tempo. A `-` on a note takes the next syllable of the word before it, or holds its vowel. The voice's formants, tilt, breath, level, flutter, jitter and shimmer can be automated. It sings the notes in its own window, not MIDI from the DAW.
+
+```bash
+python tools/build_singer.py
+```
+
+This puts the plugin and the licences of what is inside it in `dist/`. Copy `Glottis Singer.vst3` to `C:\Program Files\Common Files\VST3`, or `Glottis Singer.clap` to `C:\Program Files\Common Files\CLAP`.
+
 ## Tools
 
 The repository's `tools/` folder, which is not part of the crate, holds Python scripts for building and checking the project:
@@ -130,6 +140,7 @@ The repository's `tools/` folder, which is not part of the crate, holds Python s
 - `build_samples.py` renders the samples above (needs `ffmpeg`)
 - `compare_rates.py` compares the 22050 Hz and 44100 Hz builds band by band
 - `build_dist.py` gathers the release demo, docs and licences into a zip
+- `build_singer.py` builds the singing plugin in `singer/`
 - `build_nvda.py` builds the NVDA add-on in `nvda/` (64-bit NVDA 2026.1 or later)
 
 ## About
