@@ -3,23 +3,25 @@
 PLANNED SONGS
 
 Singer::plan works a whole song out ahead as a Plan: the phones to load, the
-melody and restart points. a Player then sings it a sample at a time, from
-any place in it. the player never allocates, so it can run in an audio
-callback while the plan is made on another thread.
+melody, the pitch it is rapped at and restart points. a Player then sings it
+a sample at a time, from any place in it. the player never allocates, so it
+can run in an audio callback while the plan is made on another thread.
 
 a restart point is a copy of the player itself, taken every POINT_EVERY_MS
 and at every phone. a seek takes the one before it and runs on from there.
-they are always sung with the first voice, so a seek lands the same way
-whatever voice the player has.
+they are always sung, with the first voice, so a seek lands the same way
+whatever voice and style the player has.
 
 a long rest is sung as its start and its end, with silence between them, so a
 note far along costs nothing to reach.
 
 */
 use alloc::{vec, vec::Vec};
-use crate::_f0::REF_HZ;
+use crate::_f0::{Contour, REF_HZ};
 use crate::_phone::{PAU, SIL};
-use crate::_sing::{Load, Melody, Note, Passage, Singer, Stream, arrange, singing_engine};
+use crate::_sing::{
+	Load, Melody, Note, Passage, Singer, Stream, Style, arrange, rap_contour, rap_utterance, singing_engine,
+};
 use crate::_synth;
 use crate::_vtm::{Voice, m_sr};
 
@@ -47,10 +49,11 @@ impl Step {
 
 /// A song worked out ahead by [`Singer::plan`], for a [`Player`] to sing from any place in it.
 pub struct Plan {
-	steps:  Vec<Step>,
-	melody: Melody,
-	points: Vec<Player>,	// restart points, the first at sample 0
-	len:    usize,
+	steps:   Vec<Step>,
+	melody:  Melody,
+	contour: Contour,		// the pitch when rapped
+	points:  Vec<Player>,	// restart points, the first at sample 0
+	len:     usize,
 }
 
 impl Plan {
@@ -59,8 +62,8 @@ impl Plan {
 	/// Whether there is nothing to sing.
 	pub fn is_empty(&self) -> bool { self.len == 0 }
 
-	fn new(steps: Vec<Step>, melody: Melody) -> Plan {
-		let mut plan = Plan { steps, melody, points: Vec::new(), len: 0 };
+	fn new(steps: Vec<Step>, melody: Melody, contour: Contour) -> Plan {
+		let mut plan = Plan { steps, melody, contour, points: Vec::new(), len: 0 };
 		let mut player = Player::new();
 		let mut points = vec![player.clone()];
 		let (mut last_at, mut last_step) = (0, 0);
@@ -87,11 +90,13 @@ impl core::fmt::Debug for Plan {
 
 impl Singer {
 	/// Work out a whole song ahead, its release after the last note included, with this singer's `humanize` and
-	/// `seed`. It is sung, whatever the `style`, by the voice of the [`Player`]. What this singer is singing
-	/// itself is left alone.
+	/// `seed`. The voice and the style are the [`Player`]'s. What this singer is singing itself is left alone.
 	pub fn plan(&mut self, notes: &[Note<'_>]) -> Plan {
 		let mut stream = Stream::new();
 		let (mut melody, spans) = arrange(notes, &mut self.dict, stream.clock, self.humanize, self.seed);
+		let mut contour = rap_contour();
+		let (utt, segs) = rap_utterance(&spans, 0);
+		contour.add_utterance(&utt, &segs);
 		// an engine that is only loaded, for what it leaves out of the phones' lengths
 		let mut timer = singing_engine();
 		let mut passage = Passage::new(spans);
@@ -107,7 +112,7 @@ impl Singer {
 			add(stream.flush(phone), &mut timer);
 			phone = SIL;
 		}
-		Plan::new(steps, melody)
+		Plan::new(steps, melody, contour)
 	}
 }
 
@@ -118,6 +123,7 @@ pub struct Player {
 	synth:     _synth::engine,
 	f0:        f32,		// the pitch the synthesizer read at its last frame
 	expression: f32,
+	style:     Style,
 	at:        i64,		// the next sample's place in the song
 	next_step: usize,
 	loaded:    usize,	// the step loaded last, which plays once the next one is loaded
@@ -138,11 +144,11 @@ impl core::fmt::Debug for Player {
 }
 
 impl Player {
-	/// A player at the start of a song, with the default voice and full expression.
+	/// A player at the start of a song, singing, with the default voice and full expression.
 	pub fn new() -> Player {
 		Player {
-			synth: singing_engine(), f0: REF_HZ, expression: 1.0, at: 0, next_step: 0, loaded: 0, until_gap: 0,
-			gap_next: 0, gap: 0, fresh: true,
+			synth: singing_engine(), f0: REF_HZ, expression: 1.0, style: Style::Sing, at: 0, next_step: 0, loaded: 0,
+			until_gap: 0, gap_next: 0, gap: 0, fresh: true,
 		}
 	}
 
@@ -156,13 +162,16 @@ impl Player {
 	/// move while a note sounds, like the voice.
 	pub fn set_expression(&mut self, expression: f32) { self.expression = expression; }
 
+	/// Sing or rap from the next sample on. It can change while a note sounds: the timing is the same.
+	pub fn set_style(&mut self, style: Style) { self.style = style; }
+
 	/// Go to a sample of the song. Before its start and after its end there is silence.
 	pub fn seek(&mut self, plan: &Plan, sample: i64) {
-		let (voice, expression) = (self.synth.voice(), self.expression);
+		let (voice, expression, style) = (self.synth.voice(), self.expression, self.style);
 		let k = plan.points.partition_point(|p| p.at <= sample).saturating_sub(1);
 		*self = plan.points[k].clone();
 		self.synth.set_voice(voice);
-		self.expression = expression;
+		(self.expression, self.style) = (expression, style);
 		if sample < 0 { self.at = sample; }
 		while self.at < sample && !self.is_done(plan) {
 			self.next(plan);
@@ -188,7 +197,10 @@ impl Player {
 		}
 		if self.synth.wants_frame() {
 			let (seg, frac) = self.synth.position();
-			let (f0, effort) = plan.melody.sound_at(seg, frac, &self.synth.voice(), self.expression);
+			let (f0, effort) = match self.style {
+				Style::Sing => plan.melody.sound_at(seg, frac, &self.synth.voice(), self.expression),
+				Style::Rap  => (plan.contour.hz_at(seg, frac), 0.0),
+			};
 			self.f0 = f0;
 			self.synth.set_effort(effort);
 		}
@@ -229,7 +241,7 @@ impl Player {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::{Singer, SpeechSink, VOICES, parse_score};
+	use crate::{Singer, SpeechSink, Style, VOICES, parse_score};
 	use core::{convert::Infallible, future::Future, pin::pin, task::{Context, Poll, Waker}};
 
 	const BIRTHDAY: &str = "r:300 67:300:happy 67:150:- 69:450:birthday 67:450:- 72:450:to 71:900:you r:300";
@@ -291,8 +303,9 @@ mod tests {
 	fn a_plan_plays_what_the_singer_sings() {
 		let notes = parse_score(BIRTHDAY).unwrap();
 		let plan = plan(BIRTHDAY);
-		for voice in [0, 2] {
+		for (voice, style) in [(0, Style::Sing), (2, Style::Sing), (0, Style::Rap), (2, Style::Rap)] {
 			let mut singer = Singer::new();
+			singer.style = style;
 			singer.set_voice(VOICES[voice]);
 			let mut sung = Samples(Vec::new());
 			let Ok(()) = block_on(singer.sing(&notes, &mut sung));
@@ -300,8 +313,42 @@ mod tests {
 			assert_eq!(plan.len(), sung.0.len());
 			let mut player = Player::new();
 			player.set_voice(VOICES[voice]);
+			player.set_style(style);
 			let x: Vec<f32> = (0..plan.len()).map(|_| player.next(&plan)).collect();
-			assert!(x == sung.0, "voice {} differs", voice);
+			assert!(x == sung.0, "voice {} differs, {:?}", voice, style);
+		}
+	}
+
+	#[test]
+	fn a_seek_keeps_the_style() {
+		let plan = plan(BIRTHDAY);
+		let from = |style: Style| {
+			let mut player = Player::new();
+			player.set_style(style);
+			player.seek(&plan, ms(2000) as i64);
+			(0..ms(500)).map(|_| player.next(&plan)).collect::<Vec<f32>>()
+		};
+		assert!(from(Style::Sing) == played(&plan, 0, ms(2000) as i64, ms(500)));
+		assert!(from(Style::Rap) != from(Style::Sing));
+	}
+
+	#[test]
+	fn a_change_of_style_does_not_click() {
+		// to speech and back, from a low note and a high one
+		for key in [48, 60, 72] {
+			let plan = plan(&format!("{key}:3000:la"));
+			let sung = |style_at: &dyn Fn(usize) -> Style| {
+				let mut player = Player::new();
+				let x: Vec<f32> = (0..ms(2500)).map(|i| {
+					player.set_style(style_at(i));
+					player.next(&plan)
+				}).collect();
+				// only around the changes: further on, a vibrato's peak can touch the clip in plain singing too
+				loudest_top(&x[ms(990)..ms(1040)]).max(loudest_top(&x[ms(1290)..ms(1340)]))
+			};
+			let still = sung(&|_| Style::Sing).max(sung(&|_| Style::Rap));
+			let moved = sung(&|i| if (ms(1000)..ms(1300)).contains(&i) { Style::Rap } else { Style::Sing });
+			assert!(moved < still + 6.0, "key {}: {} dB for {}", key, moved, still);
 		}
 	}
 

@@ -581,7 +581,7 @@ fn phrases(tones: &[Tone], spans: &[Span]) -> Vec<Range<usize>> {
 
 // rapped, the passage as an utterance for the speech contour: its words, syllables and stress at the sung
 // lengths, a phrase between rests; and the stream index each segment plays as, counting from first_seg
-fn rap_utterance(spans: &[Span], first_seg: usize) -> (Utterance, Vec<usize>) {
+pub(crate) fn rap_utterance(spans: &[Span], first_seg: usize) -> (Utterance, Vec<usize>) {
 	let mut utt = Utterance {
 		segs: Vec::new(), syls: Vec::new(), words: Vec::new(), phrases: Vec::new(), kind: Kind::Statement,
 	};
@@ -636,6 +636,13 @@ fn end_phrase(utt: &mut Utterance, phrase_start: &mut usize, end: Boundary) {
 		utt.phrases.push(Phrase { words: *phrase_start..utt.words.len(), end });
 		*phrase_start = utt.words.len();
 	}
+}
+
+// a speech contour for rapping, with nothing in it yet
+pub(crate) fn rap_contour() -> _f0::Contour {
+	let mut contour = _f0::Contour::new();
+	contour.accent_max_ms = RAP_ACCENT_MS;
+	contour
 }
 
 // the notes and the segments played, on the song clock
@@ -961,8 +968,6 @@ impl core::fmt::Debug for Singer {
 impl Singer {
 	/// A singer with the default voice, singing, with `humanize` and `expression` at 1.
 	pub fn new() -> Singer {
-		let mut contour = _f0::Contour::new();
-		contour.accent_max_ms = RAP_ACCENT_MS;
 		Singer {
 			synth:    singing_engine(),
 			trace:    false,
@@ -971,7 +976,7 @@ impl Singer {
 			expression: 1.0,
 			seed:     1,
 			melody:   Melody { tones: Vec::new(), segs: Vec::new(), wander_st: 0.0, seed: 1 },
-			contour,
+			contour:  rap_contour(),
 			dict:     dictreader::new(),
 			stream:   Stream::new(),
 			prev_seg: 0,
@@ -1029,7 +1034,7 @@ impl Singer {
 		}
 		if load.start(&mut self.synth) {
 			let v = self.synth.voice();
-			let (melody, contour) = (&self.melody, &mut self.contour);
+			let (melody, contour) = (&self.melody, &self.contour);
 			match self.style {
 				Style::Sing => {
 					let x = self.expression;
@@ -1097,8 +1102,7 @@ mod tests {
 		assert_eq!(utt.phrases.len(), 1);
 		assert!(utt.phrases[0].end == Boundary::Period);
 		assert!(stream.len() == utt.segs.len() && stream.windows(2).all(|w| w[0] < w[1]));
-		let mut contour = _f0::Contour::new();
-		contour.accent_max_ms = RAP_ACCENT_MS;
+		let mut contour = rap_contour();
 		contour.add_utterance(&utt, &stream);
 		let mut accents = 0;
 		for (i, seg) in utt.segs.iter().enumerate() {

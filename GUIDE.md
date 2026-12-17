@@ -263,12 +263,13 @@ with singer.plan and sing it with a Player:
     player.seek(&plan, 22050);           // one second in, at 22050 Hz
     let x = player.next(&plan);          // one sample, -1 to 1
 
-A Player never allocates, and its voice can change at any sample. A plan is
-always sung, whatever the style. plan.len() is its length in samples.
+A Player never allocates, and its voice can change at any sample. So can its
+style: player.set_style(Style::Rap) raps the same plan. plan.len() is its
+length in samples.
 
 To rap the notes instead, set singer.style = Style::Rap. The timing stays
-the same, but the pitch is spoken: the voice's own speaking pitch, with the
-melody's ups and downs squeezed to about a third.
+the same, but the pitch is spoken: the voice's own, with the ups and downs of
+speech in place of the melody's. A rest ends a phrase.
 
 ## 8. WITHOUT THE STANDARD LIBRARY
 The library is #![no_std] and uses alloc, so the program must provide a global
