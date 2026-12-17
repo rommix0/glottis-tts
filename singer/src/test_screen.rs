@@ -118,6 +118,14 @@ impl Screen {
 		texts
 	}
 
+	// what the last frame put on the clipboard
+	pub fn copied(&self) -> Option<String> {
+		self.last.as_ref()?.platform_output.commands.iter().find_map(|command| match command {
+			egui::OutputCommand::CopyText(text) => Some(text.clone()),
+			_ => None,
+		})
+	}
+
 	// paint the last frame to a PPM image
 	pub fn save(&self, path: &Path) {
 		let (width, height) = ((self.size.x * self.ppp) as usize, (self.size.y * self.ppp) as usize);

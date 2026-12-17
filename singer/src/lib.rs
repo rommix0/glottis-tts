@@ -21,6 +21,7 @@ mod test_screen;
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use nice_plug::prelude::*;
 use nice_plug_egui::EguiEditor;
 use editor::SingerApp;
@@ -93,11 +94,21 @@ impl Plugin for GlottisSinger {
 			bpm: transport.tempo,
 			offline: self.offline,
 		};
+		self.shared.playhead.store(pos.beats.unwrap_or(f64::NAN), Ordering::Relaxed);
+		self.shared.bar.store(beats_in_bar(transport), Ordering::Relaxed);
 		let params = &self.params;
 		playback.render(pos, mono, |samples| params.voice_at(samples as u32));
 		for x in mono.iter_mut() { *x *= gain(params.volume.smoothed.next()); }
 		for other in others { other.copy_from_slice(mono); }
 		ProcessStatus::KeepAlive
+	}
+}
+
+// a beat is a quarter note, whatever the time signature counts in
+fn beats_in_bar(transport: &Transport) -> f64 {
+	match (transport.time_sig_numerator, transport.time_sig_denominator) {
+		(Some(count), Some(unit)) if count > 0 && unit > 0 => count as f64 * 4.0 / unit as f64,
+		_ => 4.0,
 	}
 }
 

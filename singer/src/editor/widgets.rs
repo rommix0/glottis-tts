@@ -147,6 +147,13 @@ pub fn plate(ui: &Ui, rect: Rect, name: &str, is_on: bool) -> Response {
 	r
 }
 
+pub fn button(ui: &Ui, rect: Rect, name: &str, is_on: bool) -> Response {
+	let r = plate(ui, rect, name, is_on);
+	let ink = if is_on { theme::ACCENT } else { theme::TEXT };
+	ui.painter().text(rect.center(), Align2::CENTER_CENTER, name, theme::plain(13.0), ink);
+	r
+}
+
 // small spaced capitals over a group of controls
 pub fn caption(ui: &Ui, at: Pos2, anchor: Align2, text: &str) -> Rect {
 	let format = TextFormat { extra_letter_spacing: 1.3, ..TextFormat::simple(theme::bold(11.0), theme::MUTED) };

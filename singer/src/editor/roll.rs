@@ -1,0 +1,754 @@
+/*
+
+THE PIANO ROLL
+
+draws the notes and edits them. a drag only shows where the notes would go;
+the song changes once, when the button is let go, so each is one undo step and
+one new plan. undo keeps whole scores: they are small.
+
+the roll remembers the song as it last saw it. when another one turns up, a
+project was loaded, and the selection and the undo steps go.
+
+*/
+use egui::{
+	Align2, CursorIcon, Event, Id, Key, Modifiers, MouseWheelUnit, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui,
+	Vec2, pos2, vec2,
+};
+use parking_lot::RwLock;
+use serde::{Deserialize, Serialize};
+use super::{theme, widgets};
+use crate::score::{HOLD, MAX_KEY, MIN_KEY, MIN_LEN, NEW_LYRIC, SavedSong, Score, SongNote};
+
+const ROW:         f32 = 24.0;		// points a semitone
+const BEAT_WIDTH:  f32 = 84.0;		// points a beat, before any zooming
+const BEAT_WIDTHS: (f32, f32) = (16.0, 600.0);
+const KEYS_WIDTH:  f32 = 36.0;
+const RULER:       f32 = 18.0;
+const EDGE:        f32 = 7.0;		// points from a note's end where a drag changes its length
+const LINE:        f32 = 40.0;		// points a step of the wheel scrolls
+const ZOOM_STEP:   f32 = 1.15;
+const FIRST_KEY:   u8 = 72;			// the top row when the window opens
+const UNDO_STEPS:  usize = 100;
+const FREE_STEP:   f64 = 0.25;		// beats a click draws with snap off
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Tool {
+	Select,
+	Draw,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Snap {
+	Off,
+	Quarter,
+	Eighth,
+	EighthTriplet,
+	Sixteenth,
+	SixteenthTriplet,
+	ThirtySecond,
+}
+impl Snap {
+	const ALL: [Snap; 7] = [
+		Snap::Off, Snap::Quarter, Snap::Eighth, Snap::EighthTriplet, Snap::Sixteenth, Snap::SixteenthTriplet,
+		Snap::ThirtySecond,
+	];
+
+	fn name(self) -> &'static str {
+		match self {
+			Snap::Off => "Off",
+			Snap::Quarter => "1/4",
+			Snap::Eighth => "1/8",
+			Snap::EighthTriplet => "1/8 triplet",
+			Snap::Sixteenth => "1/16",
+			Snap::SixteenthTriplet => "1/16 triplet",
+			Snap::ThirtySecond => "1/32",
+		}
+	}
+
+	// steps in a beat, None when off
+	fn per_beat(self) -> Option<f64> {
+		match self {
+			Snap::Off => None,
+			Snap::Quarter => Some(1.0),
+			Snap::Eighth => Some(2.0),
+			Snap::EighthTriplet => Some(3.0),
+			Snap::Sixteenth => Some(4.0),
+			Snap::SixteenthTriplet => Some(6.0),
+			Snap::ThirtySecond => Some(8.0),
+		}
+	}
+
+	// the nearest step
+	pub fn round(self, beat: f64) -> f64 { self.per_beat().map_or(beat, |n| (beat * n).round() / n) }
+
+	// the step this is in
+	fn floor(self, beat: f64) -> f64 { self.per_beat().map_or(beat, |n| (beat * n).floor() / n) }
+
+	// how far to move something by, so that it lands on a step. less than half a step is no move
+	fn shift(self, from: f64, by: f64) -> f64 {
+		match self.per_beat() {
+			Some(n) if by.abs() < 0.5 / n => 0.0,
+			_ => self.round(from + by) - from,
+		}
+	}
+}
+
+// what a drag does
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+	Draw,
+	Move(usize),	// with the note held
+	Resize(usize),
+	Frame,			// choose the notes in a box
+}
+
+#[derive(Clone, Copy)]
+struct Drag {
+	action: Action,
+	from:   (f64, f64),		// beat and key, as places in the roll rather than on the screen
+	to:     (f64, f64),
+}
+
+// copied notes, as text on the clipboard
+#[derive(Serialize, Deserialize)]
+struct Copied { glottis_notes: Vec<SongNote> }
+
+// what the DAW says about time
+#[derive(Clone, Copy)]
+pub struct HostTime {
+	pub playhead: Option<f64>,	// beats
+	pub bpm:      f64,
+	pub bar:      f64,			// beats in a bar
+}
+
+pub struct Roll {
+	tool:          Tool,
+	snap:          Snap,
+	pub selected:  Vec<usize>,
+	pub seen:      Score,			// the song as of the last frame
+	left:          f64,				// the beat at the left edge
+	top:           f32,				// points scrolled down from the highest key
+	beat_width:    f32,
+	beats_in_view: f64,
+	drag:          Option<Drag>,
+	undo:          Vec<Score>,
+	redo:          Vec<Score>,
+	playhead:      Option<f64>,		// as of the last frame
+}
+
+impl Default for Roll {
+	fn default() -> Roll {
+		Roll {
+			tool: Tool::Draw,
+			snap: Snap::Eighth,
+			selected: Vec::new(),
+			seen: Score::default(),
+			left: 0.0,
+			top: (MAX_KEY - FIRST_KEY) as f32 * ROW,
+			beat_width: BEAT_WIDTH,
+			beats_in_view: 0.0,
+			drag: None,
+			undo: Vec::new(),
+			redo: Vec::new(),
+			playhead: None,
+		}
+	}
+}
+
+impl Roll {
+	// look at the song, before anything is drawn from it
+	pub fn refresh(&mut self, song: &RwLock<SavedSong>) {
+		let song = song.read();
+		if song.score == self.seen { return; }
+		self.seen = song.score.clone();
+		self.selected.clear();
+		self.drag = None;
+		self.undo.clear();
+		self.redo.clear();
+	}
+
+	pub fn ui(&mut self, ui: &mut Ui, rect: Rect, song: &RwLock<SavedSong>, time: HostTime) {
+		self.draw_tools(ui, rect.with_max_y(rect.top() + widgets::CONTROL_HEIGHT));
+		let below = rect.with_min_y(rect.top() + widgets::CONTROL_HEIGHT + 8.0);
+		let grid = Rect::from_min_max(below.min + vec2(KEYS_WIDTH, RULER), below.max);
+		let id = ui.id().with("roll");
+		let r = ui.interact(grid, id, Sense::click_and_drag());
+		self.scroll(ui, &r);
+		self.follow(time);
+		self.point(ui, &r, song);
+		if ui.memory(|m| m.has_focus(id)) { self.keys(ui, song, time); }
+		self.draw_grid(ui, grid, time.bar);
+		self.draw_ruler(ui, grid, time.bar);
+		self.draw_keys(ui, below.with_min_y(grid.top()).with_max_x(grid.left()));
+		self.draw_notes(ui, grid);
+		if let Some(beat) = time.playhead { self.draw_playhead(ui, grid, beat); }
+	}
+
+	// EDITS
+
+	// change the song in one undo step. change says which notes to select
+	pub fn edit(&mut self, song: &RwLock<SavedSong>, change: impl FnOnce(&mut Score) -> Vec<usize>) {
+		let mut now = self.seen.clone();
+		self.selected = change(&mut now);
+		if now == self.seen { return; }
+		song.write().score = now.clone();
+		self.undo.push(std::mem::replace(&mut self.seen, now));
+		if self.undo.len() > UNDO_STEPS { self.undo.remove(0); }
+		self.redo.clear();
+	}
+
+	fn step_back(&mut self, song: &RwLock<SavedSong>) {
+		let Some(score) = self.undo.pop() else { return };
+		let was = self.show(song, score);
+		self.redo.push(was);
+	}
+
+	fn step_forward(&mut self, song: &RwLock<SavedSong>) {
+		let Some(score) = self.redo.pop() else { return };
+		let was = self.show(song, score);
+		self.undo.push(was);
+	}
+
+	// put another score in the song's place. returns the one that was there
+	fn show(&mut self, song: &RwLock<SavedSong>, score: Score) -> Score {
+		song.write().score = score.clone();
+		self.selected.clear();
+		self.drag = None;
+		std::mem::replace(&mut self.seen, score)
+	}
+
+	fn selected_notes(&self) -> Vec<SongNote> { self.selected.iter().map(|&i| self.seen.notes()[i].clone()).collect() }
+
+	// PLACES
+
+	fn x(&self, grid: Rect, beat: f64) -> f32 { grid.left() + (beat - self.left) as f32 * self.beat_width }
+
+	// the top of a key's row. it takes a place between keys too
+	fn y(&self, grid: Rect, key: f64) -> f32 { grid.top() - self.top + (MAX_KEY as f64 - key) as f32 * ROW }
+
+	// the beat and key at a point
+	fn place(&self, grid: Rect, at: Pos2) -> (f64, f64) {
+		let beat = self.left + ((at.x - grid.left()) / self.beat_width) as f64;
+		let rows = (at.y - grid.top() + self.top) / ROW;
+		(beat.max(0.0), MAX_KEY as f64 + 1.0 - rows as f64)
+	}
+
+	fn note_rect(&self, grid: Rect, note: &SongNote) -> Rect {
+		let top = self.y(grid, note.key as f64) + 2.0;
+		let right = self.x(grid, note.end()) - 2.0;
+		Rect::from_min_max(pos2(self.x(grid, note.start), top), pos2(right, top + ROW - 4.0))
+	}
+
+	// the note at a point
+	fn note_at(&self, grid: Rect, at: Pos2) -> Option<usize> {
+		let (beat, key) = self.place(grid, at);
+		self.seen.notes().iter().position(|n| n.key == key.floor() as u8 && (n.start..n.end()).contains(&beat))
+	}
+
+	// THE MOUSE
+
+	fn point(&mut self, ui: &Ui, r: &Response, song: &RwLock<SavedSong>) {
+		let grid = r.rect;
+		let (adds, origin) = ui.input(|i| (i.modifiers.shift || i.modifiers.ctrl, i.pointer.press_origin()));
+		if let Some(at) = r.hover_pos() { self.set_cursor(ui, grid, at); }
+		if r.clicked() || r.drag_started() { r.request_focus(); }
+		if let Some(at) = origin.filter(|_| r.drag_started()) { self.start_drag(grid, at, adds); }
+		if let (Some(drag), Some(at)) = (self.drag, r.interact_pointer_pos()) {
+			self.drag = Some(Drag { to: self.place(grid, at), ..drag });
+		}
+		if r.drag_stopped() && let Some(drag) = self.drag.take() { self.finish(song, drag, adds); }
+		if r.clicked() && let Some(at) = r.interact_pointer_pos() { self.click(grid, at, adds, song); }
+	}
+
+	fn action_at(&self, grid: Rect, at: Pos2) -> Action {
+		match self.note_at(grid, at) {
+			Some(i) => {
+				let note = self.note_rect(grid, &self.seen.notes()[i]);
+				let is_at_end = note.right() - at.x < EDGE.min(note.width() / 3.0);
+				if is_at_end { Action::Resize(i) } else { Action::Move(i) }
+			}
+			None if self.tool == Tool::Draw => Action::Draw,
+			None => Action::Frame,
+		}
+	}
+
+	fn set_cursor(&self, ui: &Ui, grid: Rect, at: Pos2) {
+		ui.ctx().set_cursor_icon(match self.drag.map_or_else(|| self.action_at(grid, at), |d| d.action) {
+			Action::Draw => CursorIcon::Crosshair,
+			Action::Move(_) => CursorIcon::Grab,
+			Action::Resize(_) => CursorIcon::ResizeHorizontal,
+			Action::Frame => CursorIcon::Default,
+		});
+	}
+
+	fn start_drag(&mut self, grid: Rect, at: Pos2, adds: bool) {
+		let action = self.action_at(grid, at);
+		match action {
+			Action::Move(i) | Action::Resize(i) if !self.selected.contains(&i) => {
+				if !adds { self.selected.clear(); }
+				self.selected.push(i);
+			}
+			Action::Draw => self.selected.clear(),
+			_ => (),
+		}
+		let from = self.place(grid, at);
+		self.drag = Some(Drag { action, from, to: from });
+	}
+
+	fn finish(&mut self, song: &RwLock<SavedSong>, drag: Drag, adds: bool) {
+		if drag.action == Action::Frame {
+			let mut inside = self.framed(&drag);
+			if adds { inside.extend(&self.selected); }
+			inside.sort();
+			inside.dedup();
+			self.selected = inside;
+			return;
+		}
+		let old = if drag.action == Action::Draw { Vec::new() } else { self.selected.clone() };
+		let new = self.dragged(&drag);
+		self.edit(song, |score| score.replace(&old, new));
+	}
+
+	// a click without a drag
+	fn click(&mut self, grid: Rect, at: Pos2, adds: bool, song: &RwLock<SavedSong>) {
+		match self.note_at(grid, at) {
+			Some(i) if adds && self.selected.contains(&i) => self.selected.retain(|&k| k != i),
+			Some(i) => {
+				if !adds { self.selected.clear(); }
+				self.selected.push(i);
+				self.selected.sort();
+			}
+			None if self.tool == Tool::Draw => {
+				let here = self.place(grid, at);
+				let new = self.drawn(here, here);
+				self.edit(song, |score| score.replace(&[], vec![new]));
+			}
+			None => self.selected.clear(),
+		}
+	}
+
+	// the notes a box touches
+	fn framed(&self, drag: &Drag) -> Vec<usize> {
+		let beats = drag.from.0.min(drag.to.0)..=drag.from.0.max(drag.to.0);
+		let keys = drag.from.1.min(drag.to.1).floor()..=drag.from.1.max(drag.to.1).floor();
+		let mut inside = Vec::new();
+		for (i, n) in self.seen.notes().iter().enumerate() {
+			let is_in_time = n.start <= *beats.end() && n.end() > *beats.start();
+			if is_in_time && keys.contains(&(n.key as f64)) { inside.push(i); }
+		}
+		inside
+	}
+
+	// the notes a drag would leave: the new one, or the selected ones where they went
+	fn dragged(&self, drag: &Drag) -> Vec<SongNote> {
+		let mut notes = self.selected_notes();
+		let by = drag.to.0 - drag.from.0;
+		match drag.action {
+			Action::Draw => notes = vec![self.drawn(drag.from, drag.to)],
+			Action::Move(held) => {
+				let beats = self.snap.shift(self.seen.notes()[held].start, by);
+				let keys = drag.to.1.floor() as i32 - drag.from.1.floor() as i32;
+				shift_notes(&mut notes, beats, keys);
+			}
+			Action::Resize(held) => {
+				let longer = self.snap.shift(self.seen.notes()[held].end(), by);
+				for n in &mut notes { n.len = (n.len + longer).max(MIN_LEN); }
+			}
+			Action::Frame => (),
+		}
+		notes
+	}
+
+	fn drawn(&self, from: (f64, f64), to: (f64, f64)) -> SongNote {
+		let step = self.snap.per_beat().map_or(FREE_STEP, |n| 1.0 / n);
+		let (first, last) = (from.0.min(to.0), from.0.max(to.0));
+		let start = self.snap.floor(first);
+		let end = if first == last { start + step } else { self.snap.round(last) };
+		let shortest = if self.snap == Snap::Off { MIN_LEN } else { step };
+		let key = (from.1.floor() as u8).clamp(MIN_KEY, MAX_KEY);
+		SongNote { start, len: (end - start).max(shortest), key, lyric: NEW_LYRIC.to_string() }
+	}
+
+	// THE VIEW
+
+	fn scroll(&mut self, ui: &Ui, r: &Response) {
+		if let Some(at) = r.hover_pos() {
+			for event in ui.input(|i| i.events.clone()) {
+				let Event::MouseWheel { unit, delta, modifiers, .. } = event else { continue };
+				let points = if unit == MouseWheelUnit::Point { delta } else { delta * LINE };
+				self.wheel(r.rect, at, points, modifiers);
+			}
+		}
+		self.left = self.left.max(0.0);
+		self.beats_in_view = (r.rect.width() / self.beat_width) as f64;
+		let lowest = (MAX_KEY - MIN_KEY + 1) as f32 * ROW - r.rect.height();
+		self.top = self.top.clamp(0.0, lowest.max(0.0));
+	}
+
+	fn wheel(&mut self, grid: Rect, at: Pos2, points: Vec2, modifiers: Modifiers) {
+		if modifiers.ctrl {
+			// the beat under the pointer stays there
+			let (beat, _) = self.place(grid, at);
+			let width = self.beat_width * ZOOM_STEP.powf(points.y / LINE);
+			self.beat_width = width.clamp(BEAT_WIDTHS.0, BEAT_WIDTHS.1);
+			self.left = beat - ((at.x - grid.left()) / self.beat_width) as f64;
+			return;
+		}
+		let points = if modifiers.shift { vec2(points.x + points.y, 0.0) } else { points };
+		self.left -= (points.x / self.beat_width) as f64;
+		self.top -= points.y;
+	}
+
+	// keep a moving playhead in view, a page at a time
+	fn follow(&mut self, time: HostTime) {
+		let has_moved = time.playhead != self.playhead;
+		self.playhead = time.playhead;
+		let Some(beat) = time.playhead.filter(|&b| has_moved && b >= 0.0 && self.drag.is_none()) else { return };
+		let is_in_view = (self.left..self.left + self.beats_in_view).contains(&beat);
+		if !is_in_view { self.left = (beat / time.bar).floor() * time.bar; }
+	}
+
+	// THE KEYBOARD
+
+	fn keys(&mut self, ui: &Ui, song: &RwLock<SavedSong>, time: HostTime) {
+		for event in ui.input(|i| i.events.clone()) {
+			match event {
+				Event::Copy => self.copy(ui),
+				Event::Cut => {
+					self.copy(ui);
+					self.delete(song);
+				}
+				// pasted text can come as typed text
+				Event::Paste(text) | Event::Text(text) => self.paste(&text, song, time),
+				Event::Key { key, pressed: true, modifiers, .. } => self.key(key, modifiers, song),
+				_ => (),
+			}
+		}
+	}
+
+	fn key(&mut self, key: Key, modifiers: Modifiers, song: &RwLock<SavedSong>) {
+		match key {
+			Key::Delete | Key::Backspace => self.delete(song),
+			Key::A if modifiers.ctrl => self.selected = (0..self.seen.notes().len()).collect(),
+			Key::Z if modifiers.ctrl && modifiers.shift => self.step_forward(song),
+			Key::Z if modifiers.ctrl => self.step_back(song),
+			Key::Y if modifiers.ctrl => self.step_forward(song),
+			_ => (),
+		}
+	}
+
+	fn delete(&mut self, song: &RwLock<SavedSong>) {
+		let old = self.selected.clone();
+		self.edit(song, |score| score.replace(&old, Vec::new()));
+	}
+
+	fn copy(&self, ui: &Ui) {
+		if self.selected.is_empty() { return; }
+		let copied = Copied { glottis_notes: self.selected_notes() };
+		if let Ok(text) = serde_json::to_string(&copied) { ui.ctx().copy_text(text); }
+	}
+
+	// put copied notes at the playhead, the first of them on a step
+	fn paste(&mut self, text: &str, song: &RwLock<SavedSong>, time: HostTime) {
+		let Ok(Copied { glottis_notes: mut notes }) = serde_json::from_str(text) else { return };
+		let first = notes.iter().map(|n| n.start).fold(f64::MAX, f64::min);
+		let to = self.snap.round(time.playhead.unwrap_or(0.0).max(0.0));
+		for n in &mut notes { n.start += to - first; }
+		self.edit(song, |score| score.replace(&[], notes));
+	}
+
+	// DRAWING
+
+	fn draw_tools(&mut self, ui: &Ui, rect: Rect) {
+		widgets::caption(ui, rect.left_center(), Align2::LEFT_CENTER, "NOTES & LYRICS");
+		let snap_name = format!("Snap {}", self.snap.name());
+		let mut right = rect.right();
+		let mut button = |width: f32, name: &str, is_on: bool| {
+			let place = Rect::from_min_max(pos2(right - width, rect.top()), pos2(right, rect.bottom()));
+			right -= width + 8.0;
+			widgets::button(ui, place, name, is_on)
+		};
+		let snap = button(130.0, &snap_name, false);
+		if button(64.0, "Draw", self.tool == Tool::Draw).clicked() { self.tool = Tool::Draw; }
+		if button(64.0, "Select", self.tool == Tool::Select).clicked() { self.tool = Tool::Select; }
+		egui::Popup::menu(&snap).id(Id::new("snap")).show(|ui| {
+			for choice in Snap::ALL {
+				if ui.selectable_label(choice == self.snap, choice.name()).clicked() { self.snap = choice; }
+			}
+		});
+	}
+
+	fn draw_grid(&self, ui: &Ui, grid: Rect, bar: f64) {
+		let painter = ui.painter().with_clip_rect(grid);
+		painter.rect_filled(grid, 0.0, theme::ROLL);
+		for key in MIN_KEY..=MAX_KEY {
+			let row = Rect::from_min_size(pos2(grid.left(), self.y(grid, key as f64)), vec2(grid.width(), ROW));
+			if is_black(key) { painter.rect_filled(row, 0.0, theme::BLACK_ROW); }
+			painter.hline(grid.x_range(), row.bottom(), Stroke::new(1.0, theme::ROW_LINE));
+		}
+		// the steps, unless they are too close to tell apart
+		let per_beat = self.snap.per_beat().filter(|n| self.beat_width as f64 / n >= 8.0).unwrap_or(1.0);
+		let first = (self.left * per_beat).ceil() as i64;
+		let last = ((self.left + self.beats_in_view) * per_beat).floor() as i64;
+		for step in first..=last {
+			let beat = step as f64 / per_beat;
+			let color = if is_multiple(beat, bar) {
+				theme::BAR_LINE
+			} else if is_multiple(beat, 1.0) {
+				theme::TRACK
+			} else {
+				theme::ROW_LINE
+			};
+			painter.vline(self.x(grid, beat), grid.y_range(), Stroke::new(1.0, color));
+		}
+	}
+
+	fn draw_ruler(&self, ui: &Ui, grid: Rect, bar: f64) {
+		const NARROW: f32 = 34.0;		// beats closer than this get a number at each bar only
+		let painter = ui.painter().with_clip_rect(grid.with_min_y(grid.top() - RULER));
+		let first = self.left.floor() as i64;
+		let last = (self.left + self.beats_in_view).ceil() as i64;
+		for beat in first..=last {
+			let beat = beat as f64;
+			let in_bar = beat.rem_euclid(bar);
+			if self.beat_width < NARROW && in_bar != 0.0 { continue; }
+			let at = pos2(self.x(grid, beat) + 2.0, grid.top() - 4.0);
+			let text = format!("{}.{}", (beat / bar).floor() + 1.0, in_bar.floor() + 1.0);
+			painter.text(at, Align2::LEFT_BOTTOM, text, theme::mono(11.0), theme::MUTED);
+		}
+	}
+
+	fn draw_keys(&self, ui: &Ui, rect: Rect) {
+		const NAMES: [&str; 12] = ["C", "", "D", "", "E", "F", "", "G", "", "A", "", "B"];
+		let painter = ui.painter().with_clip_rect(rect);
+		for key in MIN_KEY..=MAX_KEY {
+			let row = Rect::from_min_size(pos2(rect.left(), self.y(rect, key as f64)), vec2(rect.width(), ROW - 1.0));
+			painter.rect_filled(row, 0.0, if is_black(key) { theme::CONTROL } else { theme::TRACK });
+			if is_black(key) { continue; }
+			let name = format!("{}{}", NAMES[key as usize % 12], key / 12 - 1);
+			let at = row.left_center() + vec2(5.0, 0.0);
+			painter.text(at, Align2::LEFT_CENTER, name, theme::mono(11.0), theme::TEXT_2);
+		}
+	}
+
+	fn draw_notes(&self, ui: &Ui, grid: Rect) {
+		let painter = ui.painter().with_clip_rect(grid);
+		let is_editing = self.drag.is_some_and(|d| matches!(d.action, Action::Move(_) | Action::Resize(_)));
+		for (i, note) in self.seen.notes().iter().enumerate() {
+			let is_selected = self.selected.contains(&i);
+			if !(is_selected && is_editing) { self.draw_note(&painter, grid, note, is_selected); }
+		}
+		let Some(drag) = &self.drag else { return };
+		if drag.action != Action::Frame {
+			for note in self.dragged(drag) { self.draw_note(&painter, grid, &note, true); }
+			return;
+		}
+		// a key's place is at the bottom of its row
+		let corner = |(beat, key): (f64, f64)| pos2(self.x(grid, beat), self.y(grid, key) + ROW);
+		let frame = Rect::from_two_pos(corner(drag.from), corner(drag.to));
+		painter.rect(frame, 0.0, theme::FRAME, Stroke::new(1.0, theme::ACCENT), StrokeKind::Inside);
+	}
+
+	fn draw_note(&self, painter: &egui::Painter, grid: Rect, note: &SongNote, is_selected: bool) {
+		let rect = self.note_rect(grid, note);
+		if !rect.intersects(grid) { return; }
+		let (fill, edge, ink) = if is_selected {
+			(theme::ACCENT, theme::NOTE_SELECTED_EDGE, theme::ON_ACCENT)
+		} else {
+			(theme::NOTE, theme::NOTE_EDGE, theme::TEXT)
+		};
+		painter.rect(rect, 4.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+		let lyric = if note.lyric == HOLD { "\u{2013}" } else { &note.lyric };
+		let inside = painter.with_clip_rect(rect.shrink(2.0));
+		inside.text(rect.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, lyric, theme::plain(12.0), ink);
+	}
+
+	fn draw_playhead(&self, ui: &Ui, grid: Rect, beat: f64) {
+		let x = self.x(grid, beat);
+		if grid.x_range().contains(x) {
+			ui.painter().vline(x, grid.top() - 4.0..=grid.bottom(), Stroke::new(1.5, theme::PLAYHEAD));
+		}
+	}
+}
+
+// move notes together, stopping them all where the first one meets the end of the roll
+fn shift_notes(notes: &mut [SongNote], beats: f64, keys: i32) {
+	let earliest = notes.iter().map(|n| n.start).fold(f64::MAX, f64::min);
+	let lowest = notes.iter().map(|n| n.key).min().unwrap_or(MIN_KEY);
+	let highest = notes.iter().map(|n| n.key).max().unwrap_or(MAX_KEY);
+	let beats = beats.max(-earliest);
+	let keys = keys.clamp(MIN_KEY as i32 - lowest as i32, MAX_KEY as i32 - highest as i32);
+	for n in notes {
+		n.start += beats;
+		n.key = (n.key as i32 + keys) as u8;
+	}
+}
+
+fn is_black(key: u8) -> bool { [1, 3, 6, 8, 10].contains(&(key % 12)) }
+
+fn is_multiple(beat: f64, of: f64) -> bool { (beat / of - (beat / of).round()).abs() < 1e-6 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::test_screen::Screen;
+
+	const RECT: Rect = Rect::from_min_max(Pos2::ZERO, pos2(720.0, 480.0));
+	const CTRL: Modifiers = Modifiers { ctrl: true, command: true, ..Modifiers::NONE };
+
+	// a roll on a screen of its own, with its song
+	struct Bench {
+		roll:     Roll,
+		song:     RwLock<SavedSong>,
+		screen:   Screen,
+		playhead: Option<f64>,
+	}
+	impl Bench {
+		// (start, length, key, lyric)
+		fn new(notes: &[(f64, f64, u8, &str)]) -> Bench {
+			let mut song = SavedSong::default();
+			let note = |&(start, len, key, lyric): &(f64, f64, u8, &str)| SongNote { start, len, key, lyric: lyric.into() };
+			song.score.replace(&[], notes.iter().map(note).collect());
+			let screen = Screen::new(RECT.width(), RECT.height(), 1.0);
+			Bench { roll: Roll::default(), song: RwLock::new(song), screen, playhead: None }
+		}
+
+		fn with(&mut self, act: impl FnOnce(&mut Screen, &mut dyn FnMut(&mut Ui))) {
+			let time = HostTime { playhead: self.playhead, bpm: 120.0, bar: 4.0 };
+			let (roll, song) = (&mut self.roll, &self.song);
+			act(&mut self.screen, &mut |ui| {
+				roll.refresh(song);
+				roll.ui(ui, RECT, song, time);
+			});
+		}
+
+		// where a beat and key are on the screen, in the middle of the row
+		fn at(&self, beat: f64, key: u8) -> Pos2 {
+			let grid = RECT.with_min_y(widgets::CONTROL_HEIGHT + 8.0 + RULER).with_min_x(KEYS_WIDTH);
+			pos2(self.roll.x(grid, beat), self.roll.y(grid, key as f64) + ROW / 2.0)
+		}
+
+		fn drag(&mut self, from: (f64, u8), to: (f64, u8)) {
+			let (from, to) = (self.at(from.0, from.1), self.at(to.0, to.1));
+			self.with(|screen, draw| screen.drag(from, to, draw));
+		}
+
+		fn click(&mut self, beat: f64, key: u8) {
+			let at = self.at(beat, key);
+			self.with(|screen, draw| screen.click(at, draw));
+		}
+
+		fn press(&mut self, modifiers: Modifiers, key: Key) {
+			self.with(|screen, draw| {
+				screen.hold(modifiers);
+				screen.key(key, draw);
+				screen.hold(Modifiers::NONE);
+			});
+		}
+
+		fn notes(&self) -> Vec<(f64, f64, u8)> {
+			self.song.read().score.notes().iter().map(|n| (n.start, n.len, n.key)).collect()
+		}
+	}
+
+	#[test]
+	fn snap_rounds() {
+		let rounded = [Snap::Eighth, Snap::Sixteenth, Snap::EighthTriplet, Snap::Off].map(|s| s.round(1.13));
+		assert_eq!(rounded, [1.0, 1.25, 1.0, 1.13]);
+	}
+
+	#[test]
+	fn drawing_makes_a_note() {
+		let mut b = Bench::new(&[]);
+		b.drag((1.1, 64), (2.1, 64));
+		assert_eq!(b.notes(), [(1.0, 1.0, 64)]);
+		assert_eq!(b.song.read().score.notes()[0].lyric, "la");
+		assert_eq!(b.roll.selected, [0]);
+	}
+
+	#[test]
+	fn a_click_draws_a_note_one_step_long() {
+		let mut b = Bench::new(&[]);
+		b.click(1.6, 64);
+		assert_eq!(b.notes(), [(1.5, 0.5, 64)]);
+	}
+
+	#[test]
+	fn dragging_moves_the_selection() {
+		let mut b = Bench::new(&[(1.0, 1.0, 60, "a"), (2.0, 1.0, 62, "b"), (6.0, 1.0, 64, "c")]);
+		b.roll.tool = Tool::Select;
+		b.drag((3.5, 66), (0.1, 58));
+		assert_eq!(b.roll.selected, [0, 1]);
+		b.drag((1.5, 60), (3.6, 63));
+		assert_eq!(b.notes(), [(3.0, 1.0, 63), (4.0, 1.0, 65), (6.0, 1.0, 64)]);
+	}
+
+	#[test]
+	fn a_moved_group_keeps_its_shape_at_the_start() {
+		let mut b = Bench::new(&[(1.0, 1.0, 60, "a"), (2.0, 1.0, 62, "b")]);
+		b.click(1.5, 60);
+		b.press(CTRL, Key::A);
+		b.drag((2.5, 62), (0.2, 62));
+		assert_eq!(b.notes(), [(0.0, 1.0, 60), (1.0, 1.0, 62)]);
+	}
+
+	#[test]
+	fn a_sideways_wobble_does_not_snap_a_note() {
+		let mut b = Bench::new(&[(1.1, 1.0, 60, "a")]);
+		b.drag((1.5, 60), (1.55, 63));
+		assert_eq!(b.notes(), [(1.1, 1.0, 63)]);
+	}
+
+	#[test]
+	fn an_edge_drag_changes_the_length() {
+		let mut b = Bench::new(&[(1.0, 1.0, 60, "a")]);
+		b.drag((1.95, 60), (3.05, 60));
+		assert_eq!(b.notes(), [(1.0, 2.0, 60)]);
+	}
+
+	#[test]
+	fn undo_and_redo_bring_back_the_notes() {
+		let mut b = Bench::new(&[(0.0, 1.0, 60, "a")]);
+		b.drag((0.5, 60), (2.5, 62));
+		b.press(Modifiers::NONE, Key::Delete);
+		assert_eq!(b.notes(), []);
+		b.press(CTRL, Key::Z);
+		assert_eq!(b.notes(), [(2.0, 1.0, 62)]);
+		b.press(CTRL, Key::Z);
+		assert_eq!(b.notes(), [(0.0, 1.0, 60)]);
+		b.press(CTRL, Key::Y);
+		b.press(CTRL, Key::Y);
+		assert_eq!(b.notes(), []);
+	}
+
+	#[test]
+	fn copy_and_paste_goes_to_the_playhead() {
+		let mut b = Bench::new(&[(1.0, 1.0, 60, "a"), (2.0, 1.0, 62, "b")]);
+		b.click(1.5, 60);
+		b.press(CTRL, Key::A);
+		b.with(|screen, draw| screen.frame(vec![Event::Copy], draw));
+		let text = b.screen.copied().expect("nothing copied");
+		b.playhead = Some(5.1);
+		// the window gets pasted text as if it was typed
+		b.with(|screen, draw| screen.type_text(&text, draw));
+		assert_eq!(b.notes()[2..], [(5.0, 1.0, 60), (6.0, 1.0, 62)]);
+		assert_eq!(b.roll.selected, [2, 3]);
+	}
+
+	#[test]
+	fn keys_are_left_alone_without_focus() {
+		let mut b = Bench::new(&[(1.0, 1.0, 60, "a")]);
+		b.press(CTRL, Key::A);
+		b.press(Modifiers::NONE, Key::Delete);
+		assert_eq!((b.notes().len(), b.roll.selected.len()), (1, 0));
+	}
+
+	#[test]
+	fn a_loaded_song_clears_the_undo_steps() {
+		let mut b = Bench::new(&[]);
+		b.click(1.6, 64);
+		*b.song.write() = Bench::new(&[(3.0, 1.0, 70, "new")]).song.into_inner();
+		b.press(CTRL, Key::Z);
+		assert_eq!((b.notes(), b.roll.selected.len()), (vec![(3.0, 1.0, 70)], 0));
+	}
+}

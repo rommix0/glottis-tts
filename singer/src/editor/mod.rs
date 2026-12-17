@@ -8,6 +8,7 @@ it from what the planner reads too.
 
 */
 pub mod theme;
+mod roll;
 mod voices;
 mod widgets;
 
@@ -23,6 +24,7 @@ use nice_plug_egui::{
 	EguiEditor, EguiEditorState, EguiNiceSettings, Frame, KeyCapture, NiceEguiApp, RepaintNotifier, baseview,
 	create_egui_editor,
 };
+use roll::{HostTime, Roll};
 use crate::params::SingerParams;
 use crate::planner::Shared;
 
@@ -40,6 +42,7 @@ pub struct SingerApp {
 	shared:  Arc<Shared>,
 	fonts:   egui::FontDefinitions,
 	context: Option<GuiContext>,	// from build() on
+	roll:    Roll,
 }
 
 pub fn create(params: Arc<SingerParams>, shared: Arc<Shared>) -> Option<EguiEditor<SingerApp>> {
@@ -76,20 +79,25 @@ impl NiceEguiApp for SingerApp {
 	}
 }
 
-// a panel with its caption. returns where its contents go
-fn panel(ui: &Ui, rect: Rect, name: &str) -> Rect {
+// a panel. returns where its contents go
+fn panel(ui: &Ui, rect: Rect) -> Rect {
 	ui.painter().rect(rect, 10.0, theme::PANEL, Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
-	let inside = rect.shrink(INSET);
+	rect.shrink(INSET)
+}
+
+fn named_panel(ui: &Ui, rect: Rect, name: &str) -> Rect {
+	let inside = panel(ui, rect);
 	widgets::caption(ui, inside.left_top(), Align2::LEFT_TOP, name);
 	inside.with_min_y(inside.top() + 26.0)
 }
 
 impl SingerApp {
 	fn new(params: Arc<SingerParams>, shared: Arc<Shared>) -> Option<SingerApp> {
-		Some(SingerApp { params, shared, fonts: theme::fonts()?, context: None })
+		Some(SingerApp { params, shared, fonts: theme::fonts()?, context: None, roll: Roll::default() })
 	}
 
 	fn draw(&mut self, ui: &mut Ui, setter: &ParamSetter) {
+		self.roll.refresh(&self.shared.song);
 		let all = ui.ctx().content_rect();
 		ui.painter().rect_filled(all, 0.0, theme::BACKGROUND);
 		let top = all.with_max_y(all.top() + BAR);
@@ -100,9 +108,9 @@ impl SingerApp {
 		let middle = Rect::from_min_max(pos2(left.right() + GAP, body.top()), pos2(right.left() - GAP, body.bottom()));
 
 		self.draw_top(ui, top, setter);
-		voices::list(ui, panel(ui, left, "VOICE"), setter, &self.params);
-		panel(ui, middle, "NOTES & LYRICS");
-		self.draw_controls(ui, panel(ui, right, "VOCAL TRACT & SOURCE"), setter);
+		voices::list(ui, named_panel(ui, left, "VOICE"), setter, &self.params);
+		self.roll.ui(ui, panel(ui, middle), &self.shared.song, self.time());
+		self.draw_controls(ui, named_panel(ui, right, "VOCAL TRACT & SOURCE"), setter);
 		bar(ui, bottom, bottom.top());
 		widgets::caption(ui, pos2(bottom.left() + 20.0, bottom.center().y), Align2::LEFT_CENTER, "LYRICS");
 	}
@@ -123,6 +131,14 @@ impl SingerApp {
 		if let Some((text, color)) = self.status() {
 			let at = pos2(caption.left() - 24.0, middle);
 			ui.painter().text(at, Align2::RIGHT_CENTER, text, theme::plain(13.0), color);
+		}
+	}
+
+	fn time(&self) -> HostTime {
+		HostTime {
+			playhead: Some(self.shared.playhead.load(Ordering::Relaxed)).filter(|beat| beat.is_finite()),
+			bpm: self.shared.bpm.load(Ordering::Relaxed),
+			bar: self.shared.bar.load(Ordering::Relaxed),
 		}
 	}
 
@@ -169,6 +185,7 @@ fn bar(ui: &Ui, rect: Rect, line: f32) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::score::SongNote;
 	use crate::test_host::TestHost;
 	use crate::test_screen::Screen;
 
@@ -215,6 +232,13 @@ mod tests {
 		let mut app = app();
 		let host = TestHost::new();
 		app.params.pick_voice(&ParamSetter::new(&*host), 2);
+		let notes = [
+			(0.5, 1.0, 63, "morning"), (1.5, 1.0, 64, "-"), (2.5, 1.0, 65, "light"), (3.5, 1.5, 63, "-"),
+			(5.0, 1.0, 66, "sing"), (7.0, 1.0, 60, "-"), (8.0, 0.5, 59, "[[x]]"),
+		];
+		let note = |&(start, len, key, lyric): &(f64, f64, u8, &str)| SongNote { start, len, key, lyric: lyric.into() };
+		app.shared.song.write().score.replace(&[], notes.iter().map(note).collect());
+		app.shared.playhead.store(4.3, Ordering::Relaxed);
 		let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
 		for (width, height, ppp) in [(1200.0, 750.0, 1.0), (1200.0, 750.0, 1.5), (1000.0, 640.0, 1.0)] {
 			let mut screen = Screen::new(width, height, ppp);

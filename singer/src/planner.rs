@@ -29,6 +29,8 @@ const SPENT_PLANS: usize = 4;
 pub struct Shared {
 	pub song:     Arc<RwLock<SavedSong>>,
 	pub bpm:      AtomicF64,	// the DAW's tempo
+	pub playhead: AtomicF64,	// the DAW's position in beats, NaN if it gives none
+	pub bar:      AtomicF64,	// beats in a bar of the DAW's
 	pub planning: AtomicBool,
 	pub failed:   AtomicBool,	// the song as it is can't be planned
 	pub done:     AtomicU64,	// the key of the last song planned, or given up on
@@ -38,6 +40,8 @@ impl Shared {
 		Shared {
 			song,
 			bpm: AtomicF64::new(DEFAULT_BPM),
+			playhead: AtomicF64::new(f64::NAN),
+			bar: AtomicF64::new(4.0),
 			planning: AtomicBool::new(false),
 			failed: AtomicBool::new(false),
 			done: AtomicU64::new(0),
