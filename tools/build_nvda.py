@@ -10,7 +10,7 @@ import re
 import subprocess
 import zipfile
 
-from build_singer import version_resource
+from build_singer import rust_flags, version_resource
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 NVDA = os.path.join(ROOT, 'nvda')
@@ -24,17 +24,11 @@ def build(version):
     command = ['cargo', 'metadata', '--format-version', '1', '--no-deps']
     metadata = json.loads(subprocess.run(command, cwd=NVDA, check=True, capture_output=True).stdout)
     details = dict(metadata['packages'][0], version=version)
-    flags = [
-        # the C runtime goes into the DLL, so it needs nothing installed
-        '-Ctarget-feature=+crt-static',
-        # panic messages name source files: without the folders of whoever builds it
-        '--remap-path-prefix=%s=~' % os.path.expanduser('~'),
-        '--remap-path-prefix=%s=glottis' % ROOT,
-    ]
-    env = dict(os.environ, CARGO_ENCODED_RUSTFLAGS='\x1f'.join(flags))
     resource = version_resource('Glottis for NVDA', details, os.path.join(NVDA, 'target'))
-    command = ['cargo', 'rustc', '--release', '--locked', '--target', TARGET, '--', '-C', 'link-arg=' + resource]
-    subprocess.run(command, cwd=NVDA, env=env, check=True)
+    command = ['cargo', 'rustc', '--release', '--locked', '--target', TARGET]
+    # the C runtime goes into the DLL, so it needs nothing installed
+    command += rust_flags('-Ctarget-feature=+crt-static') + ['--', '-C', 'link-arg=' + resource]
+    subprocess.run(command, cwd=NVDA, check=True)
 
 
 def main():

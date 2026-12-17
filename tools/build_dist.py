@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import sys
 
-from build_singer import check_glibc
+from build_singer import check_glibc, rust_flags
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 DIST = os.path.join(ROOT, 'dist')
@@ -24,7 +24,7 @@ def main():
     name = 'glottis-tts-v' + sys.argv[1] + SUFFIX
     out = os.path.join(DIST, name)
 
-    subprocess.run(['cargo', 'build', '--release', '--example', 'tts_demo'], cwd=ROOT, check=True)
+    subprocess.run(['cargo', 'build', '--release', '--example', 'tts_demo'] + rust_flags(), cwd=ROOT, check=True)
     demo = os.path.join(ROOT, 'target', 'release', 'examples', 'tts_demo' + EXE)
     if sys.platform == 'linux':
         check_glibc(demo)

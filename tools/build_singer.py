@@ -190,16 +190,23 @@ def licence_texts(crates):
     return '\n'.join(parts)
 
 
+def rust_flags(*flags):
+    """Cargo arguments that add compiler flags to those in .cargo/config.toml, which RUSTFLAGS would replace.
+
+    Panic messages name source files: these flags leave out the folders of whoever builds it."""
+    folders = ['--remap-path-prefix=%s=~' % os.path.expanduser('~'), '--remap-path-prefix=%s=glottis' % ROOT]
+    return ['--config', 'target.%s.rustflags=%s' % (TARGET, json.dumps(folders + list(flags)))]
+
+
 def build(plugin):
-    command = ['cargo', 'rustc', '--lib', '--release', '--locked', '--target', TARGET, '--']
-    env = dict(os.environ)
+    command = ['cargo', 'rustc', '--lib', '--release', '--locked', '--target', TARGET]
     if SYSTEM == 'windows':
         # the C runtime goes into the plugin, so it needs nothing installed
-        env['RUSTFLAGS'] = '-C target-feature=+crt-static'
+        command += rust_flags('-Ctarget-feature=+crt-static') + ['--']
         command += ['-C', 'link-arg=' + version_resource(NAME, plugin, os.path.join(SINGER, 'target'))]
     else:
-        command += ['-C', 'strip=symbols']
-    subprocess.run(command, cwd=SINGER, env=env, check=True)
+        command += rust_flags() + ['--', '-C', 'strip=symbols']
+    subprocess.run(command, cwd=SINGER, check=True)
 
 
 def check_glibc(built):
