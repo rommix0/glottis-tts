@@ -11,6 +11,7 @@ the roll remembers the song as it last saw it. when another one turns up, a
 project was loaded, and the selection and the undo steps go.
 
 */
+use std::ops::RangeInclusive;
 use egui::{
 	Align2, CursorIcon, Event, EventFilter, Frame, Id, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, Rect,
 	Response, Sense, Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
@@ -581,7 +582,10 @@ impl Roll {
 		let is_held = self.drag.is_some() || self.erased.is_some();
 		let Some(beat) = time.playhead.filter(|&b| has_moved && b >= 0.0 && !is_held) else { return };
 		let is_in_view = (self.left..self.left + self.beats_in_view).contains(&beat);
-		if !is_in_view { self.left = (beat / time.bar).floor() * time.bar; }
+		if is_in_view { return; }
+		let bar_start = (beat / time.bar).floor() * time.bar;
+		// zoomed in, a bar can be wider than the view
+		self.left = if beat < bar_start + self.beats_in_view { bar_start } else { beat };
 	}
 
 	// THE KEYBOARD
@@ -676,30 +680,30 @@ impl Roll {
 		let last = ((self.left + self.beats_in_view) * per_beat).floor() as i64;
 		for step in first..=last {
 			let beat = step as f64 / per_beat;
-			let color = if is_multiple(beat, bar) {
-				colors.bar_line
-			} else if is_multiple(beat, 1.0) {
-				colors.beat_line
-			} else {
-				colors.row_line
-			};
+			let color = if is_whole(beat.rem_euclid(bar)) { colors.beat_line } else { colors.row_line };
 			painter.vline(self.x(grid, beat), grid.y_range(), Stroke::new(1.0, color));
 		}
+		for k in self.bars_in_view(bar) {
+			painter.vline(self.x(grid, k as f64 * bar), grid.y_range(), Stroke::new(1.0, colors.bar_line));
+		}
+	}
+
+	// counted from 0. a bar can start between two beats of the song, as in 7/8
+	fn bars_in_view(&self, bar: f64) -> RangeInclusive<i64> {
+		(self.left / bar).floor() as i64..=((self.left + self.beats_in_view) / bar).floor() as i64
 	}
 
 	fn draw_ruler(&self, ui: &Ui, grid: Rect, bar: f64) {
 		let colors = theme::colors(ui);
 		const NARROW: f32 = 34.0;		// beats closer than this get a number at each bar only
 		let painter = ui.painter().with_clip_rect(grid.with_min_y(grid.top() - RULER));
-		let first = self.left.floor() as i64;
-		let last = (self.left + self.beats_in_view).ceil() as i64;
-		for beat in first..=last {
-			let beat = beat as f64;
-			let in_bar = beat.rem_euclid(bar);
-			if self.beat_width < NARROW && in_bar != 0.0 { continue; }
-			let at = pos2(self.x(grid, beat) + 2.0, grid.top() - 4.0);
-			let text = format!("{}.{}", (beat / bar).floor() + 1.0, in_bar.floor() + 1.0);
-			painter.text(at, Align2::LEFT_BOTTOM, text, theme::mono(11.0), colors.muted);
+		let numbers = if self.beat_width < NARROW { 1 } else { bar.ceil() as i64 };
+		for k in self.bars_in_view(bar) {
+			for beat in 0..numbers {
+				let at = pos2(self.x(grid, k as f64 * bar + beat as f64) + 2.0, grid.top() - 4.0);
+				let text = format!("{}.{}", k + 1, beat + 1);
+				painter.text(at, Align2::LEFT_BOTTOM, text, theme::mono(11.0), colors.muted);
+			}
 		}
 	}
 
@@ -782,7 +786,7 @@ fn shift_notes(notes: &mut [SongNote], beats: f64, keys: i32) {
 
 fn is_black(key: u8) -> bool { [1, 3, 6, 8, 10].contains(&(key % 12)) }
 
-fn is_multiple(beat: f64, of: f64) -> bool { (beat / of - (beat / of).round()).abs() < 1e-6 }
+fn is_whole(beat: f64) -> bool { (beat - beat.round()).abs() < 1e-6 }
 
 #[cfg(test)]
 mod tests {
@@ -798,6 +802,7 @@ mod tests {
 		song:     RwLock<SavedSong>,
 		screen:   Screen,
 		playhead: Option<f64>,
+		bar:      f64,
 	}
 	impl Bench {
 		// (start, length, key, lyric)
@@ -806,11 +811,11 @@ mod tests {
 			let note = |&(start, len, key, lyric): &(f64, f64, u8, &str)| SongNote { start, len, key, lyric: lyric.into() };
 			song.score.replace(&[], notes.iter().map(note).collect());
 			let screen = Screen::new(RECT.width(), RECT.height(), 1.0);
-			Bench { roll: Roll::default(), song: RwLock::new(song), screen, playhead: None }
+			Bench { roll: Roll::default(), song: RwLock::new(song), screen, playhead: None, bar: 4.0 }
 		}
 
 		fn with(&mut self, act: impl FnOnce(&mut Screen, &mut dyn FnMut(&mut Ui))) {
-			let time = HostTime { playhead: self.playhead, bpm: 120.0, bar: 4.0 };
+			let time = HostTime { playhead: self.playhead, bpm: 120.0, bar: self.bar };
 			let (roll, song) = (&mut self.roll, &self.song);
 			act(&mut self.screen, &mut |ui| {
 				roll.refresh(song);
@@ -1047,6 +1052,42 @@ mod tests {
 			screen.press(to, false, draw);
 		});
 		assert_eq!(b.notes(), []);
+	}
+
+	#[test]
+	fn the_playhead_stays_in_view_zoomed_in() {
+		let mut b = Bench::new(&[]);
+		b.roll.beat_width = BEAT_WIDTHS.1;
+		// a bar is wider than the window
+		for beat in [0.5, 2.5, 3.5, 6.9] {
+			b.playhead = Some(beat);
+			for _ in 0..2 { b.with(|screen, draw| screen.frame(vec![], draw)); }
+			assert!((b.roll.left..b.roll.left + b.roll.beats_in_view).contains(&beat), "{} from {}", beat, b.roll.left);
+		}
+	}
+
+	#[test]
+	fn the_ruler_counts_bars_of_any_length() {
+		let mut b = Bench::new(&[]);
+		b.bar = 3.5;
+		b.with(|screen, draw| screen.frame(vec![], draw));
+		let texts = b.screen.texts();
+		// 7/8: the second bar starts in the middle of a beat
+		for name in ["1.1", "1.4", "2.1", "3.1"] { assert!(texts.iter().any(|t| t == name), "no {} in {:?}", name, texts); }
+		let (first, second) = (b.screen.place_of("1.1").unwrap(), b.screen.place_of("2.1").unwrap());
+		assert!((second.x - first.x - 3.5 * BEAT_WIDTH).abs() < 2.0);
+	}
+
+	#[test]
+	fn tab_brings_the_next_note_into_view() {
+		let mut b = Bench::new(&[(0.0, 1.0, 60, "a"), (40.0, 1.0, 84, "b")]);
+		let at = b.at(0.5, 60);
+		b.with(|screen, draw| {
+			screen.double_click(at, draw);
+			screen.key(Key::Tab, draw);
+		});
+		let grid = RECT.with_min_y(widgets::CONTROL_HEIGHT + 8.0 + RULER).with_min_x(KEYS_WIDTH);
+		assert!(grid.contains(b.at(40.0, 84)), "{:?}", b.at(40.0, 84));
 	}
 
 	#[test]
