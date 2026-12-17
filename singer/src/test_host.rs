@@ -1,0 +1,49 @@
+/*
+
+A HOST FOR TESTS
+
+takes what the window does to the parameters, as a DAW would, and writes it
+down.
+
+*/
+use std::sync::{Arc, Mutex};
+use nice_plug::prelude::*;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Gesture {
+	Begin,
+	Set,
+	End,
+}
+
+#[derive(Default)]
+pub struct TestHost {
+	pub gestures: Mutex<Vec<(ParamPtr, Gesture)>>,
+}
+impl TestHost {
+	pub fn new() -> Arc<TestHost> { Arc::default() }
+
+	fn note(&self, param: ParamPtr, gesture: Gesture) { self.gestures.lock().unwrap().push((param, gesture)); }
+}
+
+impl GuiContextInner for TestHost {
+	fn plugin_api(&self) -> PluginApi { PluginApi::Clap }
+	unsafe fn raw_begin_set_parameter(&self, param: ParamPtr) { self.note(param, Gesture::Begin); }
+	unsafe fn raw_set_parameter_normalized(&self, param: ParamPtr, normalized: f32) {
+		self.note(param, Gesture::Set);
+		// SAFETY: the tests keep the parameters alive for as long as the host
+		unsafe { param._internal_set_normalized_value(normalized) };
+	}
+	unsafe fn raw_end_set_parameter(&self, param: ParamPtr) { self.note(param, Gesture::End); }
+	fn get_state(&self) -> PluginState { unimplemented!() }
+	fn set_state(&self, _state: PluginState) { unimplemented!() }
+	fn request_restart(&self) {}
+}
+
+// what a DAW does when it starts the plugin: every smoother goes to its parameter's value at once
+pub fn settle(params: &dyn Params) {
+	for (_, param, _) in params.param_map() {
+		// SAFETY: params is alive
+		unsafe { param._internal_update_smoother(44100.0, true) };
+	}
+}

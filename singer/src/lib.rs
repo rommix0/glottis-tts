@@ -2,26 +2,40 @@
 
 GLOTTIS SINGER
 
-the singing plugin, as VST3 and CLAP.
+the singing plugin, as VST3 and CLAP: notes and lyrics from its own window,
+sung along with the DAW.
 
 */
-mod playback;
+mod params;
 mod planner;
+mod playback;
 mod resample;
 mod score;
 #[cfg(test)]
 mod test_alloc;
+#[cfg(test)]
+mod test_host;
 
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use nice_plug::prelude::*;
+use params::{SingerParams, gain};
+use planner::{Planner, Shared};
+use playback::{Playback, Position};
 
-#[derive(Params, Default)]
-struct SingerParams {}
-
-#[derive(Default)]
 pub struct GlottisSinger {
-	params: Arc<SingerParams>,
+	params:   Arc<SingerParams>,
+	shared:   Arc<Shared>,
+	playback: Option<Playback>,		// from activate() on
+	offline:  bool,
+}
+
+impl Default for GlottisSinger {
+	fn default() -> GlottisSinger {
+		let params = Arc::new(SingerParams::default());
+		let shared = Arc::new(Shared::new(params.song.clone()));
+		GlottisSinger { params, shared, playback: None, offline: false }
+	}
 }
 
 impl Plugin for GlottisSinger {
@@ -43,10 +57,37 @@ impl Plugin for GlottisSinger {
 
 	fn params(&self) -> Arc<dyn Params> { self.params.clone() }
 
+	fn activate(
+		&mut self, _layout: &AudioIOLayout, config: &BufferConfig, _context: &mut impl ActivateContext<Self>
+	) -> bool {
+		// the old planner's thread ends before the new one starts
+		self.playback = None;
+		let planner = Planner::start(self.shared.clone());
+		self.playback = Some(Playback::new(planner, self.shared.clone(), config.sample_rate as f64));
+		self.offline = config.process_mode == ProcessMode::Offline;
+		true
+	}
+
+	fn reset(&mut self) {
+		if let Some(playback) = &mut self.playback { playback.reset(); }
+	}
+
 	fn process(
-		&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, _context: &mut impl ProcessContext<Self>
+		&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>
 	) -> ProcessStatus {
-		for channel in buffer.as_slice() { channel.fill(0.0); }
+		let Some(playback) = &mut self.playback else { return ProcessStatus::Error("not activated"); };
+		let Some((mono, others)) = buffer.as_slice().split_first_mut() else { return ProcessStatus::Normal; };
+		let transport = context.transport();
+		let pos = Position {
+			playing: transport.playing,
+			beats: transport.pos_beats(),
+			bpm: transport.tempo,
+			offline: self.offline,
+		};
+		let params = &self.params;
+		playback.render(pos, mono, |samples| params.voice_at(samples as u32));
+		for x in mono.iter_mut() { *x *= gain(params.volume.smoothed.next()); }
+		for other in others { other.copy_from_slice(mono); }
 		ProcessStatus::KeepAlive
 	}
 }

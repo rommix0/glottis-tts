@@ -33,10 +33,10 @@ pub struct Shared {
 	pub failed:   AtomicBool,	// the song as it is can't be planned
 	pub done:     AtomicU64,	// the key of the last song planned, or given up on
 }
-impl Default for Shared {
-	fn default() -> Shared {
+impl Shared {
+	pub fn new(song: Arc<RwLock<SavedSong>>) -> Shared {
 		Shared {
-			song: Arc::default(),
+			song,
 			bpm: AtomicF64::new(DEFAULT_BPM),
 			planning: AtomicBool::new(false),
 			failed: AtomicBool::new(false),
@@ -72,7 +72,6 @@ pub fn plan_key(score: &Score, bpm: f64) -> u64 {
 pub struct Planned {
 	pub plan: Plan,
 	pub bpm:  f64,
-	pub key:  u64,
 }
 
 pub struct Planner {
@@ -88,6 +87,8 @@ impl Planner {
 	}
 
 	fn start_with(shared: Arc<Shared>, plan: impl FnMut(&[Note]) -> Plan + Send + 'static) -> Planner {
+		// nothing is planned yet, whatever an earlier planner did
+		shared.done.store(0, Ordering::Release);
 		let plans = Arc::new(ArrayQueue::new(1));
 		let spent = Arc::new(ArrayQueue::new(SPENT_PLANS));
 		let quit = Arc::new(AtomicBool::new(false));
@@ -137,7 +138,7 @@ impl Worker {
 		let key = plan_key(&score, bpm);
 		let planned = catch_unwind(AssertUnwindSafe(|| plan(&engine_notes(&score, bpm))));
 		self.shared.failed.store(planned.is_err(), Ordering::Relaxed);
-		if let Ok(plan) = planned { self.plans.force_push(Box::new(Planned { plan, bpm, key })); }
+		if let Ok(plan) = planned { self.plans.force_push(Box::new(Planned { plan, bpm })); }
 		self.shared.done.store(key, Ordering::Release);
 		self.shared.planning.store(false, Ordering::Relaxed);
 		key
@@ -163,18 +164,20 @@ mod tests {
 	}
 
 	fn shared(score: Score) -> Arc<Shared> {
-		let shared = Shared::default();
+		let shared = Shared::new(Arc::default());
 		shared.song.write().score = score;
 		Arc::new(shared)
 	}
 
-	fn next_plan(planner: &Planner) -> Box<Planned> {
+	// the plan of the song as it is now
+	fn next_plan(shared: &Shared, planner: &Planner) -> Box<Planned> {
+		let key = plan_key(&shared.song.read().score, shared.bpm.load(Ordering::Relaxed));
 		let start = Instant::now();
-		while start.elapsed().as_secs() < 5 {
-			if let Some(planned) = planner.plans.pop() { return planned; }
+		while shared.done.load(Ordering::Acquire) != key {
+			assert!(start.elapsed().as_secs() < 5, "not planned in 5 s");
 			thread::sleep(Duration::from_millis(1));
 		}
-		panic!("no plan in 5 s");
+		planner.plans.pop().expect("no plan")
 	}
 
 	#[test]
@@ -220,28 +223,27 @@ mod tests {
 	fn an_edit_is_planned() {
 		let shared = shared(score(&[(0.0, 1.0, "la")]));
 		let planner = Planner::start(shared.clone());
-		next_plan(&planner);
+		next_plan(&shared, &planner);
 		shared.song.write().score.set_lyric(0, "lo");
-		assert_eq!(next_plan(&planner).key, plan_key(&shared.song.read().score, 120.0));
+		next_plan(&shared, &planner);
 	}
 
 	#[test]
 	fn a_replaced_song_is_planned() {
 		let shared = shared(score(&[(0.0, 1.0, "la")]));
 		let planner = Planner::start(shared.clone());
-		next_plan(&planner);
+		next_plan(&shared, &planner);
 		*shared.song.write() = SavedSong { score: score(&[(0.0, 2.0, "new")]), unread: None };
-		assert_eq!(next_plan(&planner).key, plan_key(&shared.song.read().score, 120.0));
+		next_plan(&shared, &planner);
 	}
 
 	#[test]
 	fn a_new_tempo_is_planned() {
 		let shared = shared(score(&[(0.0, 1.0, "la")]));
 		let planner = Planner::start(shared.clone());
-		next_plan(&planner);
+		next_plan(&shared, &planner);
 		shared.bpm.store(90.0, Ordering::Relaxed);
-		let planned = next_plan(&planner);
-		assert_eq!((planned.bpm, planned.key), (90.0, plan_key(&shared.song.read().score, 90.0)));
+		assert_eq!(next_plan(&shared, &planner).bpm, 90.0);
 	}
 
 	#[test]
@@ -254,8 +256,16 @@ mod tests {
 		while shared.done.load(Ordering::Acquire) == 0 { thread::sleep(Duration::from_millis(1)); }
 		assert!(shared.failed.load(Ordering::Relaxed) && planner.plans.is_empty());
 		*shared.song.write() = SavedSong { score: score(&[(1.0, 1.0, "la")]), unread: None };
-		next_plan(&planner);
+		next_plan(&shared, &planner);
 		assert!(!shared.failed.load(Ordering::Relaxed));
+	}
+
+	#[test]
+	fn a_new_planner_starts_over() {
+		let shared = shared(score(&[(0.0, 1.0, "la")]));
+		next_plan(&shared, &Planner::start(shared.clone()));
+		// done must not speak for a plan the new one hasn't made
+		next_plan(&shared, &Planner::start(shared.clone()));
 	}
 
 	#[test]

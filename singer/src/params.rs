@@ -1,0 +1,196 @@
+/*
+
+THE PARAMETERS
+
+every voice control is a parameter of the DAW's, so it can be automated while
+a note sounds. the voice picked last is a hidden one: it supplies what has no
+control, the pitch the voice is built for.
+
+*/
+
+use std::sync::Arc;
+use glottis::{VOICES, Voice};
+use nice_plug::prelude::*;
+use parking_lot::RwLock;
+use crate::score::SavedSong;
+
+const SMOOTH_MS:  f32 = 10.0;
+const MIN_VOLUME: f32 = -60.0;		// dB, and from here down silence
+const MAX_VOLUME: f32 = 6.0;
+const MATCH: f32 = 0.001;			// of a control's range: what a saved value can be off by
+
+#[derive(Params)]
+pub struct SingerParams {
+	#[id = "f1"]
+	pub f1:      FloatParam,
+	#[id = "f2"]
+	pub f2:      FloatParam,
+	#[id = "f3"]
+	pub f3:      FloatParam,
+	#[id = "f4"]
+	pub f4:      FloatParam,
+	#[id = "tilt"]
+	pub tilt:    FloatParam,
+	#[id = "breath"]
+	pub breath:  FloatParam,
+	#[id = "level"]
+	pub level:   FloatParam,
+	#[id = "flutter"]
+	pub flutter: FloatParam,
+	#[id = "jitter"]
+	pub jitter:  FloatParam,
+	#[id = "shimmer"]
+	pub shimmer: FloatParam,
+	#[id = "volume"]
+	pub volume:  FloatParam,
+	#[id = "voice"]
+	pub voice:   IntParam,		// the number of the voice picked last
+	#[persist = "song"]
+	pub song:    Arc<RwLock<SavedSong>>,
+}
+
+// a control, and the part of the engine's voice it sets
+pub type Control<'a> = (&'a FloatParam, fn(&mut Voice) -> &mut f32);
+
+fn control(name: &str, default: f32, min: f32, max: f32, unit: &'static str, digits: usize) -> FloatParam {
+	FloatParam::new(name, default, FloatRange::Linear { min, max })
+		.with_smoother(SmoothingStyle::Linear(SMOOTH_MS))
+		.with_unit(unit)
+		.with_value_to_string(formatters::v2s_f32_rounded(digits))
+}
+
+impl Default for SingerParams {
+	fn default() -> SingerParams {
+		let male = &VOICES[0];
+		let last_voice = VOICES.len() as i32 - 1;
+		SingerParams {
+			f1:      control("F1 scale", male.f1, 60.0, 160.0, " %", 0),
+			f2:      control("F2 scale", male.f2, 60.0, 160.0, " %", 0),
+			f3:      control("F3 scale", male.f3, 60.0, 160.0, " %", 0),
+			f4:      control("F4 and up", male.fhi, 60.0, 160.0, " %", 0),
+			tilt:    control("Tilt", male.rd, 50.0, 300.0, " %", 0),
+			breath:  control("Breath", male.br, 0.0, 15.0, " dB", 1),
+			level:   control("Level", male.db, -6.0, 6.0, " dB", 1),
+			flutter: control("Flutter", male.fl, 0.0, 250.0, "", 0),
+			jitter:  control("Jitter", male.jit, 0.0, 2.0, " %", 2),
+			shimmer: control("Shimmer", male.shim, 0.0, 1.5, " dB", 2),
+			volume:  control("Out volume", 0.0, MIN_VOLUME, MAX_VOLUME, " dB", 1),
+			voice:   IntParam::new("Voice", 0, IntRange::Linear { min: 0, max: last_voice }).non_automatable().hide(),
+			song:    Arc::default(),
+		}
+	}
+}
+
+impl SingerParams {
+	pub fn controls(&self) -> [Control<'_>; 10] {
+		[
+			(&self.f1, |v| &mut v.f1),
+			(&self.f2, |v| &mut v.f2),
+			(&self.f3, |v| &mut v.f3),
+			(&self.f4, |v| &mut v.fhi),
+			(&self.tilt, |v| &mut v.rd),
+			(&self.breath, |v| &mut v.br),
+			(&self.level, |v| &mut v.db),
+			(&self.flutter, |v| &mut v.fl),
+			(&self.jitter, |v| &mut v.jit),
+			(&self.shimmer, |v| &mut v.shim),
+		]
+	}
+
+	// the voice picked last, as it was made
+	pub fn made_voice(&self) -> Voice { VOICES[self.voice.value() as usize] }
+
+	// the voice the controls ask for, this many samples on
+	pub fn voice_at(&self, samples: u32) -> Voice {
+		let mut voice = self.made_voice();
+		for (param, field) in self.controls() { *field(&mut voice) = param.smoothed.next_step(samples); }
+		voice
+	}
+
+	pub fn pick_voice(&self, setter: &ParamSetter, n: usize) {
+		let mut voice = VOICES[n];
+		setter.begin_set_parameter(&self.voice);
+		setter.set_parameter(&self.voice, n as i32);
+		setter.end_set_parameter(&self.voice);
+		for (param, field) in self.controls() {
+			setter.begin_set_parameter(param);
+			setter.set_parameter(param, *field(&mut voice));
+			setter.end_set_parameter(param);
+		}
+	}
+
+	// the voice picked last, while the controls still match it
+	pub fn picked(&self) -> Option<usize> {
+		let mut voice = self.made_voice();
+		for (param, field) in self.controls() {
+			let made = param.preview_normalized(*field(&mut voice));
+			if (param.unmodulated_normalized_value() - made).abs() > MATCH { return None; }
+		}
+		Some(self.voice.value() as usize)
+	}
+}
+
+pub fn gain(db: f32) -> f32 { if db <= MIN_VOLUME { 0.0 } else { util::db_to_gain(db) } }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use crate::test_host::{TestHost, settle};
+
+	fn fields(v: &Voice) -> [f32; 12] {
+		[v.f0, v.range, v.f1, v.f2, v.f3, v.fhi, v.rd, v.br, v.db, v.fl, v.jit, v.shim]
+	}
+
+	#[track_caller]
+	fn assert_same(a: &Voice, b: &Voice) {
+		for (x, y) in fields(a).iter().zip(fields(b)) { assert!((x - y).abs() < 0.01, "{:?}\n{:?}", a, b); }
+	}
+
+	#[test]
+	fn the_defaults_are_the_male_voice() {
+		let params = SingerParams::default();
+		settle(&params);
+		assert_same(&params.voice_at(64), &VOICES[0]);
+		assert_eq!((params.picked(), params.volume.value()), (Some(0), 0.0));
+	}
+
+	#[test]
+	fn every_built_in_voice_fits_the_ranges() {
+		for mut voice in VOICES {
+			for (param, field) in SingerParams::default().controls() {
+				let FloatRange::Linear { min, max } = param.range() else { panic!("not linear") };
+				let x = *field(&mut voice);
+				assert!((min..=max).contains(&x), "{} {}", param.name(), x);
+			}
+		}
+	}
+
+	#[test]
+	fn a_picked_voice_is_the_engine_voice() {
+		let params = SingerParams::default();
+		let host = TestHost::new();
+		for (n, voice) in VOICES.iter().enumerate() {
+			params.pick_voice(&ParamSetter::new(&*host), n);
+			settle(&params);
+			assert_same(&params.voice_at(64), voice);
+			assert_eq!(params.picked(), Some(n));
+		}
+	}
+
+	#[test]
+	fn moving_a_control_unmarks_the_voice() {
+		let params = SingerParams::default();
+		let host = TestHost::new();
+		let setter = ParamSetter::new(&*host);
+		params.pick_voice(&setter, 2);
+		setter.set_parameter(&params.f1, 140.0);
+		assert_eq!(params.picked(), None);
+		setter.set_parameter(&params.f1, VOICES[2].f1);
+		assert_eq!(params.picked(), Some(2));
+	}
+
+	#[test]
+	fn the_lowest_volume_is_silence() {
+		assert_eq!((gain(MIN_VOLUME), gain(0.0)), (0.0, 1.0));
+	}
+}

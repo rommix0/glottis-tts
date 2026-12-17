@@ -63,7 +63,6 @@ impl Line {
 pub struct Playback {
 	planner:   Planner,
 	shared:    Arc<Shared>,
-	rate:      f64,
 	plan:      Option<Box<Planned>>,
 	old_plan:  Option<Box<Planned>>,	// the one before, until the line that sings it is gone and it is handed back
 	now:       Line,
@@ -78,7 +77,6 @@ impl Playback {
 		Playback {
 			planner,
 			shared,
-			rate,
 			plan: None,
 			old_plan: None,
 			now: Line::new(rate),
@@ -198,7 +196,7 @@ mod tests {
 
 	// a playback of these notes, which an offline render waits for
 	fn playback(notes: &[(f64, f64, &str)], rate: f64) -> (Playback, Arc<Shared>) {
-		let shared = Arc::new(Shared::default());
+		let shared = Arc::new(Shared::new(Arc::default()));
 		shared.song.write().score = score(notes);
 		(Playback::new(Planner::start(shared.clone()), shared.clone(), rate), shared)
 	}
@@ -211,12 +209,12 @@ mod tests {
 	}
 
 	// play these samples of the song in blocks of these sizes, over and over
-	fn play(p: &mut Playback, from: i64, n: usize, blocks: &[usize]) -> Vec<f32> {
+	fn play(p: &mut Playback, rate: f64, from: i64, n: usize, blocks: &[usize]) -> Vec<f32> {
 		let mut out = vec![0.0; n];
 		let mut done = 0;
 		for &size in blocks.iter().cycle() {
 			let end = (done + size).min(n);
-			let pos = at(from + done as i64, p.rate);
+			let pos = at(from + done as i64, rate);
 			p.render(pos, &mut out[done..end], |_| VOICES[0]);
 			done = end;
 			if done == n { break; }
@@ -244,7 +242,7 @@ mod tests {
 		assert!((wanted - 2.0).abs() < 0.03, "{}", wanted);
 		for rate in [44100.0, 48000.0, 96000.0] {
 			let (mut p, _) = playback(&[(4.0, 2.0, "ah")], rate);
-			let got = onset(&play(&mut p, 0, rate as usize * 3, &[512]), rate);
+			let got = onset(&play(&mut p, rate, 0, rate as usize * 3, &[512]), rate);
 			assert!((got - wanted).abs() < 0.003, "{} at {}", got, rate);
 		}
 	}
@@ -253,7 +251,7 @@ mod tests {
 	fn block_size_does_not_matter() {
 		let sing = |blocks: &[usize]| {
 			let (mut p, _) = playback(&SONG, 48000.0);
-			play(&mut p, 0, 48000 * 3, blocks)
+			play(&mut p, 48000.0, 0, 48000 * 3, blocks)
 		};
 		let whole = sing(&[512]);
 		assert!(loudest(&whole) > 0.1);
@@ -265,10 +263,10 @@ mod tests {
 	#[test]
 	fn a_jump_is_heard_at_once() {
 		let (mut p, _) = playback(&SONG, 48000.0);
-		let straight = play(&mut p, 0, 48000 * 3, &[512]);
+		let straight = play(&mut p, 48000.0, 0, 48000 * 3, &[512]);
 		p.reset();
-		let before = play(&mut p, 0, 24576, &[512]);
-		let after = play(&mut p, 48000 * 2, 24000, &[512]);
+		let before = play(&mut p, 48000.0, 0, 24576, &[512]);
+		let after = play(&mut p, 48000.0, 48000 * 2, 24000, &[512]);
 		// past the fade it is where it would have been. not to the sample: an output sample can fall between two of
 		// the engine's
 		let there = &straight[48000 * 2 + 240..48000 * 2 + 24000];
@@ -282,7 +280,7 @@ mod tests {
 	#[test]
 	fn a_stop_fades_out() {
 		let (mut p, _) = playback(&SONG, 48000.0);
-		let mut x = play(&mut p, 0, 36864, &[512]);
+		let mut x = play(&mut p, 48000.0, 0, 36864, &[512]);
 		let straight = largest_step(&x);
 		assert!(loudest(&x[36000..]) > 0.05);
 		let mut out = [0.0; 512];
@@ -310,7 +308,7 @@ mod tests {
 	#[test]
 	fn a_new_tempo_lines_up_again() {
 		let (mut p, _) = playback(&[(4.0, 2.0, "ah")], 48000.0);
-		play(&mut p, 0, 4096, &[512]);
+		play(&mut p, 48000.0, 0, 4096, &[512]);
 		// the same beat comes at twice the time
 		let mut x = vec![0.0; 48000 * 5];
 		for (i, block) in x.chunks_mut(512).enumerate() {
@@ -325,21 +323,21 @@ mod tests {
 	#[test]
 	fn an_export_waits_for_the_song() {
 		let (mut p, shared) = playback(&SONG, 48000.0);
-		play(&mut p, 0, 48000, &[512]);
+		play(&mut p, 48000.0, 0, 48000, &[512]);
 		let edited = [(0.0, 1.0, "new"), (1.0, 2.0, "day")];
 		shared.song.write().score = score(&edited);
 		p.reset();
-		let first = play(&mut p, 0, 96000, &[512]);
+		let first = play(&mut p, 48000.0, 0, 96000, &[512]);
 		p.reset();
-		assert!(play(&mut p, 0, 96000, &[512]) == first);
+		assert!(play(&mut p, 48000.0, 0, 96000, &[512]) == first);
 		let (mut fresh, _) = playback(&edited, 48000.0);
-		assert!(play(&mut fresh, 0, 96000, &[512]) == first);
+		assert!(play(&mut fresh, 48000.0, 0, 96000, &[512]) == first);
 	}
 
 	#[test]
 	fn rendering_does_not_allocate() {
 		let (mut p, shared) = playback(&SONG, 48000.0);
-		play(&mut p, 0, 512, &[512]);
+		play(&mut p, 48000.0, 0, 512, &[512]);
 		shared.song.write().score.set_lyric(0, "ring");
 		let key = crate::planner::plan_key(&shared.song.read().score, DEFAULT_BPM);
 		while shared.done.load(std::sync::atomic::Ordering::Acquire) != key { std::thread::yield_now(); }
@@ -351,6 +349,68 @@ mod tests {
 		for i in 0..40 { p.render(live(96000 + i * 512), &mut out, |_| VOICES[2]); }
 		for _ in 0..4 { p.render(Position { playing: false, ..live(0) }, &mut out, |_| VOICES[0]); }
 		assert_eq!(crate::test_alloc::count() - before, 0);
-		assert_eq!(p.plan.as_ref().map(|plan| plan.key), Some(key));
+		// and it did change plans on the way
+		assert!(p.planner.plans.is_empty());
+	}
+
+	const BIRTHDAY: [(u8, f64, &str); 25] = [
+		(60, 0.75, "happy"), (60, 0.25, "-"), (62, 1.0, "birthday"), (60, 1.0, "-"), (65, 1.0, "to"), (64, 2.0, "you"),
+		(60, 0.75, "happy"), (60, 0.25, "-"), (62, 1.0, "birthday"), (60, 1.0, "-"), (67, 1.0, "to"), (65, 2.0, "you"),
+		(60, 0.75, "happy"), (60, 0.25, "-"), (72, 1.0, "birthday"), (69, 1.0, "-"), (65, 1.0, "dear"),
+		(64, 1.0, "glottis"), (62, 1.0, "-"),
+		(70, 0.75, "happy"), (70, 0.25, "-"), (69, 1.0, "birthday"), (65, 1.0, "-"), (67, 1.0, "to"), (65, 3.0, "you"),
+	];
+
+	fn write_wav(path: &std::path::Path, x: &[f32]) {
+		let data: Vec<u8> = x.iter().flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
+		let mut wav = b"RIFF".to_vec();
+		wav.extend((36 + data.len() as u32).to_le_bytes());
+		wav.extend(b"WAVEfmt ");
+		for n in [16u32, 1 | 1 << 16, 48000, 96000, 2 | 16 << 16] { wav.extend(n.to_le_bytes()); }
+		wav.extend(b"data");
+		wav.extend((data.len() as u32).to_le_bytes());
+		wav.extend(data);
+		std::fs::write(path, wav).unwrap();
+	}
+
+	// writes WAV files to experiments/singer: cargo test listening -- --ignored
+	#[test]
+	#[ignore]
+	fn render_for_listening() {
+		const SAMPLES: usize = 48000 * 17;
+		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../experiments/singer");
+		std::fs::create_dir_all(&dir).unwrap();
+		let mut beat = 1.0;
+		let mut notes = Vec::new();
+		for (key, len, lyric) in BIRTHDAY {
+			notes.push(SongNote { start: beat, len, key, lyric: lyric.into() });
+			beat += len;
+		}
+		let render = |name: &str, voice_at: &dyn Fn(f32) -> Voice| {
+			let shared = Arc::new(Shared::new(Arc::default()));
+			shared.song.write().score.replace(&[], notes.clone());
+			let mut p = Playback::new(Planner::start(shared.clone()), shared, 48000.0);
+			let mut x = vec![0.0; SAMPLES];
+			let mut seconds = 0.0;
+			for (i, block) in x.chunks_mut(512).enumerate() {
+				p.render(at(i as i64 * 512, 48000.0), block, |n| {
+					seconds += n as f32 / 48000.0;
+					voice_at(seconds)
+				});
+			}
+			write_wav(&dir.join(name), &x);
+		};
+		for (n, voice) in VOICES.iter().enumerate() { render(&format!("voice_{}.wav", n), &|_| *voice); }
+		let sweep = |t: f32, seconds: f32| 0.5 - 0.5 * (t / seconds * std::f32::consts::TAU).cos();
+		let moved = |change: &dyn Fn(&mut Voice, f32), t: f32| {
+			let mut v = VOICES[0];
+			change(&mut v, t);
+			v
+		};
+		render("automated_f1.wav", &|t| moved(&|v, t| v.f1 = 80.0 + 60.0 * sweep(t, 1.0), t));
+		render("automated_tilt.wav", &|t| moved(&|v, t| v.rd = 50.0 + 200.0 * sweep(t, 2.0), t));
+		render("automated_all_formants.wav", &|t| moved(&|v, t| {
+			for f in [&mut v.f1, &mut v.f2, &mut v.f3, &mut v.fhi] { *f = 80.0 + 50.0 * sweep(t, 4.0); }
+		}, t));
 	}
 }
