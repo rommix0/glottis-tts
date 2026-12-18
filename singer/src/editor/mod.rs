@@ -100,8 +100,13 @@ impl NiceEguiApp for SingerApp {
 	) -> Result<(), baseview::HandlerError> {
 		ctx.set_fonts(self.fonts.clone());
 		self.look.load(&ctx);
+		self.restore_size(&ctx);
 		self.context = Some(context);
 		Ok(())
+	}
+
+	fn resized(&mut self, size: baseview::WindowSize) {
+		*self.params.window.write() = Some((size.logical.width as f32, size.logical.height as f32));
 	}
 
 	fn ui(&mut self, ui: &mut Ui, frame: &mut Frame) {
@@ -153,6 +158,13 @@ impl SingerApp {
 			lyrics: LyricsBar::default(),
 			look: LookMenu::new(look_file),
 		})
+	}
+
+	// the DAW opens the window at the size it had before the project was loaded: ask for the one saved with it
+	fn restore_size(&self, ctx: &egui::Context) {
+		if let Some((width, height)) = *self.params.window.read() {
+			ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(width, height)));
+		}
 	}
 
 	fn draw(&mut self, ui: &mut Ui, setter: &ParamSetter) {
@@ -338,6 +350,27 @@ mod tests {
 		assert_eq!(edits(), 1);
 		screen.key(egui::Key::Delete, draw);
 		assert_eq!(edits(), 2);
+	}
+
+	#[test]
+	fn the_window_size_is_kept_and_asked_for_again() {
+		let mut app = app();
+		let ctx = egui::Context::default();
+		app.restore_size(&ctx);
+		let asked = |ctx: &egui::Context| {
+			let mut output = ctx.run_ui(egui::RawInput::default(), |_| ());
+			output.textures_delta.clear();
+			let commands = &output.viewport_output[&egui::ViewportId::ROOT].commands;
+			// egui sends commands of its own too
+			let sizes = commands.iter().filter(|c| matches!(c, egui::ViewportCommand::InnerSize(_)));
+			sizes.cloned().collect::<Vec<_>>()
+		};
+		assert!(asked(&ctx).is_empty());
+		let logical = LogicalSize::new(1400.0, 900.0);
+		app.resized(baseview::WindowSize { physical: logical.to_physical(1.5), logical, scale_factor: 1.5 });
+		assert_eq!(*app.params.window.read(), Some((1400.0, 900.0)));
+		app.restore_size(&ctx);
+		assert_eq!(asked(&ctx), [egui::ViewportCommand::InnerSize(vec2(1400.0, 900.0))]);
 	}
 
 	#[test]

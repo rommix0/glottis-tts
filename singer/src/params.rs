@@ -54,6 +54,8 @@ pub struct SingerParams {
 	pub edit:    BoolParam,		// changes with every edit of the song
 	#[persist = "song"]
 	pub song:    Arc<RwLock<SavedSong>>,
+	#[persist = "window"]
+	pub window:  RwLock<Option<(f32, f32)>>,	// the window's size in points, as it was left
 }
 
 // a control, and the part of the engine's voice it sets
@@ -87,6 +89,7 @@ impl Default for SingerParams {
 			voice:   IntParam::new("Voice", 0, IntRange::Linear { min: 0, max: last_voice }).non_automatable().hide(),
 			edit:    BoolParam::new("Song edit", false).non_automatable().hide(),
 			song:    Arc::default(),
+			window:  RwLock::new(None),
 		}
 	}
 }
