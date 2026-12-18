@@ -16,6 +16,8 @@ use crate::resample::{ENGINE_RATE, Resampler};
 
 // engine samples a line reads behind where it sings: more than its resampler reads ahead
 pub const BEHIND: i64 = 64;
+// engine samples kept at the least, about 3 s: some DAWs send blocks longer than they said they would
+const MIN_KEPT: usize = 1 << 17;
 
 // what the voice sings with
 #[derive(Enum, Clone, Copy, Debug, Default, PartialEq)]
@@ -70,7 +72,8 @@ pub struct Input {
 impl Input {
 	// for blocks of up to max_block samples at this rate
 	pub fn new(rate: f64, max_block: usize) -> Input {
-		let len = ((max_block as f64 * ENGINE_RATE / rate) as usize + 2 * BEHIND as usize).next_power_of_two();
+		let wanted = (max_block as f64 * ENGINE_RATE / rate) as usize + 2 * BEHIND as usize;
+		let len = wanted.max(MIN_KEPT).next_power_of_two();
 		Input { main: Stream::new(rate, len), side: Stream::new(rate, len), written: 0, block: 0 }
 	}
 
@@ -109,4 +112,21 @@ fn mono(channels: &[&mut [f32]], i: usize) -> f32 {
 	let mut sum = 0.0;
 	for channel in channels { sum += channel[i]; }
 	sum / channels.len() as f32
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_block_longer_than_promised_is_all_kept() {
+		let mut input = Input::new(48000.0, 64);
+		let mut block = vec![0.5; 48000];
+		input.hear(&[&mut block[..]], &[], 48000);
+		let sources = Sources { carrier: Carrier::Input, noise: false };
+		// past the resampler's start-up, every sample of the block is there
+		for k in input.start() + BEHIND + 64..input.written {
+			assert!(input.outside(k, sources).voice.is_some_and(|x| x > 0.4), "sample {}", k);
+		}
+	}
 }
