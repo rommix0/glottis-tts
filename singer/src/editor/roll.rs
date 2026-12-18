@@ -742,17 +742,17 @@ impl Roll {
 		let mut right = rect.right();
 		let mut button = |width: f32, name: &str, is_on: bool| {
 			let place = Rect::from_min_max(pos2(right - width, rect.top()), pos2(right, rect.bottom()));
-			right -= width + 8.0;
+			right -= width + 6.0;
 			widgets::button(ui, place, name, is_on)
 		};
 		let snap = button(130.0, &snap_name, false);
-		let pitch = button(64.0, "Pitch", self.tool == Tool::Pitch)
+		let pitch = button(56.0, "Pitch", self.tool == Tool::Pitch)
 			.on_hover_text("Draw the pitch over the notes; right-drag to give it back to the singer");
 		if pitch.clicked() { self.tool = Tool::Pitch; }
-		if button(64.0, "Draw", self.tool == Tool::Draw).clicked() { self.tool = Tool::Draw; }
-		if button(64.0, "Select", self.tool == Tool::Select).clicked() { self.tool = Tool::Select; }
-		let zoom_in = button(36.0, "+", false).on_hover_text("Zoom in (or drag right with the middle button)");
-		let zoom_out = button(36.0, "\u{2212}", false).on_hover_text("Zoom out (or drag left with the middle button)");
+		if button(56.0, "Draw", self.tool == Tool::Draw).clicked() { self.tool = Tool::Draw; }
+		if button(56.0, "Select", self.tool == Tool::Select).clicked() { self.tool = Tool::Select; }
+		let zoom_in = button(30.0, "+", false).on_hover_text("Zoom in (or drag right with the middle button)");
+		let zoom_out = button(30.0, "\u{2212}", false).on_hover_text("Zoom out (or drag left with the middle button)");
 		if zoom_in.clicked() { self.zoom(grid, grid.center().x, ZOOM_CLICK); }
 		if zoom_out.clicked() { self.zoom(grid, grid.center().x, -ZOOM_CLICK); }
 		if right - rect.left() > CAPTION {
