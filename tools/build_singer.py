@@ -30,9 +30,11 @@ NAME = 'Glottis Singer'
 ALLOWED = {'MIT', 'Apache-2.0', 'ISC'}
 NEWEST_GLIBC = 35  # 2.35: Ubuntu 22.04, Debian 12 and later
 
-# what the plugin's own factory says, for the manifest
-CLASS_ID = b'GlottisSingerV1_'
-SUB_CATEGORIES = ['Instrument', 'Synth']
+# what the plugin's own factory says, for the manifest: the instrument and the effect, as (name, class, categories)
+CLASSES = [
+    (NAME, b'GlottisSingerV1_', ['Instrument', 'Synth']),
+    (NAME + ' FX', b'GlottisSingerFx1', ['Fx', 'Synth']),
+]
 SDK_VERSION = 'VST 3.6.14'
 SIMPLE_MODE_SUPPORTED = 2
 MANY_INSTANCES = 0x7FFFFFFF
@@ -145,17 +147,17 @@ def manifest(plugin):
             'Flags': {'Unicode': True, 'Classes Discardable': False, 'Component Non Discardable': False},
         },
         'Classes': [{
-            'CID': CLASS_ID.hex().upper(),
+            'CID': class_id.hex().upper(),
             'Category': 'Audio Module Class',
-            'Name': NAME,
+            'Name': name,
             'Vendor': author,
             'Version': version,
             'SDKVersion': SDK_VERSION,
-            'Sub Categories': SUB_CATEGORIES,
+            'Sub Categories': categories,
             'Class Flags': SIMPLE_MODE_SUPPORTED,
             'Cardinality': MANY_INSTANCES,
             'Snapshots': [],
-        }],
+        } for name, class_id, categories in CLASSES],
     }
 
 

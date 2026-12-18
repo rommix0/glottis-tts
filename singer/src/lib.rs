@@ -6,7 +6,8 @@ the singing plugin, as VST3 and CLAP: notes and lyrics from its own window,
 sung along with the DAW, and sent out as MIDI for other instruments to play
 along. it can sing through the DAW's audio too, the main
 input or the sidechain in place of its glottal pulse and the sidechain in place
-of its noise.
+of its noise. it comes as two plugins, the same but for how a DAW files them: an
+instrument, and an effect for DAWs that feed audio only to effects.
 
 */
 mod draft;
@@ -37,7 +38,8 @@ use params::{SingerParams, gain};
 use planner::{Planner, Shared};
 use playback::{Delivery, Playback, Position};
 
-pub struct GlottisSinger {
+// EFFECT picks which of the two plugins it is
+pub struct GlottisSinger<const EFFECT: bool> {
 	params:   Arc<SingerParams>,
 	shared:   Arc<Shared>,
 	playback: Option<Playback>,		// from activate() on
@@ -46,8 +48,11 @@ pub struct GlottisSinger {
 	rate:     f64,
 }
 
-impl Default for GlottisSinger {
-	fn default() -> GlottisSinger {
+type Instrument = GlottisSinger<false>;
+type Effect = GlottisSinger<true>;
+
+impl<const EFFECT: bool> Default for GlottisSinger<EFFECT> {
+	fn default() -> Self {
 		let params = Arc::new(SingerParams::default());
 		let shared = Arc::new(Shared::new(params.song.clone()));
 		GlottisSinger {
@@ -61,8 +66,8 @@ impl Default for GlottisSinger {
 	}
 }
 
-impl Plugin for GlottisSinger {
-	const NAME: &'static str = "Glottis Singer";
+impl<const EFFECT: bool> Plugin for GlottisSinger<EFFECT> {
+	const NAME: &'static str = if EFFECT { "Glottis Singer FX" } else { "Glottis Singer" };
 	const VENDOR: &'static str = env!("CARGO_PKG_AUTHORS");
 	const URL: &'static str = env!("CARGO_PKG_REPOSITORY");
 	const EMAIL: &'static str = "";
@@ -167,18 +172,27 @@ fn beats_in_bar(transport: &Transport) -> f64 {
 	}
 }
 
-impl ClapPlugin for GlottisSinger {
-	const CLAP_ID: &'static str = "com.glottis.singer";
+impl<const EFFECT: bool> ClapPlugin for GlottisSinger<EFFECT> {
+	const CLAP_ID: &'static str = if EFFECT { "com.glottis.singer.fx" } else { "com.glottis.singer" };
 	const CLAP_DESCRIPTION: Option<&'static str> = Some(env!("CARGO_PKG_DESCRIPTION"));
 	const CLAP_MANUAL_URL: Option<&'static str> = None;
 	const CLAP_SUPPORT_URL: Option<&'static str> = None;
-	const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::Instrument, ClapFeature::Synthesizer];
+	const CLAP_FEATURES: &'static [ClapFeature] = if EFFECT {
+		&[ClapFeature::AudioEffect, ClapFeature::Synthesizer]
+	} else {
+		&[ClapFeature::Instrument, ClapFeature::Synthesizer]
+	};
 }
 
-impl Vst3Plugin for GlottisSinger {
-	const VST3_CLASS_ID: [u8; 16] = *b"GlottisSingerV1_";
-	const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Instrument, Vst3SubCategory::Synth];
+impl<const EFFECT: bool> Vst3Plugin for GlottisSinger<EFFECT> {
+	const VST3_CLASS_ID: [u8; 16] = if EFFECT { *b"GlottisSingerFx1" } else { *b"GlottisSingerV1_" };
+	// a DAW files a plugin with Instrument among its categories as an instrument only
+	const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = if EFFECT {
+		&[Vst3SubCategory::Fx, Vst3SubCategory::Synth]
+	} else {
+		&[Vst3SubCategory::Instrument, Vst3SubCategory::Synth]
+	};
 }
 
-nice_export_clap!(GlottisSinger);
-nice_export_vst3!(GlottisSinger);
+nice_export_clap!(Instrument, Effect);
+nice_export_vst3!(Instrument, Effect);
