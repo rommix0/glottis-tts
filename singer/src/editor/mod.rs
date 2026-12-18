@@ -8,6 +8,7 @@ it from what the planner reads too.
 
 */
 pub mod theme;
+mod emblem;
 mod look;
 mod lyrics;
 mod roll;
@@ -41,6 +42,7 @@ const GAP:   f32 = 12.0;
 const INSET: f32 = 16.0;		// of a panel's contents
 const LEFT:  f32 = 220.0;
 const RIGHT: f32 = 300.0;
+const EMBLEM: f32 = 44.0;
 
 pub struct SingerApp {
 	params:  Arc<SingerParams>,
@@ -183,11 +185,10 @@ impl SingerApp {
 		let colors = theme::colors(ui);
 		bar(ui, rect, rect.bottom());
 		let middle = rect.center().y;
-		// the wordmark, a pulse of the glottis before it
-		let pulse = [(0, 14), (3, 14), (5, 7), (8, 21), (11, 3), (14, 25), (17, 11), (19, 14), (24, 14)];
-		let points = pulse.map(|(x, y)| pos2(rect.left() + 20.0 + x as f32, middle - 14.0 + y as f32));
-		ui.painter().line(points.to_vec(), Stroke::new(2.0, colors.accent));
-		let name = pos2(rect.left() + 56.0, middle);
+		// the wordmark, the emblem before it
+		let mark = Rect::from_center_size(pos2(rect.left() + 38.0, middle), vec2(EMBLEM, EMBLEM));
+		emblem::draw(ui.painter(), mark, colors.text, colors.bar);
+		let name = pos2(mark.right() + 12.0, middle);
 		ui.painter().text(name, Align2::LEFT_CENTER, "GLOTTIS SINGER", theme::bold(20.0), colors.text);
 
 		let mut right = rect.right() - 20.0;
