@@ -1032,7 +1032,7 @@ const NOISE_44100_K: i32 = (core::f32::consts::SQRT_2 * ONE as f32) as i32;
 const PULSE_RMS: f32 = 0.28;
 const NOISE_RMS: f32 = 0.577;					// white noise, -1 to 1
 const LEVEL_MS:  f32 = 20.0;					// how fast the level follows the source
-const LEVEL_FLOOR: f32 = 1e-4;					// -40 dB: quieter than this is not lifted further
+const LEVEL_GATE: f32 = 1e-4;					// -40 dB: quieter is a pause in the source, faded out, not lifted
 
 /// Sound fed to the voice from outside, one sample each, -1 to 1: a carrier in place of the glottal pulse, as a
 /// talkbox does, and a noise in place of the voice's own for breath and consonants. `None` keeps the voice's own.
@@ -1056,7 +1056,12 @@ impl Leveler {
 	}
 	fn step(&mut self, x: f32) -> i32 {
 		self.power += self.follow * (x * x - self.power);
-		let gain = self.target / libm::sqrtf(self.power.max(LEVEL_FLOOR));
+		let gain = if self.power >= LEVEL_GATE {
+			self.target / libm::sqrtf(self.power)
+		} else {
+			// falls with the level from the gate down, so a source's hiss between its notes isn't sung
+			self.target / libm::sqrtf(LEVEL_GATE) * self.power / LEVEL_GATE
+		};
 		to_q(x * gain, SIG_BITS)
 	}
 }
@@ -1661,6 +1666,33 @@ mod tests {
 			10.0 * libm::log10f(x[4000..].iter().map(|s| s * s).sum::<f32>() / 8000.0)
 		};
 		assert!((level(1.0) - level(0.05)).abs() < 0.5, "{:.1} dB against {:.1}", level(0.05), level(1.0));
+	}
+
+	#[test]
+	fn a_carriers_hiss_between_notes_is_not_lifted() {
+		// a source 50 dB down is taken for a pause: it comes out far quieter than one at full level
+		let level = |amp: f32| {
+			let mut v = vtm::new();
+			let mut noise = noise::new();
+			let x: Vec<f32> = (0..12000).map(|_| {
+				v.F0 = 120.0;
+				v.AV = DB_GAIN[20];
+				v.RD = 0.6;
+				v.BR = 0.0;
+				v.F1 = 600.0;
+				v.F2 = 1200.0;
+				v.F3 = 2500.0;
+				v.B1 = 80.0;
+				v.B2 = 90.0;
+				v.B3 = 150.0;
+				let hiss = amp * noise.step() as f32 * OUT_SCALE;
+				v.step(Outside { voice: Some(hiss), noise: None })
+			}).collect();
+			10.0 * libm::log10f(x[4000..].iter().map(|s| s * s).sum::<f32>() / 8000.0)
+		};
+		// white noise from -1 to 1 is 4.8 dB down: 0.0055 of it is 50 dB down. lifted to full it would be 10 dB under
+		let (full, hiss) = (level(1.0), level(0.0055));
+		assert!(full - hiss > 20.0, "{:.1} dB against {:.1}", hiss, full);
 	}
 
 	#[test]
