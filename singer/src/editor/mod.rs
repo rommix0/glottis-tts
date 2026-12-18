@@ -161,10 +161,12 @@ impl SingerApp {
 		})
 	}
 
-	// the DAW opens the window at the size it had before the project was loaded: ask for the one saved with it
+	// the DAW opens the window at the size it had before the project was loaded: ask for the one saved with it. one
+	// saved by an older version can be under today's smallest
 	fn restore_size(&self, ctx: &egui::Context) {
 		if let Some((width, height)) = *self.params.window.read() {
-			ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(width, height)));
+			let size = vec2(width.max(MIN_SIZE.0), height.max(MIN_SIZE.1));
+			ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
 		}
 	}
 
@@ -384,6 +386,9 @@ mod tests {
 		assert_eq!(*app.params.window.read(), Some((1400.0, 900.0)));
 		app.restore_size(&ctx);
 		assert_eq!(asked(&ctx), [egui::ViewportCommand::InnerSize(vec2(1400.0, 900.0))]);
+		*app.params.window.write() = Some((1000.0, 640.0));
+		app.restore_size(&ctx);
+		assert_eq!(asked(&ctx), [egui::ViewportCommand::InnerSize(vec2(MIN_SIZE.0, MIN_SIZE.1))]);
 	}
 
 	#[test]
