@@ -713,6 +713,7 @@ impl Roll {
 			Key::Z if modifiers.ctrl && modifiers.shift => self.step_forward(song),
 			Key::Z if modifiers.ctrl => self.step_back(song),
 			Key::Y if modifiers.ctrl => self.step_forward(song),
+			Key::D if modifiers.ctrl => self.duplicate(song),
 			Key::ArrowUp => self.nudge(song, 0.0, if modifiers.shift { 12 } else { 1 }),
 			Key::ArrowDown => self.nudge(song, 0.0, if modifiers.shift { -12 } else { -1 }),
 			Key::ArrowLeft => self.nudge(song, -self.snap.step(), 0),
@@ -727,6 +728,15 @@ impl Roll {
 		let mut notes = self.selected_notes();
 		shift_notes(&mut notes, beats, keys);
 		self.edit(song, |score| score.replace(&old, notes));
+	}
+
+	// a copy of the selected notes straight after them, selected in their place
+	fn duplicate(&mut self, song: &RwLock<SavedSong>) {
+		let mut notes = self.selected_notes();
+		let first = notes.iter().map(|n| n.start).fold(f64::MAX, f64::min);
+		let last = notes.iter().map(|n| n.end()).fold(f64::MIN, f64::max);
+		for n in &mut notes { n.start += last - first; }
+		self.edit(song, |score| score.replace(&[], notes));
 	}
 
 	fn delete(&mut self, song: &RwLock<SavedSong>) {
@@ -1068,6 +1078,16 @@ mod tests {
 		assert_eq!(b.roll.selected, [0, 1]);
 		b.press(CTRL, Key::Z);
 		assert_eq!(b.notes(), [(1.0, 1.0, 49), (2.0, 1.0, 53)]);
+	}
+
+	#[test]
+	fn ctrl_d_puts_a_copy_after_the_selection() {
+		let mut b = Bench::new(&[(1.0, 1.0, 60, "a"), (2.0, 0.5, 62, "b")]);
+		b.click(1.5, 60);
+		b.press(CTRL, Key::A);
+		b.press(CTRL, Key::D);
+		assert_eq!(b.notes(), [(1.0, 1.0, 60), (2.0, 0.5, 62), (2.5, 1.0, 60), (3.5, 0.5, 62)]);
+		assert_eq!(b.roll.selected, [2, 3]);
 	}
 
 	#[test]

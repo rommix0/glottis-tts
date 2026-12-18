@@ -116,9 +116,9 @@ impl NiceEguiApp for SingerApp {
 // plays
 fn captured_keys(focused: Option<egui::Id>) -> KeyCapture {
 	// the letters go with ctrl, with shift or caps lock or not
-	const ROLL_KEYS: [&str; 18] = [
+	const ROLL_KEYS: [&str; 20] = [
 		"Delete", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-		"a", "c", "v", "x", "y", "z", "A", "C", "V", "X", "Y", "Z",
+		"a", "c", "d", "v", "x", "y", "z", "A", "C", "D", "V", "X", "Y", "Z",
 	];
 	match focused {
 		Some(id) if id == Roll::id() => {
@@ -450,7 +450,7 @@ mod tests {
 			let KeyCapture::CaptureKeys(taken) = captured_keys(Some(Roll::id())) else { panic!("not a list") };
 			keys.iter().all(|k| taken.contains(&k.parse().unwrap()))
 		};
-		assert!(has(&["Delete", "Backspace", "z", "Z", "c", "v", "ArrowUp", "ArrowRight"]));
+		assert!(has(&["Delete", "Backspace", "z", "Z", "c", "v", "d", "ArrowUp", "ArrowRight"]));
 		assert!(!has(&[" "]) && !has(&["Enter"]) && !has(&["F5"]));
 		assert!(matches!(captured_keys(None), KeyCapture::IgnoreAll));
 		assert!(matches!(captured_keys(Some(egui::Id::new("a text field"))), KeyCapture::CaptureAll));
