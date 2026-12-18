@@ -6,7 +6,8 @@ turns the score into notes the engine sings, and works them out ahead on a
 thread of its own whenever the notes, the lyrics, the drawn pitch or the tempo
 change. the pitch of each plan is kept for the window to show. the
 audio callback takes each finished plan from one queue and hands it back on
-another, so nothing is allocated or freed there.
+another, so nothing is allocated or freed there. a plan carries the notes too,
+for the MIDI out.
 
 */
 
@@ -20,6 +21,7 @@ use atomic_float::AtomicF64;
 use crossbeam::queue::ArrayQueue;
 use glottis::{Note, Pitch, Plan, Singer};
 use parking_lot::RwLock;
+use crate::midi::MidiNote;
 use crate::score::{SavedSong, Score, SongNote};
 
 type Drawn = Vec<(f32, f32)>;	// a drawn pitch line: (ms, key) points
@@ -104,8 +106,9 @@ pub fn plan_key(score: &Score, bpm: f64) -> u64 {
 }
 
 pub struct Planned {
-	pub plan: Plan,
-	pub bpm:  f64,
+	pub plan:  Plan,
+	pub bpm:   f64,
+	pub notes: Vec<MidiNote>,	// the score's notes, for the MIDI out
 }
 
 pub struct Planner {
@@ -174,7 +177,8 @@ impl Worker {
 		self.shared.failed.store(planned.is_err(), Ordering::Relaxed);
 		if let Ok(plan) = planned {
 			*self.shared.shown.write() = Some(Arc::new(ShownPitch { pitch: plan.pitch(), bpm }));
-			self.plans.force_push(Box::new(Planned { plan, bpm }));
+			let notes = score.notes().iter().map(|n| MidiNote { start: n.start, end: n.end(), key: n.key }).collect();
+			self.plans.force_push(Box::new(Planned { plan, bpm, notes }));
 		}
 		self.shared.done.store(key, Ordering::Release);
 		self.shared.planning.store(false, Ordering::Relaxed);

@@ -25,6 +25,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use glottis::{Plan, Player, Style, VOICES, Voice};
 use crate::input::{Input, Sources};
+use crate::midi::MidiNote;
 use crate::planner::{Planned, Planner, Shared, plan_key};
 use crate::resample::{ENGINE_RATE, Resampler};
 
@@ -48,7 +49,7 @@ pub struct Position {
 }
 impl Position {
 	// the beat and tempo to sing at, if there is anything to sing
-	fn place(&self) -> Option<(f64, f64)> {
+	pub fn place(&self) -> Option<(f64, f64)> {
 		let beats = self.beats.filter(|b| self.playing && b.is_finite())?;
 		Some((beats, self.tempo()?))
 	}
@@ -185,6 +186,9 @@ impl Playback {
 		self.fade = 0;
 		self.voice_due = 0;
 	}
+
+	// the notes of the plan being sung, for the MIDI out
+	pub fn notes(&self) -> &[MidiNote] { self.plan.as_ref().map_or(&[], |planned| &planned.notes) }
 
 	// the DAW's audio for the next block, before it is rendered: each channel of the main input and the sidechain
 	pub fn hear(&mut self, main: &[&mut [f32]], side: &[&mut [f32]], n: usize) { self.input.hear(main, side, n); }

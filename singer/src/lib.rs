@@ -3,7 +3,8 @@
 GLOTTIS SINGER
 
 the singing plugin, as VST3 and CLAP: notes and lyrics from its own window,
-sung along with the DAW. it can sing through the DAW's audio too, the main
+sung along with the DAW, and sent out as MIDI for other instruments to play
+along. it can sing through the DAW's audio too, the main
 input or the sidechain in place of its glottal pulse and the sidechain in place
 of its noise.
 
@@ -11,6 +12,7 @@ of its noise.
 mod draft;
 mod editor;
 mod input;
+mod midi;
 mod params;
 mod planner;
 mod playback;
@@ -26,9 +28,11 @@ mod test_screen;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use nice_plug::midi::{Channel, Key, VoiceID};
 use nice_plug::prelude::*;
 use nice_plug_egui::EguiEditor;
 use editor::SingerApp;
+use midi::{Midi, MidiOut};
 use params::{SingerParams, gain};
 use planner::{Planner, Shared};
 use playback::{Delivery, Playback, Position};
@@ -39,13 +43,23 @@ pub struct GlottisSinger {
 	playback: Option<Playback>,		// from activate() on
 	offline:  bool,
 	has_input: bool,				// the layout the DAW picked has a main input
+	midi:     MidiOut,
+	rate:     f64,
 }
 
 impl Default for GlottisSinger {
 	fn default() -> GlottisSinger {
 		let params = Arc::new(SingerParams::default());
 		let shared = Arc::new(Shared::new(params.song.clone()));
-		GlottisSinger { params, shared, playback: None, offline: false, has_input: false }
+		GlottisSinger {
+			params,
+			shared,
+			playback: None,
+			offline: false,
+			has_input: false,
+			midi: MidiOut::default(),
+			rate: 44100.0,
+		}
 	}
 }
 
@@ -75,6 +89,7 @@ impl Plugin for GlottisSinger {
 		},
 	];
 	const SAMPLE_ACCURATE_AUTOMATION: bool = true;
+	const MIDI_OUTPUT: MidiConfig = MidiConfig::Basic;
 
 	type Editor = EguiEditor<SingerApp>;
 	type SysExMessage = ();
@@ -100,6 +115,7 @@ impl Plugin for GlottisSinger {
 			}
 		}
 		self.has_input = layout.main_input_channels.is_some();
+		self.rate = rate;
 		self.offline = config.process_mode == ProcessMode::Offline;
 		true
 	}
@@ -133,11 +149,23 @@ impl Plugin for GlottisSinger {
 			style: params.style(),
 			sources: params.sources(),
 		});
+		self.midi.block(pos, mono.len(), self.rate, playback.notes(), &mut |timing, event| {
+			let (voice_id, channel) = (VoiceID::Wildcard, Channel::Number(0));
+			let event = match event {
+				Midi::On(key) => NoteEvent::NoteOn { timing, voice_id, channel, key: Key::Number(key), velocity: VELOCITY },
+				Midi::Off(key) => NoteEvent::NoteOff { timing, voice_id, channel, key: Key::Number(key), velocity: 0.0 },
+			};
+			// a DAW that takes no MIDI from it has nowhere to put it, and that is fine
+			let _ = context.try_send_event(event);
+		});
 		for x in mono.iter_mut() { *x *= gain(params.volume.smoothed.next()); }
 		for other in others { other.copy_from_slice(mono); }
 		ProcessStatus::KeepAlive
 	}
 }
+
+// the score has no loudness for a note: all are sent alike
+const VELOCITY: f32 = 0.8;
 
 // a beat is a quarter note, whatever the time signature counts in
 fn beats_in_bar(transport: &Transport) -> f64 {
