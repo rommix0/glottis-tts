@@ -1,4 +1,6 @@
-# Glottis TTS
+![The Glottis Singer plugin window: a list of voices on the left, a piano roll with lyrics on the notes in the middle, vocal tract and voice source controls on the right, and a lyrics box along the bottom](images/singer.png)
+
+# <img src="images/logo.svg" alt="Glottis Singer/TTS">
 
 [Try it out in the browser](https://rommix0.github.io/glottis/)
 
