@@ -61,6 +61,8 @@ impl Plan {
 	pub fn len(&self) -> usize { self.len }
 	/// Whether there is nothing to sing.
 	pub fn is_empty(&self) -> bool { self.len == 0 }
+	/// The pitch it sings.
+	pub fn pitch(&self) -> Pitch { Pitch(self.melody.clone()) }
 
 	fn new(steps: Vec<Step>, melody: Melody, contour: Contour) -> Plan {
 		let mut plan = Plan { steps, melody, contour, points: Vec::new(), len: 0 };
@@ -88,12 +90,30 @@ impl core::fmt::Debug for Plan {
 	}
 }
 
+/// The pitch a [`Plan`] sings, to show it.
+#[derive(Clone)]
+pub struct Pitch(Melody);
+
+impl Pitch {
+	/// The pitch at this many ms into the song with this expression, as a MIDI key with a fraction. None where no
+	/// note is sung and nothing is drawn.
+	pub fn key_at(&self, ms: f64, expression: f32) -> Option<f32> {
+		if let Some(key) = self.0.drawn_at(ms) { return Some(key); }
+		if !self.0.is_sung_at(ms) { return None; }
+		self.0.key_at(ms, expression)
+	}
+}
+
 impl Singer {
 	/// Work out a whole song ahead, its release after the last note included, with this singer's `humanize` and
 	/// `seed`. The voice and the style are the [`Player`]'s. What this singer is singing itself is left alone.
-	pub fn plan(&mut self, notes: &[Note<'_>]) -> Plan {
+	///
+	/// `drawn` are pitch lines drawn by hand: (ms into the song, MIDI key) points in time order, the lines by start
+	/// and apart. Between a line's first and last point it is sung exactly as drawn. Rapping leaves them out.
+	pub fn plan(&mut self, notes: &[Note<'_>], drawn: &[Vec<(f32, f32)>]) -> Plan {
 		let mut stream = Stream::new();
 		let (mut melody, spans) = arrange(notes, &mut self.dict, stream.clock, self.humanize, self.seed);
+		melody.drawn = drawn.iter().filter(|line| !line.is_empty()).cloned().collect();
 		let mut contour = rap_contour();
 		let (utt, segs) = rap_utterance(&spans, 0);
 		contour.add_utterance(&utt, &segs);
@@ -283,7 +303,7 @@ mod tests {
 		}
 	}
 
-	fn plan(score: &str) -> Plan { Singer::new().plan(&parse_score(score).unwrap()) }
+	fn plan(score: &str) -> Plan { Singer::new().plan(&parse_score(score).unwrap(), &[]) }
 
 	// n samples from a place in the plan
 	fn played(plan: &Plan, voice: usize, from: i64, n: usize) -> Vec<f32> {
@@ -299,7 +319,7 @@ mod tests {
 			let song = vec![Note { key: 60, ms: 250.0, lyric: "la" }; notes];
 			let mut singer = Singer::new();
 			singer.humanize = 0.0;
-			singer.plan(&song).len() as i64 - samples(250 * notes as i32) as i64
+			singer.plan(&song, &[]).len() as i64 - samples(250 * notes as i32) as i64
 		};
 		let drift = samples_over(1000) - samples_over(10);
 		assert!(drift.abs() <= 2 * samples(1) as i64, "{} samples", drift);
@@ -370,6 +390,20 @@ mod tests {
 			let rest = (ms(2500) as f32 / speed) as usize;
 			assert!(rms_db(&x[rest..rest + ms(100)]) < -90.0);
 		}
+	}
+
+	#[test]
+	fn a_drawn_line_is_sung_as_drawn() {
+		let notes = parse_score("r:200 60:1500:la r:300").unwrap();
+		let plan = Singer::new().plan(&notes, &[vec![(500.0, 67.0), (1300.0, 67.0)]]);
+		let x = played(&plan, 0, 0, plan.len());
+		let cents_off = |at: usize, key: f32| {
+			1200.0 * libm::log2f(pitch(&x[ms(at)..ms(at + 60)]) / crate::_sing::key_hz(key))
+		};
+		assert!(cents_off(800, 67.0).abs() < 30.0, "{} cents off the line", cents_off(800, 67.0));
+		assert!(cents_off(1500, 60.0).abs() < 60.0, "{} cents off the note after it", cents_off(1500, 60.0));
+		let shown = plan.pitch();
+		assert_eq!((shown.key_at(900.0, 1.0), shown.key_at(100.0, 1.0)), (Some(67.0), None));
 	}
 
 	// the pitch of a steady vowel, from the lag it repeats best at

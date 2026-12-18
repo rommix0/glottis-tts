@@ -251,7 +251,7 @@ struct Piece {
 }
 
 // a note on the song clock
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Tone {
 	start: f64,		// ms
 	end:   f64,
@@ -646,9 +646,11 @@ pub(crate) fn rap_contour() -> _f0::Contour {
 }
 
 // the notes and the segments played, on the song clock
+#[derive(Clone)]
 pub(crate) struct Melody {
 	tones: Vec<Tone>,
 	pub(crate) segs: Vec<(usize, f64, f32, u8)>,	// (stream index, start ms, ms, phone) of every phone played
+	pub(crate) drawn: Vec<Vec<(f32, f32)>>,		// pitch lines drawn by hand, by start: (ms, key) points
 	wander_st: f32,						// how far the pitch wanders (0: not at all)
 	seed:      u32,
 }
@@ -678,8 +680,25 @@ impl Melody {
 		k.checked_sub(1).filter(|&i| sung(i))
 	}
 
-	// the pitch at t, as a MIDI key
-	fn key_at(&self, t: f64, expression: f32) -> Option<f32> {
+	// whether a note is sung at t
+	pub(crate) fn is_sung_at(&self, t: f64) -> bool {
+		let k = self.tones.partition_point(|n| n.start <= t);
+		k.checked_sub(1).is_some_and(|k| self.tones[k].sung && t < self.tones[k].end)
+	}
+
+	// the pitch of a line drawn by hand, where one is
+	pub(crate) fn drawn_at(&self, t: f64) -> Option<f32> {
+		let line = &self.drawn[self.drawn.partition_point(|l| l[0].0 as f64 <= t).checked_sub(1)?];
+		// the first point is at or before t
+		let k = line.partition_point(|p| p.0 as f64 <= t);
+		if k == line.len() { return line.last().filter(|p| p.0 as f64 == t).map(|p| p.1); }
+		let ((t0, k0), (t1, k1)) = (line[k - 1], line[k]);
+		Some(k0 + (k1 - k0) * ((t - t0 as f64) / (t1 - t0) as f64) as f32)
+	}
+
+	// the pitch at t, as a MIDI key. a drawn line is sung as it is, with nothing added
+	pub(crate) fn key_at(&self, t: f64, expression: f32) -> Option<f32> {
+		if let Some(key) = self.drawn_at(t) { return Some(key); }
 		let k = self.tone_at(t)?;
 		let tone = &self.tones[k];
 		let age = (t - tone.start) as f32;		// below 0 for the consonants ahead of the beat
@@ -923,7 +942,7 @@ pub(crate) fn arrange(
 	// a passage ends in a rest, so the next one starts fresh
 	let end = tones.last().map_or(start, |n| n.end);
 	tones.push(Tone { start: end, end, ..Tone::default() });
-	(Melody { tones, segs: Vec::new(), wander_st: HUMAN_WANDER_ST * humanize, seed }, spans)
+	(Melody { tones, segs: Vec::new(), drawn: Vec::new(), wander_st: HUMAN_WANDER_ST * humanize, seed }, spans)
 }
 
 /// Sings notes with the same voices as [`Speaker`](crate::Speaker), or raps them with the pitch of speech.
@@ -975,7 +994,7 @@ impl Singer {
 			humanize: 1.0,
 			expression: 1.0,
 			seed:     1,
-			melody:   Melody { tones: Vec::new(), segs: Vec::new(), wander_st: 0.0, seed: 1 },
+			melody:   Melody { tones: Vec::new(), segs: Vec::new(), drawn: Vec::new(), wander_st: 0.0, seed: 1 },
 			contour:  rap_contour(),
 			dict:     dictreader::new(),
 			stream:   Stream::new(),
@@ -1130,7 +1149,8 @@ mod tests {
 		let at = |note_ms: f64, left: f64| {
 			let tones = vec![Tone { start: 0.0, end: note_ms, key: 60.0, sung: true, ..Tone::default() },
 				Tone { start: note_ms, end: note_ms + 300.0, key: 60.0, ..Tone::default() }];
-			60.0 - (Melody { tones, segs: Vec::new(), wander_st: 0.0, seed: 0 }).key_at(note_ms - left, 0.0).unwrap()
+			let m = Melody { tones, segs: Vec::new(), drawn: Vec::new(), wander_st: 0.0, seed: 0 };
+			60.0 - m.key_at(note_ms - left, 0.0).unwrap()
 		};
 		assert!((at(1000.0, 0.0) - FALL_ST).abs() < 0.01, "falls {} st", at(1000.0, 0.0));
 		assert!((at(250.0, 0.0) - FALL_ST * 0.5).abs() < 0.01, "falls {} st", at(250.0, 0.0));
@@ -1168,7 +1188,7 @@ mod tests {
 		let off: Vec<f32> = tones.iter().zip(&keys).map(|(t, k)| t.key - k).collect();
 		assert!(off.iter().all(|d| d.abs() <= HUMAN_DETUNE_ST) && off.iter().any(|d| *d != 0.0), "{:?}", off);
 		// and wanders no further than HUMAN_WANDER_ST
-		let m = Melody { tones, segs: Vec::new(), wander_st: HUMAN_WANDER_ST, seed: 7 };
+		let m = Melody { tones, segs: Vec::new(), drawn: Vec::new(), wander_st: HUMAN_WANDER_ST, seed: 7 };
 		let w: Vec<f32> = (0..300).map(|i| m.wander(i as f64 * 10.0)).collect();
 		assert!(w.iter().all(|x| x.abs() <= HUMAN_WANDER_ST) && w.iter().any(|x| x.abs() > HUMAN_WANDER_ST / 4.0));
 	}

@@ -6,6 +6,9 @@ the notes in the piano roll, in beats from the start of the DAW's song: one
 line of them, by start, never overlapping. every edit goes through replace(),
 which keeps it that way. the gaps are rests.
 
+a note can carry a pitch line drawn by hand, kept from its start and key so
+that it goes where the note goes.
+
 it is saved as JSON inside the plugin's state. text that can't be read is kept
 and saved again, so opening a project can't destroy it.
 
@@ -20,6 +23,8 @@ pub const NEW_LYRIC: &str = "la";
 pub const HOLD: &str = "-";			// the word's next syllable, or more of its vowel
 pub const LINE_END: &str = "/";		// ends a line of typed lyrics. it takes no note
 pub const SPACE: &str = "_";			// in typed lyrics, between two words for the same note
+pub const PITCH_STEP: f64 = 1.0 / 64.0;	// beats between the points of a drawn pitch line
+const MAX_BEND: f32 = 24.0;			// semitones a drawn line can go from its note
 const MAX_LEN: f64 = 64.0;
 const MAX_START: f64 = 10000.0;
 const CLOSE_GAP_MS: f64 = 30.0;		// a shorter gap is an unsteady hand, not a rest
@@ -31,25 +36,47 @@ pub struct SongNote {
 	pub len:   f64,		// beats
 	pub key:   u8,		// MIDI key
 	pub lyric: String,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub pitch: Vec<(f64, f32)>,	// drawn by hand: (beats from its start, semitones from its key), by beat
 }
 impl SongNote {
+	pub fn new(start: f64, len: f64, key: u8, lyric: &str) -> SongNote {
+		SongNote { start, len, key, lyric: lyric.to_string(), pitch: Vec::new() }
+	}
 	pub fn end(&self) -> f64 { self.start + self.len }
 	fn in_range(self) -> SongNote {
 		// max() first: it also turns a NaN into the lowest value
-		SongNote {
+		let mut note = SongNote {
 			start: self.start.max(0.0).min(MAX_START),
 			len: self.len.max(MIN_LEN).min(MAX_LEN),
 			key: self.key.clamp(MIN_KEY, MAX_KEY),
 			lyric: tidy_lyric(&self.lyric).unwrap_or(NEW_LYRIC).to_string(),
-		}
+			pitch: self.pitch,
+		};
+		for point in &mut note.pitch { point.1 = point.1.max(-MAX_BEND).min(MAX_BEND); }
+		note.pitch.sort_by(|a, b| a.0.total_cmp(&b.0));
+		note.trim_pitch(0.0);
+		note
 	}
 	// make room for another note on top of this one. false if nothing is left
 	fn give_way(&mut self, on_top: &SongNote) -> bool {
 		if self.end() <= on_top.start || self.start >= on_top.end() { return true; }
 		let end = if self.start < on_top.start { on_top.start } else { self.end() };
-		self.start = if self.start < on_top.start { self.start } else { on_top.end() };
-		self.len = end - self.start;
+		let start = if self.start < on_top.start { self.start } else { on_top.end() };
+		let moved = start - self.start;
+		(self.start, self.len) = (start, end - start);
+		self.trim_pitch(moved);
 		self.len >= MIN_LEN
+	}
+	// keep the drawn line where it was when the start moves this far, and only the part over the note
+	fn trim_pitch(&mut self, moved: f64) {
+		for point in &mut self.pitch { point.0 -= moved; }
+		let len = self.len;
+		self.pitch.retain(|p| (0.0..=len).contains(&p.0));
+	}
+	// the drawn line as (beat, key) points
+	pub fn drawn_pitch(&self) -> impl Iterator<Item = (f64, f32)> + '_ {
+		self.pitch.iter().map(|&(beat, bend)| (self.start + beat, self.key as f32 + bend))
 	}
 }
 
@@ -95,6 +122,29 @@ impl Score {
 
 	pub fn set_lyric(&mut self, i: usize, lyric: &str) {
 		if let (Some(note), Some(lyric)) = (self.notes.get_mut(i), tidy_lyric(lyric)) { note.lyric = lyric.to_string(); }
+	}
+
+	// draw a pitch line over the notes it crosses: (beat, key) points by beat. it takes the place of what was drawn
+	// there before
+	pub fn draw_pitch(&mut self, line: &[(f64, f32)]) {
+		let (Some(&(first, _)), Some(&(last, _))) = (line.first(), line.last()) else { return };
+		for note in &mut self.notes {
+			if note.end() < first || note.start > last { continue; }
+			let start = note.start;
+			note.pitch.retain(|p| !(first..=last).contains(&(start + p.0)));
+			for &(beat, key) in line {
+				if (note.start..=note.end()).contains(&beat) { note.pitch.push((beat - start, key - note.key as f32)); }
+			}
+			note.pitch.sort_by(|a, b| a.0.total_cmp(&b.0));
+		}
+	}
+
+	// take away what is drawn between two beats, so the singer works the pitch out there again
+	pub fn erase_pitch(&mut self, from: f64, to: f64) {
+		for note in &mut self.notes {
+			let start = note.start;
+			note.pitch.retain(|p| !(from..=to).contains(&(start + p.0)));
+		}
 	}
 
 	// one word of the text to each of these notes. returns the words left over, with the line ends among them
@@ -168,7 +218,7 @@ impl From<SavedSong> for String {
 mod tests {
 	use super::*;
 
-	fn note(start: f64, len: f64, lyric: &str) -> SongNote { SongNote { start, len, key: 60, lyric: lyric.into() } }
+	fn note(start: f64, len: f64, lyric: &str) -> SongNote { SongNote::new(start, len, 60, lyric) }
 
 	fn score(notes: &[SongNote]) -> Score {
 		let mut s = Score::default();
@@ -221,7 +271,7 @@ mod tests {
 		let wild = [(-1.0, 0.0, 10), (1e300, 1e300, 120), (f64::NAN, f64::INFINITY, 60)];
 		for (start, len, key) in wild {
 			let mut s = Score::default();
-			s.replace(&[], vec![SongNote { start, len, key, lyric: " ".into() }]);
+			s.replace(&[], vec![SongNote::new(start, len, key, " ")]);
 			let n = &s.notes()[0];
 			assert!((0.0..MAX_START + 1.0).contains(&n.start) && (MIN_LEN..=MAX_LEN).contains(&n.len), "{:?}", n);
 			assert!((MIN_KEY..=MAX_KEY).contains(&n.key) && n.lyric == NEW_LYRIC, "{:?}", n);
@@ -273,11 +323,45 @@ mod tests {
 		assert_eq!(s.problem(1, 120.0), Some(Problem::NothingToHold));
 	}
 
+	fn pitch(s: &Score, i: usize) -> Vec<(f64, f32)> { s.notes()[i].pitch.clone() }
+
+	#[test]
+	fn a_drawn_line_goes_onto_the_notes_it_crosses() {
+		let mut s = score(&[note(0.0, 1.0, "a"), note(1.0, 1.0, "b"), note(3.0, 1.0, "c")]);
+		s.draw_pitch(&[(0.5, 61.0), (1.5, 59.0), (2.5, 62.0)]);
+		assert_eq!((pitch(&s, 0), pitch(&s, 1), pitch(&s, 2)), (vec![(0.5, 1.0)], vec![(0.5, -1.0)], vec![]));
+		// drawn again over it, in place of what was there
+		s.draw_pitch(&[(1.25, 60.0), (1.75, 60.0)]);
+		assert_eq!(pitch(&s, 1), [(0.25, 0.0), (0.75, 0.0)]);
+	}
+
+	#[test]
+	fn a_drawn_line_goes_with_its_note() {
+		let mut s = score(&[note(0.0, 2.0, "a")]);
+		s.draw_pitch(&[(0.5, 61.0), (1.5, 62.0)]);
+		let mut moved = s.notes()[0].clone();
+		(moved.start, moved.key) = (4.0, 65);
+		s.replace(&[0], vec![moved]);
+		assert_eq!(s.notes()[0].drawn_pitch().collect::<Vec<_>>(), [(4.5, 66.0), (5.5, 67.0)]);
+	}
+
+	#[test]
+	fn a_cut_note_keeps_its_line_in_place() {
+		let mut s = score(&[note(0.0, 2.0, "a")]);
+		s.draw_pitch(&[(0.5, 61.0), (1.5, 62.0)]);
+		// its start goes under a new note, and its line stays where it was over the song
+		s.replace(&[], vec![note(0.0, 1.0, "b")]);
+		assert_eq!(s.notes()[1].drawn_pitch().collect::<Vec<_>>(), [(1.5, 62.0)]);
+		s.erase_pitch(1.0, 2.0);
+		assert!(pitch(&s, 1).is_empty());
+	}
+
 	fn reload(song: &SavedSong) -> SavedSong { serde_json::from_str(&serde_json::to_string(song).unwrap()).unwrap() }
 
 	#[test]
 	fn a_saved_song_reads_back_the_same() {
-		let song = SavedSong { score: score(&[note(0.5, 1.25, "morning"), note(1.75, 1.0, "-")]), unread: None };
+		let mut song = SavedSong { score: score(&[note(0.5, 1.25, "morning"), note(1.75, 1.0, "-")]), unread: None };
+		song.score.draw_pitch(&[(1.0, 60.5), (1.5, 61.0)]);
 		assert_eq!(reload(&song), song);
 	}
 

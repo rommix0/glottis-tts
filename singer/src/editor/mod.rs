@@ -29,7 +29,7 @@ use nice_plug_egui::{
 };
 use look::LookMenu;
 use lyrics::LyricsBar;
-use roll::{HostTime, Roll};
+use roll::{HostTime, Roll, Sung};
 use crate::params::SingerParams;
 use crate::planner::Shared;
 
@@ -168,7 +168,10 @@ impl SingerApp {
 		let voice = named_panel(ui, left, "VOICE");
 		voices::list(ui, voice, setter, &self.params);
 		voices::style_switch(ui, voice.with_min_y(voice.bottom() - widgets::CONTROL_HEIGHT), setter, &self.params);
-		self.roll.ui(ui, panel(ui, middle), &self.shared.song, self.time());
+		// rapping goes by the speech's pitch, which drawing doesn't change
+		let shown = self.shared.shown.read().clone().filter(|_| !self.params.rap.value());
+		let sung = shown.as_deref().map(|pitch| Sung { pitch, expression: self.params.expression.value() / 100.0 });
+		self.roll.ui(ui, panel(ui, middle), &self.shared.song, self.time(), sung);
 		self.draw_controls(ui, named_panel(ui, right, "VOCAL TRACT & SOURCE"), setter);
 		bar(ui, bottom, bottom.top());
 		let time = self.time();
@@ -363,7 +366,7 @@ mod tests {
 			(0.5, 1.0, 63, "morning"), (1.5, 1.0, 64, "-"), (2.5, 1.0, 65, "light"), (3.5, 1.5, 63, "-"),
 			(5.0, 1.0, 66, "sing"), (7.0, 1.0, 60, "-"), (8.0, 0.5, 59, "[[x]]"),
 		];
-		let note = |&(start, len, key, lyric): &(f64, f64, u8, &str)| SongNote { start, len, key, lyric: lyric.into() };
+		let note = |&(start, len, key, lyric): &(f64, f64, u8, &str)| SongNote::new(start, len, key, lyric);
 		app.shared.song.write().score.replace(&[], notes.iter().map(note).collect());
 		app.shared.playhead.store(4.3, Ordering::Relaxed);
 		let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
@@ -381,11 +384,32 @@ mod tests {
 		screen.save(&folder.join("window_light.ppm"));
 	}
 
+	// the pitch tool over a planned song, with a line being drawn: cargo test picture -- --ignored
+	#[test]
+	#[ignore]
+	fn picture_of_the_pitch_tool() {
+		let mut app = app();
+		let host = TestHost::new();
+		let notes = [(0.5, 1.0, 63, "morning"), (1.5, 1.0, 64, "-"), (2.5, 1.0, 65, "light"), (3.5, 2.5, 63, "sing")];
+		let note = |&(start, len, key, lyric): &(f64, f64, u8, &str)| SongNote::new(start, len, key, lyric);
+		app.shared.song.write().score.replace(&[], notes.iter().map(note).collect());
+		let _planner = crate::planner::Planner::start(app.shared.clone());
+		while app.shared.shown.read().is_none() { std::thread::sleep(Duration::from_millis(5)); }
+		let mut screen = Screen::new(1200.0, 750.0, 1.0);
+		let draw: &mut dyn FnMut(&mut Ui) = &mut |ui| app.draw(ui, &ParamSetter::new(&*host));
+		screen.frame(vec![], draw);
+		screen.click(screen.place_of("Pitch").unwrap(), draw);
+		let light = screen.place_of("light").unwrap();
+		screen.drag(light + vec2(20.0, -30.0), light + vec2(90.0, 10.0), draw);
+		for _ in 0..3 { screen.frame(vec![], draw); }
+		screen.save(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/window_pitch.ppm"));
+	}
+
 	#[test]
 	fn ctrl_z_takes_back_applied_lyrics() {
 		let params = Arc::new(SingerParams::default());
 		let shared = Arc::new(Shared::new(params.song.clone()));
-		let note = SongNote { start: 0.0, len: 1.0, key: 60, lyric: "la".to_string() };
+		let note = SongNote::new(0.0, 1.0, 60, "la");
 		shared.song.write().score.replace(&[], vec![note]);
 		let lyric = || shared.song.read().score.notes()[0].lyric.clone();
 		let mut app = SingerApp::new(params, shared.clone(), None).unwrap();

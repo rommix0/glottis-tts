@@ -3,7 +3,8 @@
 THE PLANNER
 
 turns the score into notes the engine sings, and works them out ahead on a
-thread of its own whenever the notes, the lyrics or the tempo change. the
+thread of its own whenever the notes, the lyrics, the drawn pitch or the tempo
+change. the pitch of each plan is kept for the window to show. the
 audio callback takes each finished plan from one queue and hands it back on
 another, so nothing is allocated or freed there.
 
@@ -17,13 +18,22 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use atomic_float::AtomicF64;
 use crossbeam::queue::ArrayQueue;
-use glottis::{Note, Plan, Singer};
+use glottis::{Note, Pitch, Plan, Singer};
 use parking_lot::RwLock;
-use crate::score::{SavedSong, Score};
+use crate::score::{SavedSong, Score, SongNote};
+
+type Drawn = Vec<(f32, f32)>;	// a drawn pitch line: (ms, key) points
 
 pub const DEFAULT_BPM: f64 = 120.0;
 const LOOK_EVERY: Duration = Duration::from_millis(20);
 const SPENT_PLANS: usize = 4;
+const JOIN_MS: f32 = 50.0;		// drawn points closer than this are on one line, across notes that touch
+
+// the pitch of the last plan, to show it
+pub struct ShownPitch {
+	pub pitch: Pitch,
+	pub bpm:   f64,
+}
 
 // what the window, the planner and the audio callback have in common
 pub struct Shared {
@@ -34,6 +44,7 @@ pub struct Shared {
 	pub planning: AtomicBool,
 	pub failed:   AtomicBool,	// the song as it is can't be planned
 	pub done:     AtomicU64,	// the key of the last song planned, or given up on
+	pub shown:    RwLock<Option<Arc<ShownPitch>>>,
 }
 impl Shared {
 	pub fn new(song: Arc<RwLock<SavedSong>>) -> Shared {
@@ -45,6 +56,7 @@ impl Shared {
 			planning: AtomicBool::new(false),
 			failed: AtomicBool::new(false),
 			done: AtomicU64::new(0),
+			shown: RwLock::new(None),
 		}
 	}
 }
@@ -65,11 +77,29 @@ pub fn engine_notes(score: &Score, bpm: f64) -> Vec<Note<'_>> {
 	out
 }
 
+// the pitch lines drawn on the notes, as the engine takes them: in ms and keys
+pub fn drawn_lines(score: &Score, bpm: f64) -> Vec<Vec<(f32, f32)>> {
+	let mut lines: Vec<Vec<(f32, f32)>> = Vec::new();
+	for (beat, key) in score.notes().iter().flat_map(SongNote::drawn_pitch) {
+		let ms = (beat * 60000.0 / bpm) as f32;
+		let last = lines.last().and_then(|line| line.last()).map(|p| p.0);
+		match (lines.last_mut(), last) {
+			// where two notes meet, both can have a point
+			(Some(line), Some(at)) if ms - at <= JOIN_MS => if ms > at { line.push((ms, key)) },
+			_ => lines.push(vec![(ms, key)]),
+		}
+	}
+	lines
+}
+
 // tells one song and tempo from another
 pub fn plan_key(score: &Score, bpm: f64) -> u64 {
 	let mut h = DefaultHasher::new();
 	bpm.to_bits().hash(&mut h);
-	for n in score.notes() { (n.start.to_bits(), n.len.to_bits(), n.key, &n.lyric).hash(&mut h); }
+	for n in score.notes() {
+		(n.start.to_bits(), n.len.to_bits(), n.key, &n.lyric).hash(&mut h);
+		for &(beat, bend) in &n.pitch { (beat.to_bits(), bend.to_bits()).hash(&mut h); }
+	}
 	h.finish()
 }
 
@@ -87,10 +117,10 @@ pub struct Planner {
 impl Planner {
 	pub fn start(shared: Arc<Shared>) -> Planner {
 		let mut singer = Singer::new();
-		Planner::start_with(shared, move |notes| singer.plan(notes))
+		Planner::start_with(shared, move |notes, drawn| singer.plan(notes, drawn))
 	}
 
-	fn start_with(shared: Arc<Shared>, plan: impl FnMut(&[Note]) -> Plan + Send + 'static) -> Planner {
+	fn start_with(shared: Arc<Shared>, plan: impl FnMut(&[Note], &[Drawn]) -> Plan + Send + 'static) -> Planner {
 		// nothing is planned yet, whatever an earlier planner did
 		shared.done.store(0, Ordering::Release);
 		let plans = Arc::new(ArrayQueue::new(1));
@@ -120,7 +150,7 @@ struct Worker {
 	quit:   Arc<AtomicBool>,
 }
 impl Worker {
-	fn run(&self, mut plan: impl FnMut(&[Note]) -> Plan) {
+	fn run(&self, mut plan: impl FnMut(&[Note], &[Drawn]) -> Plan) {
 		let mut last = None;
 		while !self.quit.load(Ordering::Relaxed) {
 			while self.spent.pop().is_some() {}
@@ -135,14 +165,17 @@ impl Worker {
 	}
 
 	// plan the song as it is at this moment. returns its key
-	fn plan_song(&self, bpm: f64, plan: &mut impl FnMut(&[Note]) -> Plan) -> u64 {
+	fn plan_song(&self, bpm: f64, plan: &mut impl FnMut(&[Note], &[Drawn]) -> Plan) -> u64 {
 		self.shared.planning.store(true, Ordering::Relaxed);
 		// a copy, so the window can go on editing
 		let score = self.shared.song.read().score.clone();
 		let key = plan_key(&score, bpm);
-		let planned = catch_unwind(AssertUnwindSafe(|| plan(&engine_notes(&score, bpm))));
+		let planned = catch_unwind(AssertUnwindSafe(|| plan(&engine_notes(&score, bpm), &drawn_lines(&score, bpm))));
 		self.shared.failed.store(planned.is_err(), Ordering::Relaxed);
-		if let Ok(plan) = planned { self.plans.force_push(Box::new(Planned { plan, bpm })); }
+		if let Ok(plan) = planned {
+			*self.shared.shown.write() = Some(Arc::new(ShownPitch { pitch: plan.pitch(), bpm }));
+			self.plans.force_push(Box::new(Planned { plan, bpm }));
+		}
 		self.shared.done.store(key, Ordering::Release);
 		self.shared.planning.store(false, Ordering::Relaxed);
 		key
@@ -152,12 +185,12 @@ impl Worker {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::score::SongNote;
+	use crate::score::{PITCH_STEP, SongNote};
 	use std::time::Instant;
 
 	// (start, length, lyric) in beats
 	fn score(notes: &[(f64, f64, &str)]) -> Score {
-		let notes = notes.iter().map(|&(start, len, lyric)| SongNote { start, len, key: 60, lyric: lyric.into() });
+		let notes = notes.iter().map(|&(start, len, lyric)| SongNote::new(start, len, 60, lyric));
 		let mut score = Score::default();
 		score.replace(&[], notes.collect());
 		score
@@ -214,13 +247,35 @@ mod tests {
 		let mut singer = Singer::new();
 		let mut onset_after = |lyric: &str| {
 			let score = score(&[(0.0, 1.0, lyric), (4.0, 1.0, "ma")]);
-			onset(&singer.plan(&engine_notes(&score, 120.0)), 44100 * 3 / 2)
+			onset(&singer.plan(&engine_notes(&score, 120.0), &[]), 44100 * 3 / 2)
 		};
 		let plain = onset_after("la");
 		for lyric in ["42", "don't", "...", "\u{1f600}", "[[rate 2]]", "-", "[[", &long] {
 			let at = onset_after(lyric);
 			assert!(at.abs_diff(plain) <= 44, "{:?}: {} for {}", lyric, at, plain);
 		}
+	}
+
+	#[test]
+	fn drawn_lines_join_where_notes_touch() {
+		let mut score = score(&[(0.0, 1.0, "la"), (1.0, 1.0, "lo"), (3.0, 1.0, "la")]);
+		// at 120 BPM, a step on each side of the notes' meeting
+		score.draw_pitch(&[(0.96875, 60.0), (1.0, 61.0), (1.03125, 62.0)]);
+		score.draw_pitch(&[(3.5, 63.0)]);
+		let lines = [vec![(484.375, 60.0), (500.0, 61.0), (515.625, 62.0)], vec![(1750.0, 63.0)]];
+		assert_eq!(drawn_lines(&score, 120.0), lines);
+	}
+
+	#[test]
+	fn a_drawn_pitch_is_planned_and_shown() {
+		let shared = shared(score(&[(0.0, 1.0, "la")]));
+		let planner = Planner::start(shared.clone());
+		next_plan(&shared, &planner);
+		let line: Vec<(f64, f32)> = (16..=48).map(|step| (step as f64 * PITCH_STEP, 64.0)).collect();
+		shared.song.write().score.draw_pitch(&line);
+		next_plan(&shared, &planner);
+		let shown = shared.shown.read().clone().expect("nothing shown");
+		assert_eq!(shown.pitch.key_at(250.0, 1.0), Some(64.0));
 	}
 
 	#[test]
@@ -253,9 +308,9 @@ mod tests {
 	#[test]
 	fn a_song_that_cannot_be_planned_is_reported() {
 		let shared = shared(score(&[(0.0, 1.0, "la")]));
-		let planner = Planner::start_with(shared.clone(), |notes| {
+		let planner = Planner::start_with(shared.clone(), |notes, drawn| {
 			assert!(notes.len() > 1, "made to fail");
-			Singer::new().plan(notes)
+			Singer::new().plan(notes, drawn)
 		});
 		while shared.done.load(Ordering::Acquire) == 0 { thread::sleep(Duration::from_millis(1)); }
 		assert!(shared.failed.load(Ordering::Relaxed) && planner.plans.is_empty());

@@ -135,7 +135,7 @@ mod tests {
 			let mut song = SavedSong::default();
 			let mut notes = Vec::new();
 			for (i, lyric) in lyrics.iter().enumerate() {
-				notes.push(SongNote { start: i as f64, len: 1.0, key: 60, lyric: lyric.to_string() });
+				notes.push(SongNote::new(i as f64, 1.0, 60, lyric));
 			}
 			song.score.replace(&[], notes);
 			let screen = Screen::new(900.0, 44.0, 1.0);

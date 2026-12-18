@@ -7,6 +7,9 @@ the song changes once, when the button is let go, so each is one undo step and
 one new plan. the right button takes away the notes it is dragged over, also as
 one step. undo keeps whole scores: they are small.
 
+the pitch tool shows the pitch the singer will sing as a line over the notes.
+the left button draws over it, the right one rubs out what was drawn.
+
 the roll remembers the song as it last saw it. when another one turns up, a
 project was loaded, and the selection and the undo steps go.
 
@@ -19,7 +22,8 @@ use egui::{
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use super::{theme, widgets};
-use crate::score::{HOLD, MAX_KEY, MIN_KEY, MIN_LEN, NEW_LYRIC, Problem, SavedSong, Score, SongNote};
+use crate::planner::ShownPitch;
+use crate::score::{HOLD, MAX_KEY, MIN_KEY, MIN_LEN, NEW_LYRIC, PITCH_STEP, Problem, SavedSong, Score, SongNote};
 
 const ROW:         f32 = 24.0;		// points a semitone
 const BEAT_WIDTH:  f32 = 84.0;		// points a beat, before any zooming
@@ -36,11 +40,13 @@ const NEW_KEY:     u8 = 60;			// for the first notes made from lyrics
 const UNDO_STEPS:  usize = 100;
 const FREE_STEP:   f64 = 0.25;		// beats a click draws with snap off
 const FIELD:       f32 = 90.0;		// the least room to type a lyric in
+const LINE_STEP:   f32 = 2.0;		// points between the looks at the pitch, along its line
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Tool {
 	Select,
 	Draw,
+	Pitch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -115,6 +121,31 @@ struct Drag {
 	to:     (f64, f64),
 }
 
+// a drag of the pitch tool
+enum PitchDrag {
+	Draw { line: Vec<(i64, f32)>, last: (f64, f32) },	// (step, key) every PITCH_STEP; (beat, key)
+	RubOut { from: f64, to: f64 },						// beats
+}
+impl PitchDrag {
+	// the pointer is at this beat and key now
+	fn reach(&mut self, beat: f64, key: f32) {
+		match self {
+			PitchDrag::Draw { line, last } => {
+				draw_between(line, *last, (beat, key));
+				*last = (beat, key);
+			}
+			PitchDrag::RubOut { from, to } => (*from, *to) = (from.min(beat), to.max(beat)),
+		}
+	}
+}
+
+// the pitch the singer will sing, to show it: the last plan's, with this much expression
+#[derive(Clone, Copy)]
+pub struct Sung<'a> {
+	pub pitch:      &'a ShownPitch,
+	pub expression: f32,
+}
+
 // copied notes, as text on the clipboard
 #[derive(Serialize, Deserialize)]
 struct Copied { glottis_notes: Vec<SongNote> }
@@ -147,6 +178,7 @@ pub struct Roll {
 	height:        f32,				// of the rows in view, in points
 	drag:          Option<Drag>,
 	erased:        Option<Vec<usize>>,	// the notes to take away when the right button is let go
+	pitch_drag:    Option<PitchDrag>,
 	undo:          Vec<Score>,
 	redo:          Vec<Score>,
 	typing:        Option<Typing>,
@@ -169,6 +201,7 @@ impl Default for Roll {
 			height: 0.0,
 			drag: None,
 			erased: None,
+			pitch_drag: None,
 			undo: Vec::new(),
 			redo: Vec::new(),
 			typing: None,
@@ -193,7 +226,7 @@ impl Roll {
 		self.redo.clear();
 	}
 
-	pub fn ui(&mut self, ui: &mut Ui, rect: Rect, song: &RwLock<SavedSong>, time: HostTime) {
+	pub fn ui(&mut self, ui: &mut Ui, rect: Rect, song: &RwLock<SavedSong>, time: HostTime, sung: Option<Sung>) {
 		let below = rect.with_min_y(rect.top() + widgets::CONTROL_HEIGHT + 8.0);
 		let grid = Rect::from_min_max(below.min + vec2(KEYS_WIDTH, RULER), below.max);
 		self.draw_tools(ui, rect.with_max_y(rect.top() + widgets::CONTROL_HEIGHT), grid);
@@ -211,6 +244,7 @@ impl Roll {
 		self.draw_ruler(ui, grid, time.bar);
 		self.draw_keys(ui, below.with_min_y(grid.top()).with_max_x(grid.left()));
 		self.draw_notes(ui, grid, time.bpm);
+		if self.tool == Tool::Pitch { self.draw_pitch(ui, grid, sung); }
 		self.type_lyric(ui, grid, song);
 		self.explain(&r, time.bpm);
 		if let Some(beat) = time.playhead { self.draw_playhead(ui, grid, beat); }
@@ -270,6 +304,7 @@ impl Roll {
 	fn let_go(&mut self) {
 		self.drag = None;
 		self.erased = None;
+		self.pitch_drag = None;
 		self.typing = None;
 	}
 
@@ -281,6 +316,14 @@ impl Roll {
 
 	// the top of a key's row. it takes a place between keys too
 	fn y(&self, grid: Rect, key: f64) -> f32 { grid.top() - self.top + (MAX_KEY as f64 - key) as f32 * ROW }
+
+	// the beat and the pitch at a point: a key is in the middle of its row
+	fn pitch_place(&self, grid: Rect, at: Pos2) -> (f64, f32) {
+		let (beat, key) = self.place(grid, at);
+		(beat, (key - 0.5).clamp(MIN_KEY as f64, MAX_KEY as f64) as f32)
+	}
+
+	fn pitch_y(&self, grid: Rect, key: f32) -> f32 { self.y(grid, key as f64 - 0.5) }
 
 	// the beat and key at a point
 	fn place(&self, grid: Rect, at: Pos2) -> (f64, f64) {
@@ -304,7 +347,9 @@ impl Roll {
 	// THE MOUSE
 
 	fn point(&mut self, ui: &Ui, r: &Response, song: &RwLock<SavedSong>) {
-		if self.is_ending_the_typing(ui, r, song) || self.is_erasing(ui, r, song) { return; }
+		if self.is_ending_the_typing(ui, r, song) { return; }
+		if self.tool == Tool::Pitch { return self.point_pitch(ui, r, song); }
+		if self.is_erasing(ui, r, song) { return; }
 		// letting go of any button ends it
 		if r.drag_stopped() && !r.drag_stopped_by(PointerButton::Primary) { self.drag = None; }
 		if r.dragged_by(PointerButton::Middle) { return ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal); }
@@ -321,6 +366,45 @@ impl Roll {
 		let Some(at) = r.interact_pointer_pos().filter(|_| r.clicked()) else { return };
 		self.click(grid, at, adds, song);
 		if r.double_clicked() && let Some(i) = self.note_at(grid, at) { self.start_typing(i); }
+	}
+
+	// the pitch tool: the left button draws a line, the right one rubs out what is drawn. the song changes when it
+	// is let go
+	fn point_pitch(&mut self, ui: &Ui, r: &Response, song: &RwLock<SavedSong>) {
+		let (draws, rubs_out, is_down, at) = ui.input(|i| {
+			let p = &i.pointer;
+			let (left, right) = (PointerButton::Primary, PointerButton::Secondary);
+			let is_down = p.button_down(left) || p.button_down(right);
+			(p.button_pressed(left), p.button_pressed(right), is_down, p.latest_pos())
+		});
+		if r.hovered() { ui.ctx().set_cursor_icon(CursorIcon::Crosshair); }
+		if let Some(at) = at.filter(|_| (draws || rubs_out) && r.hovered() && self.pitch_drag.is_none()) {
+			r.request_focus();
+			let (beat, key) = self.pitch_place(r.rect, at);
+			self.pitch_drag = Some(if draws {
+				PitchDrag::Draw { line: Vec::new(), last: (beat, key) }
+			} else {
+				PitchDrag::RubOut { from: beat, to: beat }
+			});
+		}
+		let Some(mut drag) = self.pitch_drag.take() else { return };
+		if let Some(at) = at {
+			let (beat, key) = self.pitch_place(r.rect, at);
+			drag.reach(beat, key);
+		}
+		if is_down {
+			self.pitch_drag = Some(drag);
+			return;
+		}
+		let selected = self.selected.clone();
+		self.edit(song, |score| {
+			match drag {
+				PitchDrag::Draw { line, .. } => score.draw_pitch(&in_beats(&line)),
+				// a click rubs out the points beside it
+				PitchDrag::RubOut { from, to } => score.erase_pitch(from - PITCH_STEP, to + PITCH_STEP),
+			}
+			selected
+		});
 	}
 
 	// a press beside the lyric being typed keeps the lyric, and does nothing else until it is let go
@@ -540,7 +624,7 @@ impl Roll {
 		let end = if first == last { start + step } else { self.snap.round(last) };
 		let shortest = if self.snap == Snap::Off { MIN_LEN } else { step };
 		let key = (from.1.floor() as u8).clamp(MIN_KEY, MAX_KEY);
-		SongNote { start, len: (end - start).max(shortest), key, lyric: NEW_LYRIC.to_string() }
+		SongNote::new(start, (end - start).max(shortest), key, NEW_LYRIC)
 	}
 
 	// THE VIEW
@@ -662,6 +746,9 @@ impl Roll {
 			widgets::button(ui, place, name, is_on)
 		};
 		let snap = button(130.0, &snap_name, false);
+		let pitch = button(64.0, "Pitch", self.tool == Tool::Pitch)
+			.on_hover_text("Draw the pitch over the notes; right-drag to give it back to the singer");
+		if pitch.clicked() { self.tool = Tool::Pitch; }
 		if button(64.0, "Draw", self.tool == Tool::Draw).clicked() { self.tool = Tool::Draw; }
 		if button(64.0, "Select", self.tool == Tool::Select).clicked() { self.tool = Tool::Select; }
 		let zoom_in = button(36.0, "+", false).on_hover_text("Zoom in (or drag right with the middle button)");
@@ -775,6 +862,62 @@ impl Roll {
 		inside.text(rect.left_center() + vec2(6.0, 0.0), Align2::LEFT_CENTER, lyric, theme::plain(12.0), ink);
 	}
 
+	// the pitch the singer will sing, what is drawn of it, and the drag of the pitch tool
+	fn draw_pitch(&self, ui: &Ui, grid: Rect, sung: Option<Sung>) {
+		let colors = theme::colors(ui);
+		let painter = ui.painter().with_clip_rect(grid);
+		if let Some(sung) = sung { self.draw_sung(ui, grid, sung); }
+		for note in self.seen.notes() {
+			let points: Vec<(f64, f32)> = note.drawn_pitch().collect();
+			self.draw_line(ui, grid, &points, Stroke::new(2.5, colors.accent));
+		}
+		match &self.pitch_drag {
+			Some(PitchDrag::Draw { line, .. }) => {
+				self.draw_line(ui, grid, &in_beats(line), Stroke::new(2.5, colors.selected_edge));
+			}
+			Some(PitchDrag::RubOut { from, to }) => {
+				let (from, to) = (*from, *to);
+				let band = Rect::from_x_y_ranges(self.x(grid, from)..=self.x(grid, to), grid.y_range());
+				painter.rect_filled(band.expand2(vec2(2.0, 0.0)), 0.0, colors.frame);
+			}
+			None => (),
+		}
+	}
+
+	// the line the singer will sing, looked at every LINE_STEP points across the roll
+	fn draw_sung(&self, ui: &Ui, grid: Rect, sung: Sung) {
+		let colors = theme::colors(ui);
+		let painter = ui.painter().with_clip_rect(grid);
+		let mut piece = Vec::new();
+		let mut x = grid.left();
+		while x <= grid.right() + LINE_STEP {
+			let beat = self.left + ((x - grid.left()) / self.beat_width) as f64;
+			match sung.pitch.pitch.key_at(beat * 60000.0 / sung.pitch.bpm, sung.expression) {
+				Some(key) => piece.push(pos2(x, self.pitch_y(grid, key))),
+				None => {
+					painter.line(std::mem::take(&mut piece), Stroke::new(1.5, colors.text_2));
+				}
+			}
+			x += LINE_STEP;
+		}
+		painter.line(piece, Stroke::new(1.5, colors.text_2));
+	}
+
+	// a drawn line: (beat, key) points, broken where they are further apart than a step
+	fn draw_line(&self, ui: &Ui, grid: Rect, points: &[(f64, f32)], stroke: Stroke) {
+		let painter = ui.painter().with_clip_rect(grid);
+		let mut piece: Vec<Pos2> = Vec::new();
+		let mut last = f64::NEG_INFINITY;
+		for &(beat, key) in points {
+			if beat - last > 1.5 * PITCH_STEP { painter.line(std::mem::take(&mut piece), stroke); }
+			piece.push(pos2(self.x(grid, beat), self.pitch_y(grid, key)));
+			last = beat;
+		}
+		// a lone point is a dot
+		if let [only] = piece[..] { painter.circle_filled(only, stroke.width, stroke.color); }
+		painter.line(piece, stroke);
+	}
+
 	fn draw_playhead(&self, ui: &Ui, grid: Rect, beat: f64) {
 		let colors = theme::colors(ui);
 		let x = self.x(grid, beat);
@@ -795,6 +938,24 @@ fn shift_notes(notes: &mut [SongNote], beats: f64, keys: i32) {
 		n.start += beats;
 		n.key = (n.key as i32 + keys) as u8;
 	}
+}
+
+// paint a straight line from one (beat, key) to another over the steps between them, over what was there
+fn draw_between(line: &mut Vec<(i64, f32)>, from: (f64, f32), to: (f64, f32)) {
+	let (first, last) = ((from.0 / PITCH_STEP).round() as i64, (to.0 / PITCH_STEP).round() as i64);
+	for step in first.min(last)..=first.max(last) {
+		let way = if first == last { 1.0 } else { (step - first) as f32 / (last - first) as f32 };
+		let key = from.1 + (to.1 - from.1) * way;
+		match line.binary_search_by_key(&step, |p| p.0) {
+			Ok(i) => line[i].1 = key,
+			Err(i) => line.insert(i, (step, key)),
+		}
+	}
+}
+
+// a line of (step, key) points as (beat, key)
+fn in_beats(line: &[(i64, f32)]) -> Vec<(f64, f32)> {
+	line.iter().map(|&(step, key)| (step as f64 * PITCH_STEP, key)).collect()
 }
 
 fn is_black(key: u8) -> bool { [1, 3, 6, 8, 10].contains(&(key % 12)) }
@@ -821,7 +982,7 @@ mod tests {
 		// (start, length, key, lyric)
 		fn new(notes: &[(f64, f64, u8, &str)]) -> Bench {
 			let mut song = SavedSong::default();
-			let note = |&(start, len, key, lyric): &(f64, f64, u8, &str)| SongNote { start, len, key, lyric: lyric.into() };
+			let note = |&(start, len, key, lyric): &(f64, f64, u8, &str)| SongNote::new(start, len, key, lyric);
 			song.score.replace(&[], notes.iter().map(note).collect());
 			let screen = Screen::new(RECT.width(), RECT.height(), 1.0);
 			Bench { roll: Roll::default(), song: RwLock::new(song), screen, playhead: None, bar: 4.0 }
@@ -832,7 +993,7 @@ mod tests {
 			let (roll, song) = (&mut self.roll, &self.song);
 			act(&mut self.screen, &mut |ui| {
 				roll.refresh(song);
-				roll.ui(ui, RECT, song, time);
+				roll.ui(ui, RECT, song, time, None);
 			});
 		}
 
@@ -939,6 +1100,34 @@ mod tests {
 		assert_eq!(b.notes(), [(1.75, 0.25, 62), (6.0, 1.0, 60)]);
 		b.press(CTRL, Key::Z);
 		assert_eq!(b.notes().len(), 5);
+	}
+
+	fn drawn(b: &Bench, i: usize) -> Vec<(f64, f32)> { b.song.read().score.notes()[i].drawn_pitch().collect() }
+
+	#[test]
+	fn the_pitch_tool_draws_on_the_notes_it_crosses() {
+		let mut b = Bench::new(&[(1.0, 1.0, 60, "a"), (2.0, 1.0, 62, "b")]);
+		b.roll.tool = Tool::Pitch;
+		b.drag((1.5, 61), (2.5, 61));
+		let (first, second) = (drawn(&b, 0), drawn(&b, 1));
+		assert!(first.len() > 10 && second.len() > 10, "{} and {} points", first.len(), second.len());
+		assert!(first.iter().chain(&second).all(|p| (p.1 - 61.0).abs() < 0.01), "{:?}", first);
+		assert_eq!(b.notes(), [(1.0, 1.0, 60), (2.0, 1.0, 62)]);
+		// in one step
+		b.press(CTRL, Key::Z);
+		assert!(drawn(&b, 0).is_empty() && drawn(&b, 1).is_empty());
+	}
+
+	#[test]
+	fn the_pitch_tool_rubs_out_with_the_right_button() {
+		let mut b = Bench::new(&[(1.0, 1.0, 60, "a")]);
+		b.roll.tool = Tool::Pitch;
+		b.drag((1.25, 63), (1.75, 63));
+		let (from, to) = (b.at(1.4, 60), b.at(1.6, 60));
+		b.with(|screen, draw| screen.right_drag(from, to, draw));
+		let left = drawn(&b, 0);
+		assert!(!left.is_empty() && left.iter().all(|p| p.0 < 1.4 || p.0 > 1.6), "{:?}", left);
+		assert_eq!(b.notes(), [(1.0, 1.0, 60)]);
 	}
 
 	#[test]

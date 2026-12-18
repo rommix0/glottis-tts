@@ -261,11 +261,11 @@ impl Playback {
 mod tests {
 	use super::*;
 	use crate::planner::DEFAULT_BPM;
-	use crate::score::{Score, SongNote};
+	use crate::score::{PITCH_STEP, Score, SongNote};
 	use glottis::VOICES;
 
 	fn score(notes: &[(f64, f64, &str)]) -> Score {
-		let notes = notes.iter().map(|&(start, len, lyric)| SongNote { start, len, key: 60, lyric: lyric.into() });
+		let notes = notes.iter().map(|&(start, len, lyric)| SongNote::new(start, len, 60, lyric));
 		let mut score = Score::default();
 		score.replace(&[], notes.collect());
 		score
@@ -314,7 +314,7 @@ mod tests {
 	#[test]
 	fn playback_is_on_the_beat() {
 		let mut singer = glottis::Singer::new();
-		let plan = singer.plan(&crate::planner::engine_notes(&score(&[(4.0, 2.0, "ah")]), DEFAULT_BPM));
+		let plan = singer.plan(&crate::planner::engine_notes(&score(&[(4.0, 2.0, "ah")]), DEFAULT_BPM), &[]);
 		let mut player = Player::new();
 		let direct: Vec<f32> = (0..44100 * 3).map(|_| player.next(&plan)).collect();
 		let wanted = onset(&direct, 44100.0);
@@ -583,7 +583,7 @@ mod tests {
 		let mut beat = 1.0;
 		let mut notes = Vec::new();
 		for (key, len, lyric) in BIRTHDAY {
-			notes.push(SongNote { start: beat, len, key, lyric: lyric.into() });
+			notes.push(SongNote::new(beat, len, key, lyric));
 			beat += len;
 		}
 		let shared = Arc::new(Shared::new(Arc::default()));
@@ -604,32 +604,68 @@ mod tests {
 		write_wav(&dir.join("tempo_drag.wav"), &x);
 	}
 
+	const LISTENING_SAMPLES: usize = 48000 * 17;
+
+	fn birthday() -> Score {
+		let mut beat = 1.0;
+		let mut notes = Vec::new();
+		for (key, len, lyric) in BIRTHDAY {
+			notes.push(SongNote::new(beat, len, key, lyric));
+			beat += len;
+		}
+		let mut score = Score::default();
+		score.replace(&[], notes);
+		score
+	}
+
+	// a score sung from its start, the voice at each block given by the seconds sung
+	fn sung_score(score: Score, voice_at: &dyn Fn(f32) -> Delivery) -> Vec<f32> {
+		let shared = Arc::new(Shared::new(Arc::default()));
+		shared.song.write().score = score;
+		let mut p = Playback::new(Planner::start(shared.clone()), shared, 48000.0);
+		let mut x = vec![0.0; LISTENING_SAMPLES];
+		let mut seconds = 0.0;
+		for (i, block) in x.chunks_mut(512).enumerate() {
+			p.render(at(i as i64 * 512, 48000.0), block, |n| {
+				seconds += n as f32 / 48000.0;
+				voice_at(seconds)
+			});
+		}
+		x
+	}
+
+	fn listening_dir(name: &str) -> std::path::PathBuf {
+		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../experiments/singer").join(name);
+		std::fs::create_dir_all(&dir).unwrap();
+		dir
+	}
+
+	// the tune as the singer works the pitch out, and with an arch drawn over two of its notes:
+	// cargo test drawn_pitch_for -- --ignored
+	#[test]
+	#[ignore]
+	fn render_drawn_pitch_for_listening() {
+		let dir = listening_dir("ab_drawn_pitch");
+		let plain = birthday();
+		let mut drawn = plain.clone();
+		for note in plain.notes().iter().filter(|n| n.lyric == "dear" || n.lyric == "you") {
+			let steps = (note.len / PITCH_STEP) as i64;
+			let arch = |step: i64| 3.0 * (step as f32 / steps as f32 * std::f32::consts::PI).sin();
+			let line: Vec<(f64, f32)> =
+				(0..=steps).map(|step| (note.start + step as f64 * PITCH_STEP, note.key as f32 + arch(step))).collect();
+			drawn.draw_pitch(&line);
+		}
+		write_wav(&dir.join("0_worked_out.wav"), &sung_score(plain, &|_| sung(VOICES[0], 1.0)));
+		write_wav(&dir.join("1_drawn.wav"), &sung_score(drawn, &|_| sung(VOICES[0], 1.0)));
+	}
+
 	// writes WAV files to experiments/singer: cargo test listening -- --ignored
 	#[test]
 	#[ignore]
 	fn render_for_listening() {
-		const SAMPLES: usize = 48000 * 17;
-		let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../experiments/singer");
-		std::fs::create_dir_all(&dir).unwrap();
-		let mut beat = 1.0;
-		let mut notes = Vec::new();
-		for (key, len, lyric) in BIRTHDAY {
-			notes.push(SongNote { start: beat, len, key, lyric: lyric.into() });
-			beat += len;
-		}
+		let dir = listening_dir("");
 		let render = |name: &str, voice_at: &dyn Fn(f32) -> Delivery| {
-			let shared = Arc::new(Shared::new(Arc::default()));
-			shared.song.write().score.replace(&[], notes.clone());
-			let mut p = Playback::new(Planner::start(shared.clone()), shared, 48000.0);
-			let mut x = vec![0.0; SAMPLES];
-			let mut seconds = 0.0;
-			for (i, block) in x.chunks_mut(512).enumerate() {
-				p.render(at(i as i64 * 512, 48000.0), block, |n| {
-					seconds += n as f32 / 48000.0;
-					voice_at(seconds)
-				});
-			}
-			write_wav(&dir.join(name), &x);
+			write_wav(&dir.join(name), &sung_score(birthday(), voice_at));
 		};
 		for (n, voice) in VOICES.iter().enumerate() { render(&format!("voice_{}.wav", n), &|_| sung(*voice, 1.0)); }
 		let sweep = |t: f32, seconds: f32| 0.5 - 0.5 * (t / seconds * std::f32::consts::TAU).cos();

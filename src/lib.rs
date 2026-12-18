@@ -79,7 +79,7 @@ use _markup::Command;
 pub use _vtm::{Voice, VOICES};
 pub use _phone::{TOKEN_CW, TOKEN_FW, TOKEN_COMMA, TOKEN_PERIOD, TOKEN_QMARK, TOKEN_BANG};
 pub use _sing::{Note, Singer, Style, parse_score};
-pub use _plan::{Plan, Player};
+pub use _plan::{Pitch, Plan, Player};
 // the formant table's size, for the hidden table override our own tools use
 #[doc(hidden)]
 pub use _vtbl::TABLE_LEN;

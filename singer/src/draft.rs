@@ -29,7 +29,7 @@ pub fn notes(text: &str, start: f64, bar: f64, key: u8, mut syllables: impl FnMu
 		if count > 0 {
 			for i in 0..count.max(1 + holds) {
 				let lyric = if i == 0 { &lyric } else { HOLD };
-				notes.push(SongNote { start: at, len: SYLLABLE, key, lyric: lyric.to_string() });
+				notes.push(SongNote::new(at, SYLLABLE, key, lyric));
 				at += SYLLABLE;
 			}
 		}
