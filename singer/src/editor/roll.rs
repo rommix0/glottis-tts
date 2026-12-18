@@ -93,6 +93,9 @@ impl Snap {
 	// the nearest step
 	pub fn round(self, beat: f64) -> f64 { self.per_beat().map_or(beat, |n| (beat * n).round() / n) }
 
+	// how long a step is, in beats
+	fn step(self) -> f64 { self.per_beat().map_or(FREE_STEP, |n| 1.0 / n) }
+
 	// the step this is in
 	fn floor(self, beat: f64) -> f64 { self.per_beat().map_or(beat, |n| (beat * n).floor() / n) }
 
@@ -618,7 +621,7 @@ impl Roll {
 	}
 
 	fn drawn(&self, from: (f64, f64), to: (f64, f64)) -> SongNote {
-		let step = self.snap.per_beat().map_or(FREE_STEP, |n| 1.0 / n);
+		let step = self.snap.step();
 		let (first, last) = (from.0.min(to.0), from.0.max(to.0));
 		let start = self.snap.floor(first);
 		let end = if first == last { start + step } else { self.snap.round(last) };
@@ -710,8 +713,20 @@ impl Roll {
 			Key::Z if modifiers.ctrl && modifiers.shift => self.step_forward(song),
 			Key::Z if modifiers.ctrl => self.step_back(song),
 			Key::Y if modifiers.ctrl => self.step_forward(song),
+			Key::ArrowUp => self.nudge(song, 0.0, if modifiers.shift { 12 } else { 1 }),
+			Key::ArrowDown => self.nudge(song, 0.0, if modifiers.shift { -12 } else { -1 }),
+			Key::ArrowLeft => self.nudge(song, -self.snap.step(), 0),
+			Key::ArrowRight => self.nudge(song, self.snap.step(), 0),
 			_ => (),
 		}
+	}
+
+	// move the selected notes, each press one undo step
+	fn nudge(&mut self, song: &RwLock<SavedSong>, beats: f64, keys: i32) {
+		let old = self.selected.clone();
+		let mut notes = self.selected_notes();
+		shift_notes(&mut notes, beats, keys);
+		self.edit(song, |score| score.replace(&old, notes));
 	}
 
 	fn delete(&mut self, song: &RwLock<SavedSong>) {
@@ -1039,6 +1054,20 @@ mod tests {
 		assert_eq!(b.notes(), [(1.0, 1.0, 64)]);
 		assert_eq!(b.song.read().score.notes()[0].lyric, "la");
 		assert_eq!(b.roll.selected, [0]);
+	}
+
+	#[test]
+	fn arrow_keys_move_the_selection() {
+		let mut b = Bench::new(&[(1.0, 1.0, 60, "a"), (2.0, 1.0, 64, "b")]);
+		b.click(1.5, 60);
+		b.press(CTRL, Key::A);
+		b.press(Modifiers::NONE, Key::ArrowUp);
+		b.press(Modifiers::SHIFT, Key::ArrowDown);
+		b.press(Modifiers::NONE, Key::ArrowRight);
+		assert_eq!(b.notes(), [(1.5, 1.0, 49), (2.5, 1.0, 53)]);
+		assert_eq!(b.roll.selected, [0, 1]);
+		b.press(CTRL, Key::Z);
+		assert_eq!(b.notes(), [(1.0, 1.0, 49), (2.0, 1.0, 53)]);
 	}
 
 	#[test]
