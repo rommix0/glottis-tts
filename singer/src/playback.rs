@@ -12,6 +12,9 @@ while the tempo moves, the plan there is goes on at the DAW's speed. a new one
 for the new tempo comes once it has settled: a plan for every step on the way
 would be a cross-over for every step.
 
+the DAW's audio can stand in for the voice's pulse and noise. each line reads
+it from where it starts, so a fade hears the same audio in both.
+
 render() never allocates or locks. only an export may wait, for the song to be
 planned as it is now.
 
@@ -20,7 +23,8 @@ planned as it is now.
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
-use glottis::{Player, Style, VOICES, Voice};
+use glottis::{Plan, Player, Style, VOICES, Voice};
+use crate::input::{Input, Sources};
 use crate::planner::{Planned, Planner, Shared, plan_key};
 use crate::resample::{ENGINE_RATE, Resampler};
 
@@ -58,6 +62,7 @@ pub struct Delivery {
 	pub voice:      Voice,
 	pub expression: f32,
 	pub style:      Style,
+	pub sources:    Sources,
 }
 impl Delivery {
 	fn give(&self, player: &mut Player) {
@@ -71,22 +76,35 @@ fn is_same_tempo(a: f64, b: f64) -> bool { (a / b - 1.0).abs() < SAME_TEMPO }
 
 fn fade_len(rate: f64) -> usize { (FADE_S * rate) as usize + 1 }
 
+// the next sample of a line's player, through the DAW's audio at that sample
+fn sing(player: &mut Player, plan: &Plan, input: &Input, sources: Sources, heard: &mut i64) -> f32 {
+	let outside = input.outside(*heard, sources);
+	*heard += 1;
+	player.next_fed(plan, outside)
+}
+
 // one singing of a plan
 struct Line {
 	player:    Player,
 	resampler: Resampler,
 	at:        f64,		// the next sample's place in the plan
 	speed:     f64,		// plan samples to one of the engine's
+	heard:     i64,		// the input's sample the player sings through next
 	on:        bool,
 }
 impl Line {
 	fn new(rate: f64) -> Line {
-		Line { player: Player::new(), resampler: Resampler::new(rate), at: 0.0, speed: 1.0, on: false }
+		let resampler = Resampler::new(ENGINE_RATE, rate);
+		Line { player: Player::new(), resampler, at: 0.0, speed: 1.0, heard: 0, on: false }
 	}
 
-	fn start(&mut self, plan: &Planned, at: f64, speed: f64) {
+	fn start(&mut self, plan: &Planned, at: f64, speed: f64, input: &Input, sources: Sources) {
 		self.set_speed(speed);
-		self.resampler.start(&mut self.player, &plan.plan, at);
+		let first = self.resampler.start(at);
+		self.player.seek(&plan.plan, first);
+		self.heard = input.start();
+		let (player, heard) = (&mut self.player, &mut self.heard);
+		self.resampler.prime(&mut || sing(player, &plan.plan, input, sources, heard));
 		self.at = at;
 		self.on = true;
 	}
@@ -96,11 +114,12 @@ impl Line {
 		self.player.set_speed(speed as f32);
 	}
 
-	fn next(&mut self, plan: Option<&Planned>) -> f32 {
+	fn next(&mut self, plan: Option<&Planned>, input: &Input, sources: Sources) -> f32 {
 		match plan {
 			Some(planned) if self.on => {
 				self.at += self.resampler.step() * self.speed;
-				self.resampler.next(&mut self.player, &planned.plan)
+				let (player, heard) = (&mut self.player, &mut self.heard);
+				self.resampler.next(&mut || sing(player, &planned.plan, input, sources, heard))
 			}
 			_ => 0.0,
 		}
@@ -114,6 +133,7 @@ pub struct Playback {
 	old_plan:  Option<Box<Planned>>,	// the one before, until the line that sings it is gone and it is handed back
 	now:       Line,
 	old:       Line,					// what is fading out
+	input:     Input,
 	fade:      usize,					// samples left of the fade
 	fade_len:  usize,
 	delivery:  Delivery,
@@ -123,7 +143,8 @@ pub struct Playback {
 	settled:   usize,					// samples it takes to count as settled
 }
 impl Playback {
-	pub fn new(planner: Planner, shared: Arc<Shared>, rate: f64) -> Playback {
+	// for blocks of up to max_block samples at this rate
+	pub fn new(planner: Planner, shared: Arc<Shared>, rate: f64, max_block: usize) -> Playback {
 		Playback {
 			planner,
 			shared,
@@ -131,9 +152,15 @@ impl Playback {
 			old_plan: None,
 			now: Line::new(rate),
 			old: Line::new(rate),
+			input: Input::new(rate, max_block),
 			fade: 0,
 			fade_len: fade_len(rate),
-			delivery: Delivery { voice: VOICES[0], expression: 1.0, style: Style::Sing },
+			delivery: Delivery {
+				voice: VOICES[0],
+				expression: 1.0,
+				style: Style::Sing,
+				sources: Sources::default(),
+			},
 			voice_due: 0,
 			bpm: 0.0,
 			steady: 0,
@@ -142,9 +169,10 @@ impl Playback {
 	}
 
 	// sing at another sample rate. the plan is the same at any
-	pub fn set_rate(&mut self, rate: f64) {
+	pub fn set_rate(&mut self, rate: f64, max_block: usize) {
 		self.now = Line::new(rate);
 		self.old = Line::new(rate);
+		self.input = Input::new(rate, max_block);
 		self.fade_len = fade_len(rate);
 		self.settled = (SETTLED_S * rate) as usize;
 		self.reset();
@@ -157,6 +185,9 @@ impl Playback {
 		self.fade = 0;
 		self.voice_due = 0;
 	}
+
+	// the DAW's audio for the next block, before it is rendered: each channel of the main input and the sidechain
+	pub fn hear(&mut self, voice: &[&mut [f32]], noise: &[&mut [f32]], n: usize) { self.input.hear(voice, noise, n); }
 
 	// fill a block. delivery gives the controls as they are after that many more samples
 	pub fn render(&mut self, pos: Position, out: &mut [f32], mut delivery: impl FnMut(usize) -> Delivery) {
@@ -177,9 +208,10 @@ impl Playback {
 	}
 
 	fn next(&mut self) -> f32 {
-		let x = self.now.next(self.plan.as_deref());
+		let sources = self.delivery.sources;
+		let x = self.now.next(self.plan.as_deref(), &self.input, sources);
 		if self.fade == 0 { return x; }
-		let old = self.old.next(self.old_plan.as_deref().or(self.plan.as_deref()));
+		let old = self.old.next(self.old_plan.as_deref().or(self.plan.as_deref()), &self.input, sources);
 		let left = self.fade as f32 / self.fade_len as f32;
 		self.fade -= 1;
 		if self.fade == 0 { self.old.on = false; }
@@ -233,7 +265,7 @@ impl Playback {
 		self.now.on = false;
 		if let (Some((at, speed)), Some(planned)) = (to, &self.plan) {
 			self.delivery.give(&mut self.now.player);
-			self.now.start(planned, at, speed);
+			self.now.start(planned, at, speed, &self.input, self.delivery.sources);
 		}
 	}
 
@@ -275,10 +307,12 @@ mod tests {
 	fn playback(notes: &[(f64, f64, &str)], rate: f64) -> (Playback, Arc<Shared>) {
 		let shared = Arc::new(Shared::new(Arc::default()));
 		shared.song.write().score = score(notes);
-		(Playback::new(Planner::start(shared.clone()), shared.clone(), rate), shared)
+		(Playback::new(Planner::start(shared.clone()), shared.clone(), rate, 8192), shared)
 	}
 
-	fn sung(voice: Voice, expression: f32) -> Delivery { Delivery { voice, expression, style: Style::Sing } }
+	fn sung(voice: Voice, expression: f32) -> Delivery {
+		Delivery { voice, expression, style: Style::Sing, sources: Sources::default() }
+	}
 
 	const SONG: [(f64, f64, &str); 3] = [(0.5, 1.0, "sing"), (1.5, 1.0, "-"), (3.0, 2.0, "morning")];
 
@@ -323,6 +357,57 @@ mod tests {
 			let (mut p, _) = playback(&[(4.0, 2.0, "ah")], rate);
 			let got = onset(&play(&mut p, rate, 0, rate as usize * 3, &[512]), rate);
 			assert!((got - wanted).abs() < 0.003, "{} at {}", got, rate);
+		}
+	}
+
+	// play the song through a carrier on the main input, in blocks of these sizes
+	fn play_through(carrier: &[f32], rate: f64, blocks: &[usize]) -> Vec<f32> {
+		let (mut p, _) = playback(&SONG, rate);
+		let through = Delivery { sources: Sources { voice: true, noise: false }, ..sung(VOICES[0], 1.0) };
+		let mut out = vec![0.0; carrier.len()];
+		let mut done = 0;
+		for &size in blocks.iter().cycle() {
+			let end = (done + size).min(out.len());
+			let mut heard = carrier[done..end].to_vec();
+			p.hear(&[&mut heard[..]], &[], end - done);
+			p.render(at(done as i64, rate), &mut out[done..end], |_| through);
+			done = end;
+			if done == out.len() { break; }
+		}
+		out
+	}
+
+	fn saw(hz: f64, rate: f64, n: usize) -> Vec<f32> {
+		(0..n).map(|i| ((i as f64 * hz / rate).fract() * 2.0 - 1.0) as f32 * 0.5).collect()
+	}
+
+	// the period, in samples, of a stretch: the shortest lag it repeats at nearly as closely as at its best
+	fn period(x: &[f32], shortest: usize, longest: usize) -> usize {
+		let n = x.len() - longest;
+		let dot = |lag: usize| x[..n].iter().zip(&x[lag..lag + n]).map(|(a, b)| a * b).sum::<f32>();
+		let best = (shortest..longest).map(dot).fold(0.0, f32::max);
+		(shortest..longest).find(|&lag| dot(lag) > 0.9 * best).unwrap_or(0)
+	}
+
+	#[test]
+	fn the_voice_sings_at_the_inputs_pitch() {
+		// the notes are middle C; the carrier is an octave and a bit below
+		let rate = 48000.0;
+		let out = play_through(&saw(110.0, rate, 48000 * 2), rate, &[512]);
+		let vowel = &out[33000..33000 + 4800];
+		assert!(loudest(vowel) > 0.05);
+		let wanted = rate / 110.0;
+		let got = period(vowel, 100, 1000) as f64;
+		// the notes' own would be 184 samples
+		assert!((got / wanted - 1.0).abs() < 0.02, "{} samples against {}", got, wanted);
+	}
+
+	#[test]
+	fn the_input_is_heard_the_same_in_any_block_size() {
+		let carrier = saw(110.0, 48000.0, 48000 * 2);
+		let whole = play_through(&carrier, 48000.0, &[512]);
+		for blocks in [&[1][..], &[64], &[5, 900, 1, 64, 333, 4096, 2]] {
+			assert!(play_through(&carrier, 48000.0, blocks) == whole, "{:?}", blocks);
 		}
 	}
 
@@ -473,7 +558,7 @@ mod tests {
 	fn a_new_rate_keeps_the_plan() {
 		let (mut p, _) = playback(&SONG, 48000.0);
 		play(&mut p, 48000.0, 0, 48000, &[512]);
-		p.set_rate(96000.0);
+		p.set_rate(96000.0, 8192);
 		// a live block, which doesn't wait for a plan
 		let mut out = [0.0; 8192];
 		p.render(Position { offline: false, ..at(96000, 96000.0) }, &mut out, |_| sung(VOICES[0], 1.0));
@@ -588,7 +673,7 @@ mod tests {
 		}
 		let shared = Arc::new(Shared::new(Arc::default()));
 		shared.song.write().score.replace(&[], notes);
-		let mut p = Playback::new(Planner::start(shared.clone()), shared, 48000.0);
+		let mut p = Playback::new(Planner::start(shared.clone()), shared, 48000.0, 8192);
 		let mut x = vec![0.0; 48000 * 16];
 		let mut beats = 0.0;
 		for (i, block) in x.chunks_mut(512).enumerate() {
@@ -622,7 +707,7 @@ mod tests {
 	fn sung_score(score: Score, voice_at: &dyn Fn(f32) -> Delivery) -> Vec<f32> {
 		let shared = Arc::new(Shared::new(Arc::default()));
 		shared.song.write().score = score;
-		let mut p = Playback::new(Planner::start(shared.clone()), shared, 48000.0);
+		let mut p = Playback::new(Planner::start(shared.clone()), shared, 48000.0, 8192);
 		let mut x = vec![0.0; LISTENING_SAMPLES];
 		let mut seconds = 0.0;
 		for (i, block) in x.chunks_mut(512).enumerate() {

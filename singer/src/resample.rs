@@ -4,16 +4,16 @@ RESAMPLER
 
 the engine sings at 44100 Hz; this reads a player at any other rate, through
 a windowed sinc. a player can be read ahead, so it adds no delay. at 44100 Hz
-the samples pass untouched.
+the samples pass untouched. the same brings the DAW's audio in to the engine,
+fed a sample at a time.
 
 */
 
 use std::f64::consts::PI;
-use glottis::{Plan, Player};
 
 pub const ENGINE_RATE: f64 = 44100.0;
 const TAPS:    usize = 32;
-const BEFORE:  usize = TAPS / 2 - 1;		// samples read before the one wanted
+pub const BEFORE: usize = TAPS / 2 - 1;	// samples read before the one wanted
 const PHASES:  usize = 256;			// rows between two samples, read between the two nearest
 const CUTOFF:  f64 = 0.92;			// of half the lower rate: the window's slope ends where the images start
 const KAISER_BETA: f64 = 8.0;		// images 80 dB down
@@ -44,38 +44,49 @@ fn row(past: f64, cutoff: f64) -> [f32; TAPS] {
 
 pub struct Resampler {
 	rows:    Vec<[f32; TAPS]>,	// none when the rates are the same
-	step:    f64,				// engine samples per sample out
-	at:      f64,				// the next sample's place in the engine's
+	step:    f64,				// samples in per sample out
+	at:      f64,				// the next sample's place in the ones in
 	history: [f32; 2 * TAPS],	// the samples around it, written twice so any TAPS of them are in one piece
 	newest:  usize,
+	owed:    usize,				// samples to feed before the next one out
 }
 impl Resampler {
-	pub fn new(out_rate: f64) -> Resampler {
-		let cutoff = CUTOFF * (out_rate / ENGINE_RATE).min(1.0);
-		let rows = if out_rate == ENGINE_RATE {
+	pub fn new(in_rate: f64, out_rate: f64) -> Resampler {
+		let cutoff = CUTOFF * (out_rate / in_rate).min(1.0);
+		let rows = if out_rate == in_rate {
 			Vec::new()
 		} else {
 			(0..=PHASES).map(|i| row(i as f64 / PHASES as f64, cutoff)).collect()
 		};
-		Resampler { rows, step: ENGINE_RATE / out_rate, at: 0.0, history: [0.0; 2 * TAPS], newest: 0 }
+		Resampler { rows, step: in_rate / out_rate, at: 0.0, history: [0.0; 2 * TAPS], newest: 0, owed: 1 }
 	}
 
-	// engine samples per sample out
+	// samples in per sample out
 	pub fn step(&self) -> f64 { self.step }
 
-	// read from a place in the plan on
-	pub fn start(&mut self, player: &mut Player, plan: &Plan, at: f64) {
-		// the engine's own rate is never read between two samples
-		let at = if self.rows.is_empty() { at.round() } else { at };
-		player.seek(plan, at.floor() as i64 - BEFORE as i64);
-		self.fill(at, &mut || player.next(plan));
+	// read from this place on. returns the first sample prime() takes
+	pub fn start(&mut self, at: f64) -> i64 {
+		// the same rate is never read between two samples
+		self.at = if self.rows.is_empty() { at.round() } else { at };
+		self.at.floor() as i64 - BEFORE as i64
 	}
 
-	pub fn next(&mut self, player: &mut Player, plan: &Plan) -> f32 { self.read(&mut || player.next(plan)) }
-
-	fn fill(&mut self, at: f64, next: &mut impl FnMut() -> f32) {
-		self.at = at;
+	// take in the samples around the place start() was given
+	pub fn prime(&mut self, next: &mut impl FnMut() -> f32) {
 		for _ in 0..TAPS { self.push(next()); }
+	}
+
+	pub fn next(&mut self, next: &mut impl FnMut() -> f32) -> f32 { self.read(next) }
+
+	// take one sample in, and give out each one it makes ready
+	pub fn feed(&mut self, x: f32, out: &mut impl FnMut(f32)) {
+		self.push(x);
+		self.owed -= 1;
+		while self.owed == 0 {
+			let (y, wanted) = self.take();
+			self.owed = wanted;
+			out(y);
+		}
 	}
 
 	fn push(&mut self, x: f32) {
@@ -85,12 +96,18 @@ impl Resampler {
 	}
 
 	fn read(&mut self, next: &mut impl FnMut() -> f32) -> f32 {
+		let (y, wanted) = self.take();
+		for _ in 0..wanted { self.push(next()); }
+		y
+	}
+
+	// the next sample out, and how many more it takes in before the one after
+	fn take(&mut self) -> (f32, usize) {
 		let around = &self.history[self.newest + 1..=self.newest + TAPS];
 		let whole = self.at.floor();
 		let y = if self.rows.is_empty() { around[BEFORE] } else { self.between(around, self.at - whole) };
 		self.at += self.step;
-		for _ in 0..(self.at.floor() - whole) as usize { self.push(next()); }
-		y
+		(y, (self.at.floor() - whole) as usize)
 	}
 
 	fn between(&self, around: &[f32], past: f64) -> f32 {
@@ -110,13 +127,14 @@ mod tests {
 
 	// a tone at 44100 Hz read at another rate
 	fn tone(hz: f64, rate: f64, n: usize) -> Vec<f32> {
-		let mut r = Resampler::new(rate);
+		let mut r = Resampler::new(ENGINE_RATE, rate);
 		let mut fed = -(BEFORE as i64);
 		let mut next = || {
 			fed += 1;
 			(TAU * hz * (fed - 1) as f64 / ENGINE_RATE).sin() as f32
 		};
-		r.fill(0.0, &mut next);
+		r.start(0.0);
+		r.prime(&mut next);
 		(0..n).map(|_| r.read(&mut next)).collect()
 	}
 
@@ -150,6 +168,27 @@ mod tests {
 		for hz in [1000.0, 8000.0, 15000.0, 19000.0] {
 			let image = level(&tone(hz, 96000.0, 9600), ENGINE_RATE - hz, 96000.0);
 			assert!(image < -70.0, "{} Hz: {} dB", hz, image);
+		}
+	}
+
+	#[test]
+	fn a_tone_fed_in_comes_out_at_the_engine_rate() {
+		for rate in [48000.0, 96000.0, 22050.0] {
+			let mut r = Resampler::new(rate, ENGINE_RATE);
+			let mut out = Vec::new();
+			for i in 0..rate as usize / 5 {
+				r.feed((TAU * 1000.0 * i as f64 / rate).sin() as f32, &mut |y| out.push(y));
+			}
+			let wanted = (ENGINE_RATE / 5.0) as usize;
+			assert!(out.len().abs_diff(wanted) <= 1, "{} samples at {}", out.len(), rate);
+			// what comes out is from the samples in before the newest, those it reads ahead
+			let late = (TAPS - 1 - BEFORE) as f64 * ENGINE_RATE / rate;
+			let mut error = 0.0;
+			for (i, &s) in out.iter().enumerate().skip(TAPS * 4) {
+				error += (s as f64 - (TAU * 1000.0 * (i as f64 - late) / ENGINE_RATE).sin()).powi(2);
+			}
+			let db = 10.0 * (error / (out.len() - TAPS * 4) as f64 / 0.5).log10();
+			assert!(db < -60.0, "{} dB of error at {}", db, rate);
 		}
 	}
 

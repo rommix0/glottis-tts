@@ -163,6 +163,24 @@ pub fn button(ui: &Ui, rect: Rect, name: &str, is_on: bool) -> Response {
 	r
 }
 
+// a parameter that is off or on, as two buttons side by side: names[0] for off, names[1] for on
+pub fn switch(ui: &Ui, rect: Rect, setter: &ParamSetter, param: &BoolParam, names: [&str; 2]) -> Response {
+	let off = rect.with_max_x(rect.center().x - 2.0);
+	let on = rect.with_min_x(rect.center().x + 2.0);
+	let mut response = ui.interact(rect, ui.id().with(param.name()), Sense::hover());
+	for (half, name, value) in [(off, names[0], false), (on, names[1], true)] {
+		let is_on = param.value() == value;
+		let pressed = button(ui, half, name, is_on);
+		if pressed.clicked() && !is_on {
+			setter.begin_set_parameter(param);
+			setter.set_parameter(param, value);
+			setter.end_set_parameter(param);
+		}
+		response = response.union(pressed);
+	}
+	response
+}
+
 // pasted text can have several lines, which a field of one can't show
 pub fn join_pasted_lines(ui: &Ui, between: &str) {
 	ui.input_mut(|i| {

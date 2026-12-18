@@ -3,7 +3,8 @@
 THE PARAMETERS
 
 every voice control is a parameter of the DAW's, so it can be automated while
-a note sounds, and so is the switch from singing to rapping. the voice picked
+a note sounds, and so are the switches from singing to rapping and to singing
+through the DAW's audio. the voice picked
 last is a hidden one: it supplies what has no control, the pitch the voice is
 built for.
 
@@ -13,6 +14,7 @@ use std::sync::Arc;
 use glottis::{Style, VOICES, Voice};
 use nice_plug::prelude::*;
 use parking_lot::RwLock;
+use crate::input::Sources;
 use crate::score::SavedSong;
 
 const SMOOTH_MS:  f32 = 10.0;
@@ -46,6 +48,10 @@ pub struct SingerParams {
 	pub expression: FloatParam,	// not part of the voice, so picking one leaves it alone
 	#[id = "rap"]
 	pub rap:     BoolParam,		// rap the notes instead of singing them
+	#[id = "voice_in"]
+	pub voice_in: BoolParam,	// sing through the main input instead of the glottal pulse
+	#[id = "noise_in"]
+	pub noise_in: BoolParam,	// breathe and hiss with the sidechain instead of the voice's own noise
 	#[id = "volume"]
 	pub volume:  FloatParam,
 	#[id = "voice"]
@@ -85,6 +91,8 @@ impl Default for SingerParams {
 			shimmer: control("Shimmer", male.shim, 0.0, 1.5, " dB", 2),
 			expression: control("Expression", 100.0, 0.0, 150.0, " %", 0),
 			rap:     BoolParam::new("Rap", false),
+			voice_in: BoolParam::new("Voice from input", false),
+			noise_in: BoolParam::new("Noise from sidechain", false),
 			volume:  control("Out volume", 0.0, MIN_VOLUME, MAX_VOLUME, " dB", 1),
 			voice:   IntParam::new("Voice", 0, IntRange::Linear { min: 0, max: last_voice }).non_automatable().hide(),
 			edit:    BoolParam::new("Song edit", false).non_automatable().hide(),
@@ -124,6 +132,8 @@ impl SingerParams {
 	pub fn expression_at(&self, samples: u32) -> f32 { self.expression.smoothed.next_step(samples) / 100.0 }
 
 	pub fn style(&self) -> Style { if self.rap.value() { Style::Rap } else { Style::Sing } }
+
+	pub fn sources(&self) -> Sources { Sources { voice: self.voice_in.value(), noise: self.noise_in.value() } }
 
 	// the DAW only learns of changes to parameters, and the song isn't one. without this it could close the project
 	// without asking to save it

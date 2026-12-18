@@ -31,16 +31,3 @@ pub fn list(ui: &Ui, rect: Rect, setter: &ParamSetter, params: &SingerParams) {
 		ui.painter().text(right, Align2::RIGHT_CENTER, i, theme::mono(12.0), colors.muted);
 	}
 }
-
-pub fn style_switch(ui: &Ui, rect: Rect, setter: &ParamSetter, params: &SingerParams) {
-	let sing = rect.with_max_x(rect.center().x - 2.0);
-	let rap = rect.with_min_x(rect.center().x + 2.0);
-	for (half, name, raps) in [(sing, "Sing", false), (rap, "Rap", true)] {
-		let is_on = params.rap.value() == raps;
-		if widgets::button(ui, half, name, is_on).clicked() && !is_on {
-			setter.begin_set_parameter(&params.rap);
-			setter.set_parameter(&params.rap, raps);
-			setter.end_set_parameter(&params.rap);
-		}
-	}
-}

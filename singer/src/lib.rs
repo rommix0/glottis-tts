@@ -3,11 +3,13 @@
 GLOTTIS SINGER
 
 the singing plugin, as VST3 and CLAP: notes and lyrics from its own window,
-sung along with the DAW.
+sung along with the DAW. it can sing through the DAW's audio too, the main
+input in place of its glottal pulse and the sidechain in place of its noise.
 
 */
 mod draft;
 mod editor;
+mod input;
 mod params;
 mod planner;
 mod playback;
@@ -35,13 +37,14 @@ pub struct GlottisSinger {
 	shared:   Arc<Shared>,
 	playback: Option<Playback>,		// from activate() on
 	offline:  bool,
+	has_input: bool,				// the layout the DAW picked has a main input
 }
 
 impl Default for GlottisSinger {
 	fn default() -> GlottisSinger {
 		let params = Arc::new(SingerParams::default());
 		let shared = Arc::new(Shared::new(params.song.clone()));
-		GlottisSinger { params, shared, playback: None, offline: false }
+		GlottisSinger { params, shared, playback: None, offline: false, has_input: false }
 	}
 }
 
@@ -51,11 +54,25 @@ impl Plugin for GlottisSinger {
 	const URL: &'static str = env!("CARGO_PKG_REPOSITORY");
 	const EMAIL: &'static str = "";
 	const VERSION: &'static str = env!("CARGO_PKG_VERSION");
-	const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[AudioIOLayout {
-		main_input_channels: None,
-		main_output_channels: NonZeroU32::new(2),
-		..AudioIOLayout::const_default()
-	}];
+	// with the inputs to sing through, or without for a DAW that won't give an instrument any
+	const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
+		AudioIOLayout {
+			main_input_channels: NonZeroU32::new(2),
+			main_output_channels: NonZeroU32::new(2),
+			aux_input_ports: &[new_nonzero_u32(2)],
+			names: PortNames {
+				main_input: Some("Carrier"),
+				aux_inputs: &["Noise"],
+				..PortNames::const_default()
+			},
+			..AudioIOLayout::const_default()
+		},
+		AudioIOLayout {
+			main_input_channels: None,
+			main_output_channels: NonZeroU32::new(2),
+			..AudioIOLayout::const_default()
+		},
+	];
 	const SAMPLE_ACCURATE_AUTOMATION: bool = true;
 
 	type Editor = EguiEditor<SingerApp>;
@@ -69,17 +86,19 @@ impl Plugin for GlottisSinger {
 	}
 
 	fn activate(
-		&mut self, _layout: &AudioIOLayout, config: &BufferConfig, _context: &mut impl ActivateContext<Self>
+		&mut self, layout: &AudioIOLayout, config: &BufferConfig, _context: &mut impl ActivateContext<Self>
 	) -> bool {
 		let rate = config.sample_rate as f64;
+		let max_block = config.max_buffer_size as usize;
 		match &mut self.playback {
 			// the plan is kept: a DAW may do this right before an export
-			Some(playback) => playback.set_rate(rate),
+			Some(playback) => playback.set_rate(rate, max_block),
 			None => {
 				let planner = Planner::start(self.shared.clone());
-				self.playback = Some(Playback::new(planner, self.shared.clone(), rate));
+				self.playback = Some(Playback::new(planner, self.shared.clone(), rate, max_block));
 			}
 		}
+		self.has_input = layout.main_input_channels.is_some();
 		self.offline = config.process_mode == ProcessMode::Offline;
 		true
 	}
@@ -89,9 +108,13 @@ impl Plugin for GlottisSinger {
 	}
 
 	fn process(
-		&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>
+		&mut self, buffer: &mut Buffer, aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>
 	) -> ProcessStatus {
 		let Some(playback) = &mut self.playback else { return ProcessStatus::Error("not activated"); };
+		// the main input comes in the buffer the voice is written to: heard before it is
+		let voice: &[&mut [f32]] = if self.has_input { buffer.as_slice_immutable() } else { &[] };
+		let noise = aux.inputs.first().map_or(&[][..], |sidechain| sidechain.as_slice_immutable());
+		playback.hear(voice, noise, buffer.samples());
 		let Some((mono, others)) = buffer.as_slice().split_first_mut() else { return ProcessStatus::Normal; };
 		let transport = context.transport();
 		let pos = Position {
@@ -107,6 +130,7 @@ impl Plugin for GlottisSinger {
 			voice: params.voice_at(samples as u32),
 			expression: params.expression_at(samples as u32),
 			style: params.style(),
+			sources: params.sources(),
 		});
 		for x in mono.iter_mut() { *x *= gain(params.volume.smoothed.next()); }
 		for other in others { other.copy_from_slice(mono); }

@@ -183,7 +183,8 @@ impl SingerApp {
 		self.draw_top(ui, top, setter);
 		let voice = named_panel(ui, left, "VOICE");
 		voices::list(ui, voice, setter, &self.params);
-		voices::style_switch(ui, voice.with_min_y(voice.bottom() - widgets::CONTROL_HEIGHT), setter, &self.params);
+		let style = voice.with_min_y(voice.bottom() - widgets::CONTROL_HEIGHT);
+		widgets::switch(ui, style, setter, &self.params.rap, ["Sing", "Rap"]);
 		// rapping goes by the speech's pitch, which drawing doesn't change
 		let shown = self.shared.shown.read().clone().filter(|_| !self.params.rap.value());
 		let sung = shown.as_deref().map(|pitch| Sung { pitch, expression: self.params.expression.value() / 100.0 });
@@ -261,6 +262,14 @@ impl SingerApp {
 			let cell = Rect::from_min_size(pos2(rect.left() + column * size.x, y + row * (size.y + 10.0)), size);
 			widgets::knob(ui, cell, setter, param, *field(&mut made));
 		}
+		// what the voice sings through, at the foot of the panel
+		let row = rect.with_min_y(rect.bottom() - widgets::CONTROL_HEIGHT);
+		let pulse = row.with_max_x(row.center().x - 4.0);
+		let noise = row.with_min_x(row.center().x + 4.0);
+		widgets::switch(ui, pulse, setter, &self.params.voice_in, ["Glottis", "Input"])
+			.on_hover_text("Sing with the glottis, or through the audio on the main input");
+		widgets::switch(ui, noise, setter, &self.params.noise_in, ["Own", "Sidechain"])
+			.on_hover_text("Breathe and hiss with the voice's own noise, or with the audio on the sidechain");
 	}
 }
 
