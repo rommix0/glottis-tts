@@ -4,7 +4,8 @@ GLOTTIS SINGER
 
 the singing plugin, as VST3 and CLAP: notes and lyrics from its own window,
 sung along with the DAW. it can sing through the DAW's audio too, the main
-input in place of its glottal pulse and the sidechain in place of its noise.
+input or the sidechain in place of its glottal pulse and the sidechain in place
+of its noise.
 
 */
 mod draft;
@@ -112,9 +113,9 @@ impl Plugin for GlottisSinger {
 	) -> ProcessStatus {
 		let Some(playback) = &mut self.playback else { return ProcessStatus::Error("not activated"); };
 		// the main input comes in the buffer the voice is written to: heard before it is
-		let voice: &[&mut [f32]] = if self.has_input { buffer.as_slice_immutable() } else { &[] };
-		let noise = aux.inputs.first().map_or(&[][..], |sidechain| sidechain.as_slice_immutable());
-		playback.hear(voice, noise, buffer.samples());
+		let main: &[&mut [f32]] = if self.has_input { buffer.as_slice_immutable() } else { &[] };
+		let side = aux.inputs.first().map_or(&[][..], |sidechain| sidechain.as_slice_immutable());
+		playback.hear(main, side, buffer.samples());
 		let Some((mono, others)) = buffer.as_slice().split_first_mut() else { return ProcessStatus::Normal; };
 		let transport = context.transport();
 		let pos = Position {

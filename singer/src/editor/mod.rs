@@ -36,13 +36,14 @@ use crate::params::SingerParams;
 use crate::planner::Shared;
 
 const SIZE:     (f32, f32) = (1200.0, 750.0);
-const MIN_SIZE: (f32, f32) = (1000.0, 640.0);
+const MIN_SIZE: (f32, f32) = (1000.0, 700.0);		// tall enough for the voice and noise switches
 const REDRAW: Duration = Duration::from_millis(33);		// for the playhead and automation
 const BAR:   f32 = 60.0;
 const GAP:   f32 = 12.0;
 const INSET: f32 = 16.0;		// of a panel's contents
 const LEFT:  f32 = 220.0;
 const RIGHT: f32 = 300.0;
+const SOURCE_CAPTION: f32 = 56.0;		// room for the caption left of the voice and noise switches
 
 pub struct SingerApp {
 	params:  Arc<SingerParams>,
@@ -263,12 +264,15 @@ impl SingerApp {
 			widgets::knob(ui, cell, setter, param, *field(&mut made));
 		}
 		// what the voice sings through, at the foot of the panel
-		let row = rect.with_min_y(rect.bottom() - widgets::CONTROL_HEIGHT);
-		let pulse = row.with_max_x(row.center().x - 4.0);
-		let noise = row.with_min_x(row.center().x + 4.0);
-		widgets::switch(ui, pulse, setter, &self.params.voice_in, ["Glottis", "Input"])
-			.on_hover_text("Sing with the glottis, or through the audio on the main input");
-		widgets::switch(ui, noise, setter, &self.params.noise_in, ["Own", "Sidechain"])
+		let noise = rect.with_min_y(rect.bottom() - widgets::CONTROL_HEIGHT);
+		let voice = noise.translate(vec2(0.0, -widgets::CONTROL_HEIGHT - 4.0));
+		for (row, name) in [(voice, "VOICE"), (noise, "NOISE")] {
+			widgets::caption(ui, pos2(row.left(), row.center().y), Align2::LEFT_CENTER, name);
+		}
+		let buttons = |row: Rect| row.with_min_x(row.left() + SOURCE_CAPTION);
+		widgets::choice(ui, buttons(voice), setter, &self.params.carrier)
+			.on_hover_text("Sing with the glottis, or through the audio on the main input or the sidechain");
+		widgets::switch(ui, buttons(noise), setter, &self.params.noise_in, ["Own", "Sidechain"])
 			.on_hover_text("Breathe and hiss with the voice's own noise, or with the audio on the sidechain");
 	}
 }
@@ -427,7 +431,7 @@ mod tests {
 		app.shared.song.write().score.replace(&[], notes.iter().map(note).collect());
 		app.shared.playhead.store(4.3, Ordering::Relaxed);
 		let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
-		for (width, height, ppp) in [(1200.0, 750.0, 1.0), (1200.0, 750.0, 1.5), (1000.0, 640.0, 1.0)] {
+		for (width, height, ppp) in [(1200.0, 750.0, 1.0), (1200.0, 750.0, 1.5), (1000.0, 700.0, 1.0)] {
 			let mut screen = Screen::new(width, height, ppp);
 			for _ in 0..3 { screen.frame(vec![], &mut |ui| app.draw(ui, &ParamSetter::new(&*host))); }
 			screen.save(&folder.join(format!("window_{}_{}.ppm", width, ppp)));

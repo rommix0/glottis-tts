@@ -2,24 +2,38 @@
 
 OUTSIDE INPUT
 
-the DAW's audio for the voice to sing through: the main input as a carrier in
-place of the glottal pulse, the sidechain as the noise. each block of it is
+the DAW's audio for the voice to sing through: a carrier in place of the
+glottal pulse, from the main input or the sidechain (some DAWs only feed an
+instrument the sidechain), and the sidechain as the noise. each block of it is
 brought to the engine's rate and kept a while, so a line can read it from
 where the block starts, a little behind for the samples it reads ahead.
 
 */
 
 use glottis::Outside;
+use nice_plug::prelude::Enum;
 use crate::resample::{ENGINE_RATE, Resampler};
 
 // engine samples a line reads behind where it sings: more than its resampler reads ahead
 pub const BEHIND: i64 = 64;
 
+// what the voice sings with
+#[derive(Enum, Clone, Copy, Debug, Default, PartialEq)]
+pub enum Carrier {
+	#[default]
+	#[id = "glottis"]
+	Glottis,
+	#[id = "input"]
+	Input,
+	#[id = "sidechain"]
+	Sidechain,
+}
+
 // which of the DAW's audio the voice sings through
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Sources {
-	pub voice: bool,	// the main input in place of the glottal pulse
-	pub noise: bool,	// the sidechain in place of the voice's own noise
+	pub carrier: Carrier,
+	pub noise:   bool,		// the sidechain in place of the voice's own noise
 }
 
 // one input, at the engine's rate
@@ -48,8 +62,8 @@ impl Stream {
 }
 
 pub struct Input {
-	voice:   Stream,
-	noise:   Stream,
+	main:    Stream,
+	side:    Stream,
 	written: i64,		// engine samples heard
 	block:   i64,		// where the block being sung starts
 }
@@ -57,17 +71,17 @@ impl Input {
 	// for blocks of up to max_block samples at this rate
 	pub fn new(rate: f64, max_block: usize) -> Input {
 		let len = ((max_block as f64 * ENGINE_RATE / rate) as usize + 2 * BEHIND as usize).next_power_of_two();
-		Input { voice: Stream::new(rate, len), noise: Stream::new(rate, len), written: 0, block: 0 }
+		Input { main: Stream::new(rate, len), side: Stream::new(rate, len), written: 0, block: 0 }
 	}
 
 	// the next block of n samples: each channel of the main input and of the sidechain, none for one not there
-	pub fn hear(&mut self, voice: &[&mut [f32]], noise: &[&mut [f32]], n: usize) {
+	pub fn hear(&mut self, main: &[&mut [f32]], side: &[&mut [f32]], n: usize) {
 		self.block = self.written;
 		for i in 0..n {
 			// the two resamplers are alike, so they make the same samples ready
 			let from = self.written;
-			self.written = self.voice.feed(mono(voice, i), from);
-			self.noise.feed(mono(noise, i), from);
+			self.written = self.main.feed(mono(main, i), from);
+			self.side.feed(mono(side, i), from);
 		}
 	}
 
@@ -77,13 +91,15 @@ impl Input {
 	// what the voice sings through at an engine sample. one from before the start, not heard yet, or long gone is
 	// silence
 	pub fn outside(&self, k: i64, sources: Sources) -> Outside {
-		let len = self.voice.ring.len() as i64;
+		let len = self.main.ring.len() as i64;
 		let is_kept = k >= 0 && k < self.written && self.written - k <= len;
 		let read = |stream: &Stream| if is_kept { stream.get(k) } else { 0.0 };
-		Outside {
-			voice: sources.voice.then(|| read(&self.voice)),
-			noise: sources.noise.then(|| read(&self.noise)),
-		}
+		let voice = match sources.carrier {
+			Carrier::Glottis => None,
+			Carrier::Input => Some(read(&self.main)),
+			Carrier::Sidechain => Some(read(&self.side)),
+		};
+		Outside { voice, noise: sources.noise.then(|| read(&self.side)) }
 	}
 }
 

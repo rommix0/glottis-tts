@@ -165,20 +165,40 @@ pub fn button(ui: &Ui, rect: Rect, name: &str, is_on: bool) -> Response {
 
 // a parameter that is off or on, as two buttons side by side: names[0] for off, names[1] for on
 pub fn switch(ui: &Ui, rect: Rect, setter: &ParamSetter, param: &BoolParam, names: [&str; 2]) -> Response {
-	let off = rect.with_max_x(rect.center().x - 2.0);
-	let on = rect.with_min_x(rect.center().x + 2.0);
-	let mut response = ui.interact(rect, ui.id().with(param.name()), Sense::hover());
-	for (half, name, value) in [(off, names[0], false), (on, names[1], true)] {
-		let is_on = param.value() == value;
-		let pressed = button(ui, half, name, is_on);
-		if pressed.clicked() && !is_on {
-			setter.begin_set_parameter(param);
-			setter.set_parameter(param, value);
-			setter.end_set_parameter(param);
-		}
+	let (response, clicked) = buttons(ui, rect, &names, param.value() as usize);
+	if let Some(i) = clicked { set(setter, param, i == 1); }
+	response
+}
+
+// a parameter with a few named values, as a button for each
+pub fn choice<T>(ui: &Ui, rect: Rect, setter: &ParamSetter, param: &EnumParam<T>) -> Response
+where
+	T: Enum + PartialEq + 'static,
+{
+	let (response, clicked) = buttons(ui, rect, T::variants(), param.value().to_index());
+	if let Some(i) = clicked { set(setter, param, T::from_index(i)); }
+	response
+}
+
+// buttons side by side, the one at `on` lit. returns which was clicked, if it wasn't lit already
+fn buttons(ui: &Ui, rect: Rect, names: &[&str], on: usize) -> (Response, Option<usize>) {
+	let width = (rect.width() + 4.0) / names.len() as f32;
+	let mut response = ui.interact(rect, ui.id().with(names), Sense::hover());
+	let mut clicked = None;
+	for (i, name) in names.iter().enumerate() {
+		let left = rect.left() + i as f32 * width;
+		let place = Rect::from_min_max(pos2(left, rect.top()), pos2(left + width - 4.0, rect.bottom()));
+		let pressed = button(ui, place, name, i == on);
+		if pressed.clicked() && i != on { clicked = Some(i); }
 		response = response.union(pressed);
 	}
-	response
+	(response, clicked)
+}
+
+fn set<P: Param>(setter: &ParamSetter, param: &P, value: P::Plain) {
+	setter.begin_set_parameter(param);
+	setter.set_parameter(param, value);
+	setter.end_set_parameter(param);
 }
 
 // pasted text can have several lines, which a field of one can't show

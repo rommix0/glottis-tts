@@ -187,7 +187,7 @@ impl Playback {
 	}
 
 	// the DAW's audio for the next block, before it is rendered: each channel of the main input and the sidechain
-	pub fn hear(&mut self, voice: &[&mut [f32]], noise: &[&mut [f32]], n: usize) { self.input.hear(voice, noise, n); }
+	pub fn hear(&mut self, main: &[&mut [f32]], side: &[&mut [f32]], n: usize) { self.input.hear(main, side, n); }
 
 	// fill a block. delivery gives the controls as they are after that many more samples
 	pub fn render(&mut self, pos: Position, out: &mut [f32], mut delivery: impl FnMut(usize) -> Delivery) {
@@ -292,6 +292,7 @@ impl Playback {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::input::Carrier;
 	use crate::planner::DEFAULT_BPM;
 	use crate::score::{PITCH_STEP, Score, SongNote};
 	use glottis::VOICES;
@@ -360,16 +361,18 @@ mod tests {
 		}
 	}
 
-	// play the song through a carrier on the main input, in blocks of these sizes
-	fn play_through(carrier: &[f32], rate: f64, blocks: &[usize]) -> Vec<f32> {
+	// play the song through audio on the main input or the sidechain, in blocks of these sizes
+	fn play_through(audio: &[f32], from: Carrier, rate: f64, blocks: &[usize]) -> Vec<f32> {
 		let (mut p, _) = playback(&SONG, rate);
-		let through = Delivery { sources: Sources { voice: true, noise: false }, ..sung(VOICES[0], 1.0) };
-		let mut out = vec![0.0; carrier.len()];
+		let through = Delivery { sources: Sources { carrier: from, noise: false }, ..sung(VOICES[0], 1.0) };
+		let mut out = vec![0.0; audio.len()];
 		let mut done = 0;
 		for &size in blocks.iter().cycle() {
 			let end = (done + size).min(out.len());
-			let mut heard = carrier[done..end].to_vec();
-			p.hear(&[&mut heard[..]], &[], end - done);
+			let mut heard = audio[done..end].to_vec();
+			let mut silent = vec![0.0; end - done];
+			let (main, side) = if from == Carrier::Input { (&mut heard, &mut silent) } else { (&mut silent, &mut heard) };
+			p.hear(&[&mut main[..]], &[&mut side[..]], end - done);
 			p.render(at(done as i64, rate), &mut out[done..end], |_| through);
 			done = end;
 			if done == out.len() { break; }
@@ -393,21 +396,23 @@ mod tests {
 	fn the_voice_sings_at_the_inputs_pitch() {
 		// the notes are middle C; the carrier is an octave and a bit below
 		let rate = 48000.0;
-		let out = play_through(&saw(110.0, rate, 48000 * 2), rate, &[512]);
-		let vowel = &out[33000..33000 + 4800];
-		assert!(loudest(vowel) > 0.05);
-		let wanted = rate / 110.0;
-		let got = period(vowel, 100, 1000) as f64;
-		// the notes' own would be 184 samples
-		assert!((got / wanted - 1.0).abs() < 0.02, "{} samples against {}", got, wanted);
+		for from in [Carrier::Input, Carrier::Sidechain] {
+			let out = play_through(&saw(110.0, rate, 48000 * 2), from, rate, &[512]);
+			let vowel = &out[33000..33000 + 4800];
+			assert!(loudest(vowel) > 0.05, "{:?}", from);
+			let wanted = rate / 110.0;
+			let got = period(vowel, 100, 1000) as f64;
+			// the notes' own would be 184 samples
+			assert!((got / wanted - 1.0).abs() < 0.02, "{:?}: {} samples against {}", from, got, wanted);
+		}
 	}
 
 	#[test]
 	fn the_input_is_heard_the_same_in_any_block_size() {
 		let carrier = saw(110.0, 48000.0, 48000 * 2);
-		let whole = play_through(&carrier, 48000.0, &[512]);
+		let whole = play_through(&carrier, Carrier::Input, 48000.0, &[512]);
 		for blocks in [&[1][..], &[64], &[5, 900, 1, 64, 333, 4096, 2]] {
-			assert!(play_through(&carrier, 48000.0, blocks) == whole, "{:?}", blocks);
+			assert!(play_through(&carrier, Carrier::Input, 48000.0, blocks) == whole, "{:?}", blocks);
 		}
 	}
 

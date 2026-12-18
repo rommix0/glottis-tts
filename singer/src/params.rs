@@ -14,7 +14,7 @@ use std::sync::Arc;
 use glottis::{Style, VOICES, Voice};
 use nice_plug::prelude::*;
 use parking_lot::RwLock;
-use crate::input::Sources;
+use crate::input::{Carrier, Sources};
 use crate::score::SavedSong;
 
 const SMOOTH_MS:  f32 = 10.0;
@@ -48,8 +48,8 @@ pub struct SingerParams {
 	pub expression: FloatParam,	// not part of the voice, so picking one leaves it alone
 	#[id = "rap"]
 	pub rap:     BoolParam,		// rap the notes instead of singing them
-	#[id = "voice_in"]
-	pub voice_in: BoolParam,	// sing through the main input instead of the glottal pulse
+	#[id = "carrier"]
+	pub carrier: EnumParam<Carrier>,	// what the voice sings with: its glottis, or the DAW's audio
 	#[id = "noise_in"]
 	pub noise_in: BoolParam,	// breathe and hiss with the sidechain instead of the voice's own noise
 	#[id = "volume"]
@@ -91,7 +91,7 @@ impl Default for SingerParams {
 			shimmer: control("Shimmer", male.shim, 0.0, 1.5, " dB", 2),
 			expression: control("Expression", 100.0, 0.0, 150.0, " %", 0),
 			rap:     BoolParam::new("Rap", false),
-			voice_in: BoolParam::new("Voice from input", false),
+			carrier: EnumParam::new("Voice from", Carrier::Glottis),
 			noise_in: BoolParam::new("Noise from sidechain", false),
 			volume:  control("Out volume", 0.0, MIN_VOLUME, MAX_VOLUME, " dB", 1),
 			voice:   IntParam::new("Voice", 0, IntRange::Linear { min: 0, max: last_voice }).non_automatable().hide(),
@@ -133,7 +133,7 @@ impl SingerParams {
 
 	pub fn style(&self) -> Style { if self.rap.value() { Style::Rap } else { Style::Sing } }
 
-	pub fn sources(&self) -> Sources { Sources { voice: self.voice_in.value(), noise: self.noise_in.value() } }
+	pub fn sources(&self) -> Sources { Sources { carrier: self.carrier.value(), noise: self.noise_in.value() } }
 
 	// the DAW only learns of changes to parameters, and the song isn't one. without this it could close the project
 	// without asking to save it
