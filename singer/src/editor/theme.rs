@@ -230,6 +230,7 @@ pub fn apply(ctx: &Context, look: &Look) {
 	visuals.override_text_color = Some(colors.text);
 	visuals.selection.bg_fill = colors.accent.gamma_multiply(0.35);
 	visuals.selection.stroke = Stroke::new(1.0, colors.accent_text);
+	visuals.hyperlink_color = colors.accent_text;
 	ctx.set_theme(theme);
 	ctx.set_visuals_of(theme, visuals);
 }

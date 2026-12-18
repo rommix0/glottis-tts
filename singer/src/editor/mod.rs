@@ -8,6 +8,7 @@ it from what the planner reads too.
 
 */
 pub mod theme;
+mod about;
 mod emblem;
 mod look;
 mod lyrics;
@@ -42,7 +43,6 @@ const GAP:   f32 = 12.0;
 const INSET: f32 = 16.0;		// of a panel's contents
 const LEFT:  f32 = 220.0;
 const RIGHT: f32 = 300.0;
-const EMBLEM: f32 = 44.0;
 
 pub struct SingerApp {
 	params:  Arc<SingerParams>,
@@ -185,11 +185,7 @@ impl SingerApp {
 		let colors = theme::colors(ui);
 		bar(ui, rect, rect.bottom());
 		let middle = rect.center().y;
-		// the wordmark, the emblem before it
-		let mark = Rect::from_center_size(pos2(rect.left() + 38.0, middle), vec2(EMBLEM, EMBLEM));
-		emblem::draw(ui.painter(), mark, colors.text, colors.bar);
-		let name = pos2(mark.right() + 12.0, middle);
-		ui.painter().text(name, Align2::LEFT_CENTER, "GLOTTIS SINGER", theme::bold(20.0), colors.text);
+		about::button(ui, rect);
 
 		let mut right = rect.right() - 20.0;
 		let look = Rect::from_min_size(
@@ -343,6 +339,22 @@ mod tests {
 	}
 
 	#[test]
+	fn the_logo_opens_the_about_box_and_its_link() {
+		let mut app = app();
+		let host = TestHost::new();
+		let mut screen = Screen::new(1200.0, 750.0, 1.0);
+		let draw: &mut dyn FnMut(&mut Ui) = &mut |ui| app.draw(ui, &ParamSetter::new(&*host));
+		screen.frame(vec![], draw);
+		assert!(screen.place_of("Source on GitHub").is_none());
+		screen.click(screen.place_of("GLOTTIS SINGER").unwrap(), draw);
+		let link = screen.place_of("Source on GitHub").unwrap();
+		// the link opens as the button comes up, so look at that frame
+		screen.press(link, true, draw);
+		screen.press(link, false, draw);
+		assert_eq!(screen.opened().as_deref(), Some(env!("CARGO_PKG_REPOSITORY")));
+	}
+
+	#[test]
 	fn the_window_says_what_is_wrong() {
 		let mut app = app();
 		let host = TestHost::new();
@@ -383,6 +395,9 @@ mod tests {
 		// the menu fades in
 		for _ in 0..30 { screen.frame(vec![], draw); }
 		screen.save(&folder.join("window_light.ppm"));
+		screen.click(pos2(38.0, 30.0), draw);
+		for _ in 0..30 { screen.frame(vec![], draw); }
+		screen.save(&folder.join("window_about.ppm"));
 	}
 
 	// the pitch tool over a planned song, with a line being drawn: cargo test picture -- --ignored

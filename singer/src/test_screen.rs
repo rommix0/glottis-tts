@@ -153,6 +153,14 @@ impl Screen {
 		})
 	}
 
+	// the link the last frame opened
+	pub fn opened(&self) -> Option<String> {
+		self.last.as_ref()?.platform_output.commands.iter().find_map(|command| match command {
+			egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+			_ => None,
+		})
+	}
+
 	// paint the last frame to a PPM image
 	pub fn save(&self, path: &Path) {
 		let (width, height) = ((self.size.x * self.ppp) as usize, (self.size.y * self.ppp) as usize);
