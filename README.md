@@ -2,7 +2,7 @@
 
 # <img src="images/logo.svg" alt="Glottis Singer/TTS">
 
-[Try it out in the browser](https://rommix0.github.io/glottis/)
+[Try the TTS out in the browser](https://rommix0.github.io/glottis/)
 
 A formant text-to-speech synthesizer for English, written in Rust.
 
