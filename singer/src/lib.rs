@@ -74,7 +74,6 @@ impl Plugin for GlottisSinger {
 			main_output_channels: NonZeroU32::new(2),
 			aux_input_ports: &[new_nonzero_u32(2)],
 			names: PortNames {
-				main_input: Some("Carrier"),
 				aux_inputs: &["Noise"],
 				..PortNames::const_default()
 			},
