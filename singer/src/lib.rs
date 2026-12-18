@@ -134,8 +134,9 @@ impl Plugin for GlottisSinger {
 		playback.hear(main, side, buffer.samples());
 		let Some((mono, others)) = buffer.as_slice().split_first_mut() else { return ProcessStatus::Normal; };
 		let transport = context.transport();
+		// bypassed, it stops as if the DAW had: the voice fades out and the note sent out ends
 		let pos = Position {
-			playing: transport.playing,
+			playing: transport.playing && !self.params.bypass.value(),
 			beats: transport.pos_beats(),
 			bpm: transport.tempo,
 			offline: self.offline,

@@ -54,6 +54,8 @@ pub struct SingerParams {
 	pub noise_in: BoolParam,	// breathe and hiss with the sidechain instead of the voice's own noise
 	#[id = "volume"]
 	pub volume:  FloatParam,
+	#[id = "bypass"]
+	pub bypass:  BoolParam,		// the DAW's bypass: it goes on calling the plugin, so a note sent out can be ended
 	#[id = "voice"]
 	pub voice:   IntParam,		// the number of the voice picked last
 	#[id = "edit"]
@@ -94,6 +96,7 @@ impl Default for SingerParams {
 			carrier: EnumParam::new("Voice from", Carrier::Glottis),
 			noise_in: BoolParam::new("Noise from sidechain", false),
 			volume:  control("Out volume", 0.0, MIN_VOLUME, MAX_VOLUME, " dB", 1),
+			bypass:  BoolParam::new("Bypass", false).make_bypass(),
 			voice:   IntParam::new("Voice", 0, IntRange::Linear { min: 0, max: last_voice }).non_automatable().hide(),
 			edit:    BoolParam::new("Song edit", false).non_automatable().hide(),
 			song:    Arc::default(),
