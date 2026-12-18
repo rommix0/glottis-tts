@@ -76,7 +76,7 @@ use _dread::{dictreader, END_OF_PHONES};
 use _utt::{Utterance, Boundary, Seg};
 use _phone::*;
 use _markup::Command;
-pub use _vtm::{Voice, VOICES};
+pub use _vtm::{Outside, Voice, VOICES};
 pub use _phone::{TOKEN_CW, TOKEN_FW, TOKEN_COMMA, TOKEN_PERIOD, TOKEN_QMARK, TOKEN_BANG};
 pub use _sing::{Note, Singer, Style, parse_score};
 pub use _plan::{Pitch, Plan, Player};

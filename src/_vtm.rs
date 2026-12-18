@@ -1027,6 +1027,40 @@ const PARR_REST: u32 = m_sr / 10;
 // white noise at 44100 Hz spreads over twice the band: sqrt 2 keeps its level per Hz (Q28)
 const NOISE_44100_K: i32 = (core::f32::consts::SQRT_2 * ONE as f32) as i32;
 
+// OUTSIDE SOURCES: sound fed in place of the pulse or the noise is brought to their level, so any source drives
+// the tract like its own. the pulse's rms hardly moves with pitch or Rd
+const PULSE_RMS: f32 = 0.28;
+const NOISE_RMS: f32 = 0.577;					// white noise, -1 to 1
+const LEVEL_MS:  f32 = 20.0;					// how fast the level follows the source
+const LEVEL_FLOOR: f32 = 1e-4;					// -40 dB: quieter than this is not lifted further
+
+/// Sound fed to the voice from outside, one sample each, -1 to 1: a carrier in place of the glottal pulse, as a
+/// talkbox does, and a noise in place of the voice's own for breath and consonants. `None` keeps the voice's own.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Outside {
+	pub voice: Option<f32>,
+	pub noise: Option<f32>,
+}
+
+// brings a signal to a set rms, following its level
+#[derive(Clone)]
+struct Leveler {
+	power:  f32,		// running mean square
+	target: f32,		// rms it is brought to
+	follow: f32,		// share of each new sample in the mean square
+}
+impl Leveler {
+	fn new(target: f32) -> Leveler {
+		let follow = 1.0 - libm::expf(-1000.0 / (LEVEL_MS * m_sr as f32));
+		Leveler { power: 0.0, target, follow }
+	}
+	fn step(&mut self, x: f32) -> i32 {
+		self.power += self.follow * (x * x - self.power);
+		let gain = self.target / libm::sqrtf(self.power.max(LEVEL_FLOOR));
+		to_q(x * gain, SIG_BITS)
+	}
+}
+
 // fixed-point constants: the voicing's share of the source, and the branches' makeup gains
 const VOICING_K: i32 = (0.01 * ONE as f32) as i32;
 const PARR_K: i32 = (PARR_GAIN * ONE as f32) as i32;
@@ -1068,6 +1102,8 @@ pub struct vtm {
 	noisegen: noise,
 	glottal:  LfSource,
 	presence: Biquad,		// lifts the voicing, not the noise, around PRESENCE_HZ
+	voice_in: Leveler,		// an outside carrier, at the pulse's level
+	noise_in: Leveler,		// an outside noise, at the noise generator's level
 	NASAL:    fx_nasal,	// the nasal pair: NZR's zero and NPR's pole in one filter
 	VR1:      fx_res,
 	VR2:      fx_res,
@@ -1164,6 +1200,8 @@ impl vtm {
 			B3_ADJ : 1.0,
 			noisegen : noise::new(),								// noise generator
 			presence : Biquad::peaking(PRESENCE_HZ, PRESENCE_Q, PRESENCE_DB),
+			voice_in : Leveler::new(PULSE_RMS),
+			noise_in : Leveler::new(NOISE_RMS),
 			glottal  : LfSource::new(),								// glottal pulse generator
 			NASAL    : fx_nasal::new(FN_INIT, BN_INIT, RES_STRIDE),		// nasal pair
 			VR1      : fx_res::new(F1_INIT,  B1_INIT, RES_STRIDE),				// cascade resonators
@@ -1511,14 +1549,18 @@ impl vtm {
 	}
 	// the next step reads the inputs
 	pub fn wants_frame(&self) -> bool { self.frame_left == 0 }
-	pub fn step(&mut self) -> f32 {
+	// the next sample, with sound from outside in place of the pulse or the noise
+	pub fn step(&mut self, outside: Outside) -> f32 {
 		if self.frame_left == 0 {
 			self.frame();
 			self.frame_left = FRAME;
 		}
 		self.frame_left -= 1;
 		let av = self.av.next();
-		let white = self.noisegen.step();
+		let white = match outside.noise {
+			Some(x) => self.noise_in.step(x),
+			None => self.noisegen.step(),
+		};
 		let mut white = if cfg!(feature = "rate-44100") { mul(NOISE_44100_K, white) } else { white };
 		let full_white = white;		// the noise over the whole band, for the hiss above the low-pass
 		if RES_STRIDE > 1 {
@@ -1528,12 +1570,17 @@ impl vtm {
 		// voicing starts with a pulse, not wherever the free-running period happens to be
 		if av > 0 && !self.voiced { self.glottal.restart(); }
 		self.voiced = av > 0;
+		// an outside carrier has no glottis to open and shut: breath and frication stay steady as when unvoiced
+		let flowing = av > 0 && outside.voice.is_none();
 		let open = self.glottal.openness();
-		let pulse = self.glottal.step(self.inc.next() as u32, self.pulse_f0, self.pulse_rd);
+		let pulse = match outside.voice {
+			Some(x) => self.voice_in.step(x),
+			None => self.glottal.step(self.inc.next() as u32, self.pulse_f0, self.pulse_rd),
+		};
 
 		// breath follows the flow while voicing, at the same average power as unmodulated noise
 		let br = self.br.next();
-		let br = if av > 0 { mul(br, open * self.glottal.breath_k) } else { br };
+		let br = if flowing { mul(br, open * self.glottal.breath_k) } else { br };
 		let pulse = self.presence.step(pulse);
 		let voicing = mul(VOICING_K, pulse) + mul(br, white);
 
@@ -1547,7 +1594,7 @@ impl vtm {
 		// chop a loud hiss at the pitch
 		self.fric_y1 = mul(ONE - self.fric_a, white) + mul(self.fric_a, self.fric_y1);
 		let af = self.af.next();
-		let swell = if av > 0 { ONE / 2 + (open << (COEF_BITS - 15)) } else { ONE };
+		let swell = if flowing { ONE / 2 + (open << (COEF_BITS - 15)) } else { ONE };
 		let parr_in = mul(swell, mul(af, self.fric_y1));
 
 		let casc_out = sat((self.cascade(casc_in) as i64 * CASC_K) >> 16);
@@ -1596,8 +1643,24 @@ mod tests {
 			v.F0 = 120.0; v.AV = DB_GAIN[60]; v.RD = 0.6;
 			v.F1 = f1; v.F2 = f2; v.F3 = 2500.0;
 			v.B1 = b1; v.B2 = b2; v.B3 = 150.0;
-			v.step()
+			v.step(Outside::default())
 		}).collect()
+	}
+
+	#[test]
+	fn a_quiet_carrier_sings_as_loud_as_a_loud_one() {
+		let level = |amp: f32| {
+			let mut v = vtm::new();
+			let x: Vec<f32> = (0..12000).map(|i| {
+				v.F0 = 120.0; v.AV = DB_GAIN[60]; v.RD = 0.6;
+				v.F1 = 600.0; v.F2 = 1200.0; v.F3 = 2500.0;
+				v.B1 = 80.0; v.B2 = 90.0; v.B3 = 150.0;
+				let saw = amp * ((i as f32 * 110.0 / m_sr as f32).fract() * 2.0 - 1.0);
+				v.step(Outside { voice: Some(saw), noise: None })
+			}).collect();
+			10.0 * libm::log10f(x[4000..].iter().map(|s| s * s).sum::<f32>() / 8000.0)
+		};
+		assert!((level(1.0) - level(0.05)).abs() < 0.5, "{:.1} dB against {:.1}", level(0.05), level(1.0));
 	}
 
 	#[test]
@@ -1614,7 +1677,7 @@ mod tests {
 				v.RD = 0.6;
 				(v.F1, v.F2, v.F3) = (row(5), row(6), row(7));
 				(v.B1, v.B2, v.B3) = (row(8), row(9), row(10));
-				v.step()
+				v.step(Outside::default())
 			}).collect();
 			10.0 * libm::log10f(x[2000..].iter().map(|s| s * s).sum::<f32>() / 10000.0)
 		};
@@ -1650,7 +1713,7 @@ mod tests {
 		let upper = |f3: f32| {
 			let mut v = vtm::new();
 			v.F3 = f3;
-			v.step();
+			v.step(Outside::default());
 			(v.VR4.bf, v.VR5.bf)
 		};
 		let (r, ee) = (upper(1700.0), upper(2900.0));
@@ -1672,7 +1735,7 @@ mod tests {
 			let mut v = vtm::new();
 			v.f1_over_f0 = k;
 			v.F0 = f0; v.AV = DB_GAIN[60]; v.RD = 0.6; v.F1 = 300.0; v.F2 = 2300.0; v.B1 = 60.0; v.B2 = 100.0;
-			v.step();
+			v.step(Outside::default());
 			(v.F1, v.B1, v.AV)
 		};
 		assert_eq!(f1(800.0, 0.0).0, 300.0);
@@ -1694,7 +1757,7 @@ mod tests {
 			let mut v = vtm::new();
 			v.set_voice(voice);
 			v.F0 = f0; v.AV = DB_GAIN[60]; v.RD = 0.6; v.F1 = 500.0; v.F2 = 1500.0; v.B1 = 60.0; v.B2 = 100.0;
-			v.step();
+			v.step(Outside::default());
 			v.pulse_rd
 		};
 		let table = 0.6 * VOICES[0].rd / 100.0;
@@ -1718,7 +1781,7 @@ mod tests {
 					v.F0 = 150.0; v.AV = DB_GAIN[50]; v.RD = 0.8; v.BR = 0.0;
 					v.F1 = 600.0; v.F2 = 1400.0; v.B1 = 80.0; v.B2 = 100.0;
 				}
-				x.push(v.step());
+				x.push(v.step(Outside::default()));
 			}
 			let x = &x[m_sr as usize / 4..][..4096];
 			(density_db(x, 100.0, 1000.0), density_db(x, 2000.0, 4000.0))
@@ -1741,7 +1804,7 @@ mod tests {
 				(v.F1, v.F2, v.F3) = (row(5), row(6), row(7));
 				(v.B1, v.B2, v.B3) = (row(8), row(9), row(10));
 			}
-			x.push(v.step());
+			x.push(v.step(Outside::default()));
 		}
 		(v, x.split_off(m_sr as usize / 5))
 	}
@@ -1770,7 +1833,7 @@ mod tests {
 		let b1 = |f0: f32| {
 			let mut v = vtm::new();
 			v.F0 = f0; v.AV = DB_GAIN[60]; v.RD = 0.6; v.F1 = 750.0; v.F2 = 1250.0; v.B1 = 100.0; v.B2 = 88.0;
-			v.step();
+			v.step(Outside::default());
 			v.B1
 		};
 		assert_eq!(b1(100.0), 100.0);
@@ -1790,7 +1853,7 @@ mod tests {
 				v.F2 = 1250.0;
 				v.B1 = 100.0;
 				v.B2 = 88.0;
-				v.step();
+				v.step(Outside::default());
 			}
 			assert!(v.B1 >= 100.0 && v.B2 >= 88.0, "Rd {}: B1 {} B2 {}", rd, v.B1, v.B2);
 		}
@@ -1824,7 +1887,7 @@ mod tests {
 		let x: Vec<f32> = (0..m_sr as usize / 2 + span).map(|_| {
 			v.F0 = 120.0; v.AV = DB_GAIN[60]; v.RD = 0.6; v.BR = 0.0;
 			v.F1 = 700.0; v.F2 = 1220.0; v.F3 = 2600.0; v.B1 = 90.0; v.B2 = 110.0; v.B3 = 160.0;
-			v.step()
+			v.step(Outside::default())
 		}).collect();
 		let tail = &x[x.len() - span..];
 		let want = [-51.24f32, -58.22, -72.15, -76.93, -92.47, -109.96];
@@ -1844,7 +1907,7 @@ mod tests {
 		let span = 16384 * (m_sr / 22050) as usize;
 		let x: Vec<f32> = (0..m_sr as usize / 4 + span).map(|_| {
 			v.AV = 0.0; v.AH = 0.0; v.AF = DB_GAIN[60]; v.AB = DB_GAIN[60];
-			v.step()
+			v.step(Outside::default())
 		}).collect();
 		let tail = &x[x.len() - span..];
 		for (lo, hi, want) in [(2000.0, 4000.0, -102.30), (6000.0, 8000.0, -100.73)] {
@@ -1861,7 +1924,7 @@ mod tests {
 		let span = 16384 * (m_sr / 22050) as usize;
 		let x: Vec<f32> = (0..m_sr as usize / 4 + span).map(|_| {
 			v.AV = 0.0; v.AH = 0.0; v.AF = DB_GAIN[60]; v.AB = DB_GAIN[60];
-			v.step()
+			v.step(Outside::default())
 		}).collect();
 		let tail = &x[x.len() - span..];
 		let gap = density_db(tail, 12000.0, 16000.0) - density_db(tail, 2000.0, 4000.0);
@@ -1877,7 +1940,7 @@ mod tests {
 			let span = 16384 * (m_sr / 22050) as usize;
 			let x: Vec<f32> = (0..m_sr as usize / 4 + span).map(|_| {
 				v.AV = 0.0; v.AH = 0.0; v.AF = DB_GAIN[60]; v.A9 = DB_GAIN[50]; v.A10 = a10;
-				v.step()
+				v.step(Outside::default())
 			}).collect();
 			let tail = &x[x.len() - span..];
 			density_db(tail, 12000.0, 16000.0) - density_db(tail, 8000.0, 10000.0)
@@ -2006,7 +2069,7 @@ mod tests {
 			for i in 0..silent + 2 * FRAME as usize {
 				v.F0 = 120.0;
 				v.AV = if i < silent { 0.0 } else { DB_GAIN[60] };
-				v.step();
+				v.step(Outside::default());
 				if v.voiced { break; }
 			}
 			assert!(v.voiced, "after {} silent samples the voice never started", silent);

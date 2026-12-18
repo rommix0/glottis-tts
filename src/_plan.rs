@@ -23,7 +23,7 @@ use crate::_sing::{
 	Load, Melody, Note, Passage, Singer, Stream, Style, arrange, rap_contour, rap_utterance, singing_engine,
 };
 use crate::_synth;
-use crate::_vtm::{Voice, m_sr};
+use crate::_vtm::{Outside, Voice, m_sr};
 
 const POINT_EVERY_MS: i32 = 100;
 const LONG_REST_MS:   i32 = 1000;	// a rest over this is sung as its start and its end ...
@@ -211,7 +211,11 @@ impl Player {
 	}
 
 	/// The next sample, -1 to 1; 0 after the end.
-	pub fn next(&mut self, plan: &Plan) -> f32 {
+	pub fn next(&mut self, plan: &Plan) -> f32 { self.next_fed(plan, Outside::default()) }
+
+	/// The next sample, sung with sound from outside in place of the voice's pulse or noise. The song still sets
+	/// when the tract opens and its shape; an outside carrier sets the pitch.
+	pub fn next_fed(&mut self, plan: &Plan, outside: Outside) -> f32 {
 		self.fresh = false;
 		if self.at < 0 {
 			self.at += self.song_steps() as i64;
@@ -241,7 +245,7 @@ impl Player {
 			self.until_gap = self.until_gap.saturating_sub(steps);
 			if self.until_gap == 0 { self.gap = self.gap_next; }
 		}
-		self.synth.sample(self.f0)
+		self.synth.sample_fed(self.f0, outside)
 	}
 
 	// how many samples of the song the next one takes

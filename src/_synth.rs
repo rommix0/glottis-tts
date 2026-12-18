@@ -5,7 +5,7 @@
 | DATE:   8/11/2026-11/19/2026          |
 ---------------------------------------*/
 
-use crate::_vtm::{vtm, Voice, DB_GAIN, DB_PER_HALF, G_MAX};
+use crate::_vtm::{vtm, Outside, Voice, DB_GAIN, DB_PER_HALF, G_MAX};
 use crate::_vtm::m_sr;
 use crate::_vtbl::{formant_tbl, ROW_LEN, TABLE_LEN};
 use crate::_phone::*;
@@ -1601,11 +1601,12 @@ impl engine {
 		self.update_lip_hold(steps);
 	}
 	pub fn wants_frame(&self) -> bool { self.vtm_eng.wants_frame() }
-	pub fn sample(&mut self, f0: f32) -> f32 {
+	pub fn sample(&mut self, f0: f32) -> f32 { self.sample_fed(f0, Outside::default()) }
+	pub fn sample_fed(&mut self, f0: f32, outside: Outside) -> f32 {
 		let frame = self.vtm_eng.wants_frame();
 		self.step(frame);
 		if frame { self.set_vtm_inputs(f0); }
-		self.vtm_eng.step()
+		self.vtm_eng.step(outside)
 	}
 	fn update_lip_hold(&mut self, steps: i32) {
 		// a lip release: low and falling whatever the vowel
