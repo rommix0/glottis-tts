@@ -42,7 +42,6 @@ pub struct GlottisSinger {
 	shared:   Arc<Shared>,
 	playback: Option<Playback>,		// from activate() on
 	offline:  bool,
-	has_input: bool,				// the layout the DAW picked has a main input
 	midi:     MidiOut,
 	rate:     f64,
 }
@@ -56,7 +55,6 @@ impl Default for GlottisSinger {
 			shared,
 			playback: None,
 			offline: false,
-			has_input: false,
 			midi: MidiOut::default(),
 			rate: 44100.0,
 		}
@@ -69,7 +67,7 @@ impl Plugin for GlottisSinger {
 	const URL: &'static str = env!("CARGO_PKG_REPOSITORY");
 	const EMAIL: &'static str = "";
 	const VERSION: &'static str = env!("CARGO_PKG_VERSION");
-	// with the inputs to sing through, or without for a DAW that won't give an instrument any
+	// the inputs to sing through
 	const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
 		AudioIOLayout {
 			main_input_channels: NonZeroU32::new(2),
@@ -80,11 +78,6 @@ impl Plugin for GlottisSinger {
 				aux_inputs: &["Noise"],
 				..PortNames::const_default()
 			},
-			..AudioIOLayout::const_default()
-		},
-		AudioIOLayout {
-			main_input_channels: None,
-			main_output_channels: NonZeroU32::new(2),
 			..AudioIOLayout::const_default()
 		},
 	];
@@ -102,7 +95,7 @@ impl Plugin for GlottisSinger {
 	}
 
 	fn activate(
-		&mut self, layout: &AudioIOLayout, config: &BufferConfig, _context: &mut impl ActivateContext<Self>
+		&mut self, _layout: &AudioIOLayout, config: &BufferConfig, _context: &mut impl ActivateContext<Self>
 	) -> bool {
 		let rate = config.sample_rate as f64;
 		let max_block = config.max_buffer_size as usize;
@@ -114,7 +107,6 @@ impl Plugin for GlottisSinger {
 				self.playback = Some(Playback::new(planner, self.shared.clone(), rate, max_block));
 			}
 		}
-		self.has_input = layout.main_input_channels.is_some();
 		self.rate = rate;
 		self.offline = config.process_mode == ProcessMode::Offline;
 		true
@@ -129,7 +121,7 @@ impl Plugin for GlottisSinger {
 	) -> ProcessStatus {
 		let Some(playback) = &mut self.playback else { return ProcessStatus::Error("not activated"); };
 		// the main input comes in the buffer the voice is written to: heard before it is
-		let main: &[&mut [f32]] = if self.has_input { buffer.as_slice_immutable() } else { &[] };
+		let main = buffer.as_slice_immutable();
 		let side = aux.inputs.first().map_or(&[][..], |sidechain| sidechain.as_slice_immutable());
 		playback.hear(main, side, buffer.samples());
 		let Some((mono, others)) = buffer.as_slice().split_first_mut() else { return ProcessStatus::Normal; };
