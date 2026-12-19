@@ -164,9 +164,11 @@ def main():
         version = re.search(r'android:versionName="(\S+)"', f.read()).group(1)
     os.makedirs(DIST, exist_ok=True)
     out = os.path.join(DIST, 'glottis-tts-%s%s.apk' % (version, '' if keystore else '-debug'))
+    aligned = os.path.join(BUILD, 'unsigned.apk')
     # 16 KB pages, which newer phones have
-    run(tool(tools, 'zipalign'), '-f', '-P', '16', '4', apk, out)
-    run(tool(tools, 'apksigner'), 'sign', *signing, out)
+    run(tool(tools, 'zipalign'), '-f', '-P', '16', '4', apk, aligned)
+    # only a signed APK reaches dist/
+    run(tool(tools, 'apksigner'), 'sign', *signing, '--v4-signing-enabled', 'false', '--out', out, aligned)
     print('APK ready:', out)
 
 
