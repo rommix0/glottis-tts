@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="app_name">Glottis TTS</string>
+	<string name="text_label">Text to speak</string>
+	<string name="sample_text">This is the Glottis speech synthesizer.</string>
+	<string name="speak">Speak</string>
+	<string name="stop">Stop</string>
+	<string name="voice_label">Voice</string>
+	<string name="system_settings">Text-to-speech settings</string>
+	<string name="system_settings_help">To let other apps speak with Glottis, choose it as the preferred engine in the system\'s settings. The speech rate and pitch are set there too.</string>
+	<string name="engine_failed">The speech engine did not start.</string>
+
+	<!-- in the synthesizer's order, the same as NAMES in Voices.java -->
+	<string-array name="voice_names">
+		<item>Male</item>
+		<item>Large head</item>
+		<item>Female</item>
+		<item>Child</item>
+		<item>Giant</item>
+		<item>Deep voice, tiny head</item>
+		<item>Pulled apart</item>
+		<item>Shaky</item>
+	</string-array>
+</resources>

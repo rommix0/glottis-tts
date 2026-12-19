@@ -134,6 +134,16 @@ python tools/build_singer.py
 
 This builds the plugin for the system it runs on and puts it in `dist/`, with the licences of what is inside it. On Windows, copy `Glottis Singer.vst3` to `C:\Program Files\Common Files\VST3`, or `Glottis Singer.clap` to `C:\Program Files\Common Files\CLAP`. On Linux, copy them to `~/.vst3` or `~/.clap`; the plugin needs glibc 2.35 or later (Ubuntu 22.04, Debian 12), X11 or XWayland, OpenGL, and `fc-match` from `fontconfig`.
 
+## Android
+
+`android/` makes Glottis a text-to-speech engine for Android 7 or later, so that screen readers, e-book readers and other apps can speak with it. It works offline and asks for no permissions. After installing the APK, choose Glottis TTS as the preferred engine in the system's text-to-speech settings, where the rate and pitch are set too. The app itself has the choice of voice and a box for trying it out.
+
+```bash
+python tools/build_android.py
+```
+
+This builds an APK for 64-bit and 32-bit ARM and x86-64 and puts it in `dist/`, signed with a debug key for testing. Add `--keystore FILE` to sign a release with your own key. It needs the Android SDK with its NDK, a JDK, and Rust's Android targets; the script says how to add them.
+
 ## Tools
 
 The repository's `tools/` folder, which is not part of the crate, holds Python scripts for building and checking the project:
@@ -146,6 +156,7 @@ The repository's `tools/` folder, which is not part of the crate, holds Python s
 - `build_dist.py` gathers the release demo, docs and licences into an archive for the system it runs on
 - `build_singer.py` builds the singing plugin in `singer/`
 - `build_nvda.py` builds the NVDA add-on in `nvda/` (64-bit NVDA 2026.1 or later)
+- `build_android.py` builds the Android text-to-speech engine in `android/`
 
 ## About
 

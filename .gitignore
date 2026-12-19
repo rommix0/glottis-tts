@@ -11,3 +11,4 @@
 /singer/target
 /singer/vendor/*/target
 /singer/vendor/*/Cargo.lock
+/android/build
