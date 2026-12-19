@@ -28,6 +28,7 @@ use glottis::{SAMPLE_RATE, Speaker, SpeechSink, VOICES, Voice, to_i16};
 const CHUNK:    usize = SAMPLE_RATE as usize / 20;	// 50 ms
 const NO_MARK:  i64 = -1;
 const FINISHED: isize = -1;
+const PEAK_FROM: f32 = 0.9;		// peaks over this are rounded off; the voices stay under it at volume 1
 const SILENT:   i16 = 8;			// samples no louder than this are silence, about -72 dB
 
 // breathiness at its most: the source this much softer, and this much more breath noise. at its least, the reverse
@@ -45,7 +46,7 @@ pub struct Settings {
 	inflection:  f32,		// factor on the voice's pitch range
 	head_size:   f32,		// factor on the voice's head size
 	breathiness: f32,		// -1 (tense) to 1 (breathy), 0 is the voice's own
-	volume:      f32,		// 0 to 1
+	volume:      f32,		// 1 is the voice's own; over 1 its peaks are rounded off
 	whisper:     bool,
 	keep_pause:  bool,		// end with the sentence's pause, not at its last sound
 }
@@ -62,6 +63,14 @@ impl Settings {
 		voice.db += BREATHY_GAIN * self.breathiness;
 		voice
 	}
+}
+
+// bend what is over PEAK_FROM toward full scale, which it never reaches
+fn round_peak(x: f32) -> f32 {
+	let over = x.abs() - PEAK_FROM;
+	if over <= 0.0 { return x; }
+	let room = 1.0 - PEAK_FROM;
+	(PEAK_FROM + room * over / (over + room)).copysign(x)
 }
 
 // what the synthesis hands to the reader
@@ -118,7 +127,7 @@ impl SpeechSink for Output {
 			self.play_quiet().await;
 			self.reach_mark(mark).await;
 		}
-		let s = to_i16(x * self.volume);
+		let s = to_i16(round_peak(x * self.volume));
 		if s.abs() <= SILENT {
 			self.quiet.push_back(s);
 		} else {
@@ -265,6 +274,16 @@ mod tests {
 		let kept = read_all("Done.", Settings { keep_pause: true, ..PLAIN }).0;
 		assert_eq!(kept[..cut.len()], cut);
 		assert!(kept.len() - cut.len() > SAMPLE_RATE as usize / 4);
+	}
+
+	#[test]
+	fn a_raised_volume_does_not_clip() {
+		let text = "Nobody knew where the old map had gone.";
+		let plain = read_all(text, PLAIN).0;
+		let raised = read_all(text, Settings { volume: 2.0, ..PLAIN }).0;
+		let peak = |samples: &[i16]| samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
+		assert!(peak(&plain) > i16::MAX as u16 / 2, "too quiet to show it: {}", peak(&plain));
+		assert!(peak(&raised) > peak(&plain) && peak(&raised) < i16::MAX as u16, "{}", peak(&raised));
 	}
 
 	#[test]
