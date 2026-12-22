@@ -280,3 +280,24 @@ a z h a	'aa zh ax
 b r r	b 'er
 z z	z
 y e s s	y 'eh s
+c h a t b o t	ch 'ae t b "aa t
+d a s h c a m	d 'ae sh k "ae m
+d o g s i t t e r	d 'ao g s "ih t axr
+d o g w a l k e r	d 'ao g w "ao k axr
+d r a g o n f l y	d r 'ae g ax n f l "ay
+e a r b u d	'ih rx b "ah d
+f a c e p a l m	f 'ey s p "aa m
+f a n f i c t i o n	f 'ae n f "ih k sh ax n
+h a r d c o d e d	hh 'aa rx d k "ow d ix d
+h e a d c a n o n	hh 'eh d k "ae n ax n
+h o u s e s i t t e r	hh 'aw s "ih t axr
+l i v e s t r e a m	l 'ay v s t r "iy m
+p i l l o w c a s e	p 'ih lx ow k "ey s
+r a b b i t h o l e	r 'ae b ix t hh "ow lx
+r i n g t o n e	r 'ih ng t "ow n
+s i d e l o a d	s 'ay d l "ow d
+s o u r d o u g h	s 'aw axr d "ow
+t a i l l i g h t	t 'ey l "ay t
+t i m e s t a m p	t 'ay m s t "ae m p
+w e b c a m	w 'eh b k "ae m
+z o o k e e p e r	z 'uw k "iy p axr
