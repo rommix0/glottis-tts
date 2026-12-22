@@ -13,10 +13,11 @@ place cue is, with only its first and last few ms rounded: a formant that starts
 use crate::_phone::*;
 use crate::_synth::samples;
 
-// the tracks a path carries, in this order: F1, F2, F3, B1, B2, B3, Rd
-pub const TRACKS: usize = 7;
+// the tracks a path carries, in this order: F1, F2, F3, B1, B2, B3, Rd and how much of a vowel it is
+pub const TRACKS: usize = 8;
 pub const F2: usize = 1;
 const F3: usize = 2;
+pub const VOWEL_SHARE: usize = 7;
 
 // how long a ramp takes to reach its steady speed, and to come off it
 const CORNER_MS: f32 = 3.0;

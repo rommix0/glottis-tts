@@ -249,14 +249,15 @@ impl SingerApp {
 
 	fn draw_controls(&self, ui: &Ui, rect: Rect, setter: &ParamSetter) {
 		const KNOBS_IN_A_ROW: usize = 3;
+		const SLIDER_HEIGHT: f32 = 40.0;		// all of them fit over the switches in the smallest window
 		let mut made = self.params.made_voice();
 		let controls = self.params.controls();
-		let (sliders, knobs) = controls.split_at(4);
+		let (sliders, knobs) = controls.split_at(5);
 		let mut y = rect.top();
 		for (param, field) in sliders {
-			let row = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), widgets::CONTROL_HEIGHT));
+			let row = Rect::from_min_size(pos2(rect.left(), y), vec2(rect.width(), SLIDER_HEIGHT));
 			widgets::slider(ui, row, setter, param, *field(&mut made));
-			y = row.bottom() + 4.0;
+			y = row.bottom();
 		}
 		y += 8.0;
 		let size = vec2(rect.width() / KNOBS_IN_A_ROW as f32, widgets::KNOB_HEIGHT);

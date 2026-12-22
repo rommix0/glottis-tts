@@ -547,7 +547,7 @@ mod tests {
 	#[test]
 	fn moving_a_control_does_not_click() {
 		type Field = (&'static str, fn(&mut Voice) -> &mut f32, f32, f32);
-		let fields: [Field; 10] = [
+		let fields: [Field; 11] = [
 			("f1", |v| &mut v.f1, 60.0, 160.0),
 			("f2", |v| &mut v.f2, 60.0, 160.0),
 			("f3", |v| &mut v.f3, 60.0, 160.0),
@@ -558,6 +558,7 @@ mod tests {
 			("fl", |v| &mut v.fl, 0.0, 250.0),
 			("jit", |v| &mut v.jit, 0.0, 2.0),
 			("shim", |v| &mut v.shim, 0.0, 1.5),
+			("lax", |v| &mut v.lax, 0.0, 100.0),
 		];
 		let (from, to) = (ms(1000), ms(1050));
 		for (name, field, lo, hi) in fields {

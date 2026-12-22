@@ -32,6 +32,8 @@ pub struct SingerParams {
 	pub f3:      FloatParam,
 	#[id = "f4"]
 	pub f4:      FloatParam,
+	#[id = "lax"]
+	pub lax:     FloatParam,	// tongue and mouth together: vowels nearer "uh", and less open
 	#[id = "tilt"]
 	pub tilt:    FloatParam,
 	#[id = "breath"]
@@ -85,6 +87,7 @@ impl Default for SingerParams {
 			f2:      control("F2 scale", male.f2, 60.0, 160.0, " %", 0),
 			f3:      control("F3 scale", male.f3, 60.0, 160.0, " %", 0),
 			f4:      control("F4 and up", male.fhi, 60.0, 160.0, " %", 0),
+			lax:     control("Vowel reduction", male.lax, 0.0, 100.0, " %", 0),
 			tilt:    control("Tilt", male.rd, 50.0, 300.0, " %", 0),
 			breath:  control("Breath", male.br, 0.0, 15.0, " dB", 1),
 			level:   control("Level", male.db, -6.0, 6.0, " dB", 1),
@@ -106,12 +109,13 @@ impl Default for SingerParams {
 }
 
 impl SingerParams {
-	pub fn controls(&self) -> [Control<'_>; 10] {
+	pub fn controls(&self) -> [Control<'_>; 11] {
 		[
 			(&self.f1, |v| &mut v.f1),
 			(&self.f2, |v| &mut v.f2),
 			(&self.f3, |v| &mut v.f3),
 			(&self.f4, |v| &mut v.fhi),
+			(&self.lax, |v| &mut v.lax),
 			(&self.tilt, |v| &mut v.rd),
 			(&self.breath, |v| &mut v.br),
 			(&self.level, |v| &mut v.db),
@@ -176,8 +180,8 @@ mod tests {
 	use super::*;
 	use crate::test_host::{TestHost, settle};
 
-	fn fields(v: &Voice) -> [f32; 12] {
-		[v.f0, v.range, v.f1, v.f2, v.f3, v.fhi, v.rd, v.br, v.db, v.fl, v.jit, v.shim]
+	fn fields(v: &Voice) -> [f32; 13] {
+		[v.f0, v.range, v.f1, v.f2, v.f3, v.fhi, v.rd, v.br, v.db, v.fl, v.jit, v.shim, v.lax]
 	}
 
 	#[track_caller]

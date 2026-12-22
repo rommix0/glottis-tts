@@ -224,6 +224,8 @@ pub struct Voice {
 	pub jit:   f32,
 	/// Shimmer: the average change of the level from one pulse to the next, in dB.
 	pub shim:  f32,
+	/// How lazily vowels are said, 0 to 100: the tongue moves less and the mouth opens less.
+	pub lax:   f32,
 }
 
 /// The built-in voices, by number: 0 male (the default), 1 large head, 2 female, 3 child, 4 giant, 5 deep voice
@@ -231,28 +233,28 @@ pub struct Voice {
 pub const VOICES: [Voice; 8] = [
 	// 0 male voice, its source as tense as a recorded man's (H1-H2 about -4 dB)
 	Voice { f0: 100.0, range: 100.0, f1: 100.0, f2: 100.0, f3: 100.0, fhi: 100.0,
-		rd:  75.0, br: 6.0, db: -0.2, fl:  25.0, jit: 0.2, shim: 0.2 },
+		rd:  75.0, br: 6.0, db: -0.2, fl:  25.0, jit: 0.2, shim: 0.2, lax: 0.0 },
 	// 1 large head
 	Voice { f0:  85.0, range:  95.0, f1:  90.0, f2:  91.0, f3:  92.0, fhi:  92.0,
-		rd: 100.0, br: 9.0, db:  0.9, fl:  25.0, jit: 0.2, shim: 0.2 },
+		rd: 100.0, br: 9.0, db:  0.9, fl:  25.0, jit: 0.2, shim: 0.2, lax: 0.0 },
 	// 2 female
 	Voice { f0: 150.0, range:  85.0, f1: 136.0, f2: 113.0, f3: 117.0, fhi: 122.0,
-		rd: 200.0, br: 8.0, db:  2.2, fl:  25.0, jit: 0.2, shim: 0.2 },
+		rd: 200.0, br: 8.0, db:  2.2, fl:  25.0, jit: 0.2, shim: 0.2, lax: 0.0 },
 	// 3 child
 	Voice { f0: 235.0, range: 120.0, f1: 135.0, f2: 130.0, f3: 127.0, fhi: 133.0,
-		rd: 125.0, br: 2.0, db: -3.4, fl:  25.0, jit: 0.2, shim: 0.2 },
+		rd: 125.0, br: 2.0, db: -3.4, fl:  25.0, jit: 0.2, shim: 0.2, lax: 0.0 },
 	// 4 giant
 	Voice { f0:  65.0, range:  80.0, f1:  80.0, f2:  82.0, f3:  83.0, fhi:  84.0,
-		rd:  95.0, br: 9.0, db:  2.1, fl:  25.0, jit: 0.6, shim: 0.4 },
+		rd:  95.0, br: 9.0, db:  2.1, fl:  25.0, jit: 0.6, shim: 0.4, lax: 0.0 },
 	// 5 deep voice, tiny head
 	Voice { f0:  70.0, range: 100.0, f1: 135.0, f2: 132.0, f3: 130.0, fhi: 129.0,
-		rd: 100.0, br: 9.0, db:  2.1, fl:  25.0, jit: 0.2, shim: 0.2 },
+		rd: 100.0, br: 9.0, db:  2.1, fl:  25.0, jit: 0.2, shim: 0.2, lax: 0.0 },
 	// 6 pulled apart
 	Voice { f0: 100.0, range: 160.0, f1:  70.0, f2: 130.0, f3:  85.0, fhi: 100.0,
-		rd: 100.0, br: 6.0, db:  0.6, fl:  25.0, jit: 0.2, shim: 0.2 },
+		rd: 100.0, br: 6.0, db:  0.6, fl:  25.0, jit: 0.2, shim: 0.2, lax: 0.0 },
 	// 7 shaky
 	Voice { f0:  95.0, range: 110.0, f1: 100.0, f2: 100.0, f3: 100.0, fhi: 100.0,
-		rd: 110.0, br: 2.0, db:  1.1, fl: 250.0, jit: 1.5, shim: 1.0 },
+		rd: 110.0, br: 2.0, db:  1.1, fl: 250.0, jit: 1.5, shim: 1.0, lax: 0.0 },
 ];
 
 fn formant_scales(v: &Voice) -> [f32; 4] { [v.f1, v.f2, v.f3, v.fhi] }

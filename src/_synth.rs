@@ -9,7 +9,7 @@ use crate::_vtm::{vtm, Outside, Voice, DB_GAIN, DB_PER_HALF, G_MAX};
 use crate::_vtm::m_sr;
 use crate::_vtbl::{formant_tbl, ROW_LEN, TABLE_LEN};
 use crate::_phone::*;
-use crate::_locus::{self, Class, Edge, Path, Side, TRACKS};
+use crate::_locus::{self, Class, Edge, Path, Side, TRACKS, VOWEL_SHARE};
 
 // pre-calculated millisecond constants for slopes
 const two_ms:     i32 = (m_sr as f32 * 0.002) as i32;
@@ -203,6 +203,17 @@ const tau_vwl: f32 = 60.0;
 fn reduce_k(d_ms: f32) -> f32 { 1.0 - libm::expf(-d_ms / tau_vwl) }
 // a long vowel still moves this far toward ax, as a short one does: on its full target it sounds overdone
 const MIN_VOWEL_REDUCTION: f32 = 0.2;
+
+// a voice's lax at 100: a vowel's F2 this share of the way to ax, for a tongue that moves less, and its F1 this share
+// of the way down to a nearly shut mouth's
+const LAX_F2: f32 = 0.4;
+const LAX_F1: f32 = 0.7;
+const SHUT_F1: f32 = 300.0;
+// F1 and F2 of a sound that is this much a vowel (0..1), said with this lax
+fn relaxed(f1: f32, f2: f32, neutral_f2: f32, lax: f32, vowel: f32) -> (f32, f32) {
+	let k = lax / 100.0 * vowel;
+	(f1 - (f1 - SHUT_F1).max(0.0) * LAX_F1 * k, f2 + (neutral_f2 - f2) * LAX_F2 * k)
+}
 
 // a vowel with F2 under this is a back vowel
 const BACK_VOWEL_F2: f32 = 1500.0;
@@ -453,6 +464,7 @@ pub struct engine {
 	pst_r1: bool,
 	GL_V: f32,
 	RD_reg: f32,
+	vowel_reg: f32,			// how much of a vowel this is, 0 to 1
 	NZP_reg: f32,
 	F1_reg: f32,
 	F2_reg: f32,
@@ -602,6 +614,7 @@ impl engine {
 			// traversal registers
 			GL_V:    1.0,				// glottalization AV level
 			RD_reg:  0.0,
+			vowel_reg: 0.0,
 			NZP_reg: 0.0,
 			F1_reg:  0.0,
 			F2_reg:  0.0,
@@ -1071,13 +1084,27 @@ impl engine {
 		} else {
 			self.path.at(self.counter)
 		};
-		[self.F1_reg, self.F2_reg, self.F3_reg, self.B1_reg, self.B2_reg, self.B3_reg, self.RD_reg] = now;
+		[self.F1_reg, self.F2_reg, self.F3_reg, self.B1_reg, self.B2_reg, self.B3_reg, self.RD_reg,
+			self.vowel_reg] = now;
 	}
 	fn start_targets(&self) -> [f32; TRACKS] {
-		[self.F1_A_src, self.F2_A_src, self.F3_A_src, self.B1_A_src, self.B2_A_src, self.B3_A_src, self.RD_A_src]
+		[self.F1_A_src, self.F2_A_src, self.F3_A_src, self.B1_A_src, self.B2_A_src, self.B3_A_src, self.RD_A_src,
+			self.vowel_share()]
 	}
 	fn end_targets(&self) -> [f32; TRACKS] {
-		[self.F1_B_src, self.F2_B_src, self.F3_B_src, self.B1_B_src, self.B2_B_src, self.B3_B_src, self.RD_B_src]
+		[self.F1_B_src, self.F2_B_src, self.F3_B_src, self.B1_B_src, self.B2_B_src, self.B3_B_src, self.RD_B_src,
+			self.vowel_share()]
+	}
+	// how much of a vowel this phone is: h and silence take after what they lead to, a phrase-end release after
+	// what it ends
+	fn vowel_share(&self) -> f32 {
+		let share = |features: u32| if features & VOWEL != 0 { 1.0 } else { 0.0 };
+		match self.phn_c {
+			PAU if quiet(self.phn_r1) => self.edge[VOWEL_SHARE].value,
+			PAU | HH => share(self.pft_r1),
+			AXP | IXP => share(self.pft_l1),
+			_ => share(self.pft_c),
+		}
 	}
 	// the next phone's start targets as far as they are known before it loads: its table row, a vowel reduced as
 	// reduce() will. silence holds this phone's end
@@ -1087,7 +1114,8 @@ impl engine {
 		let t = |i: usize| self.tbl[row + i] as f32;
 		let mut f = [t(5), t(6), t(7)];
 		if reduces(self.phn_r1) { f = self.reduced(f, self.pdr_r1); }
-		[f[0], f[1], f[2], t(8), t(9), t(10), t(2) / 100.0]
+		let share = if self.pft_r1 & VOWEL != 0 { 1.0 } else { 0.0 };
+		[f[0], f[1], f[2], t(8), t(9), t(10), t(2) / 100.0, share]
 	}
 	// this phone's tracks over what it plays (its own part and the tail the next one carries), from the edge the
 	// last one left to its edge with the next. the vowel before k or g can't see past it, so meets its plain locus
@@ -1641,8 +1669,11 @@ impl engine {
 			(self.counter as f32 / ten_ms as f32).min(1.0)
 		} else { 0.0 };
 
+		let neutral_f2 = self.tbl[AX as usize * ROW_LEN + 6] as f32;
+		let (f1, f2) = relaxed(self.F1_reg, self.F2_reg, neutral_f2, self.voice().lax, self.vowel_reg);
+
 		self.vtm_eng.F0  = f0;
-		self.vtm_eng.F1  = self.F1_reg;
+		self.vtm_eng.F1  = f1;
 		self.vtm_eng.B1  = self.B1_reg + damp * ASP_B1_WIDEN;
 		self.vtm_eng.B2  = self.B2_reg + damp * ASP_B2_WIDEN + self.lip_hold * LABIAL_BURST_WIDEN;
 		self.vtm_eng.B3  = self.B3_reg + self.lip_hold * LABIAL_BURST_WIDEN;
@@ -1652,7 +1683,7 @@ impl engine {
 			self.vtm_eng.B3 *= self.vowel_bw_scale;
 			self.vtm_eng.B2 = self.vtm_eng.B2.max(self.vowel_min_b2);
 		}
-		self.vtm_eng.F2  = self.F2_reg + self.lip_hold * (self.F2_reg.min(LABIAL_BURST_F2) - self.F2_reg);
+		self.vtm_eng.F2  = f2 + self.lip_hold * (f2.min(LABIAL_BURST_F2) - f2);
 		self.vtm_eng.F3  = self.F3_reg + self.lip_hold * (self.F3_reg.min(LABIAL_BURST_F3) - self.F3_reg);
 		self.vtm_eng.RD  = self.RD_reg + BREATH_END_RD * breath + VOICE_BAR_RD * bar;
 		self.vtm_eng.BR  = BREATH_DB + BREATH_END_DB * breath;
@@ -1754,6 +1785,21 @@ mod tests {
 	fn targets_for(p: u8, d: i32) -> [f32; 3] {
 		let e = loaded(&[(1, 150, true), (p, d, true), (1, 150, true)], p);
 		[e.F1_A_src, e.F2_A_src, e.F3_A_src]
+	}
+
+	#[test]
+	fn a_lax_voice_closes_open_vowels_and_centers_the_tongue() {
+		let (f1, f2) = relaxed(750.0, 1160.0, 1450.0, 100.0, 1.0);
+		assert!((f1 - 435.0).abs() < 0.1 && (f2 - 1276.0).abs() < 0.1, "{} {}", f1, f2);
+		// a vowel with a shut mouth already doesn't open
+		let (f1, f2) = relaxed(280.0, 2300.0, 1450.0, 100.0, 1.0);
+		assert!(f1 == 280.0 && f2 < 2300.0, "{} {}", f1, f2);
+	}
+
+	#[test]
+	fn a_consonant_or_a_voice_that_is_not_lax_stays_put() {
+		assert_eq!(relaxed(500.0, 1900.0, 1450.0, 100.0, 0.0), (500.0, 1900.0));
+		assert_eq!(relaxed(750.0, 1160.0, 1450.0, 0.0, 1.0), (750.0, 1160.0));
 	}
 
 	#[test]

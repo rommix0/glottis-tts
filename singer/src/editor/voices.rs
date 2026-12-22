@@ -2,7 +2,7 @@
 
 THE VOICE LIST
 
-the engine's voices. picking one sets the ten controls to its numbers; it
+the engine's voices. picking one sets the eleven controls to its numbers; it
 stays marked for as long as they match. the switch between singing and
 rapping is under it.
 
