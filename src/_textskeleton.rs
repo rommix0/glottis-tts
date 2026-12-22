@@ -848,7 +848,7 @@ impl engine {
 			}
 		}
 
-		// a month and a day: march third, jan. fifth
+		// a month and a day or a year: march third, jan. fifth, dec. twenty twenty six
 		if is_space(at(0)) && at(1).is_ascii_alphabetic() {
 			let low = a.to_ascii_lowercase();
 			let mut found: Option<(usize, usize)> = None;
@@ -865,10 +865,18 @@ impl engine {
 				if is_space(at(k)) {
 					while is_space(at(k)) { k += 1; }
 					let (d, nd) = Self::digits(&a, k);
-					if (1..=2).contains(&nd) && (1..=31).contains(&d) && ends_day(at(k + nd), at(k + nd + 1)) {
+					if nd == 4 && a[n] == b'.' && ends_day(at(k + nd), at(k + nd + 1)) {
+						self.scratch_pad.write_text(&format!(" {}", MONTHS[m]));
+						consume(buf, 1 + n);
+						return true;
+					}
+					let suffixed = matches!((at(k + nd), at(k + nd + 1)),
+						(b's', b't') | (b'n', b'd') | (b'r', b'd') | (b't', b'h'));
+					let end = k + nd + if suffixed { 2 } else { 0 };
+					if (1..=2).contains(&nd) && (1..=31).contains(&d) && ends_day(at(end), at(end + 1)) {
 						let day = self.words(d, true, false);
 						self.scratch_pad.write_text(&format!(" {} {} ", MONTHS[m], day));
-						consume(buf, k + nd);
+						consume(buf, end);
 						self.digit_prev = true;
 						return true;
 					}

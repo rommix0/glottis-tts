@@ -1329,6 +1329,16 @@ mod tests {
 	}
 
 	#[test]
+	fn short_months_before_ordinals_and_years() {
+		says_all(&[("on Dec. 21st, 2026", "on december twenty first , twenty twenty six"),
+			("on Jan. 4th we", "on january fourth we"), ("on Aug. 3rd we", "on august third we"),
+			("on Nov. 2nd we", "on november second we"), ("on March 1st we", "on march first we"),
+			("in Dec. 2026", "in december twenty twenty six"), ("in Jan. 2026", "in january twenty twenty six"),
+			("I met Jan. She left.", "i met jan . she left"),
+			("It snowed in Dec. and", "in december and"), ("It rained in Aug. and", "in august and")]);
+	}
+
+	#[test]
 	fn a_run_of_marks_is_one_mark() {
 		// a question if any of them asks, else an exclamation; one mark, so one sentence
 		for (t, want) in [("You did that?!", "you did that ?"), ("You did that!?", "you did that ?"),
