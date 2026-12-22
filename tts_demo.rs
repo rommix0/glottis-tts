@@ -8,7 +8,9 @@ use std::pin::pin;
 #[cfg(not(windows))]
 use std::process::{Command, Stdio};
 use std::task::{Context, Poll, Waker};
-use glottis::{Singer, SpeechSink, Style, Speaker, SAMPLE_RATE, VOICES, normalize, parse_score, phone_token, to_i16};
+use glottis::{
+	Language, Singer, SpeechSink, Style, Speaker, SAMPLE_RATE, VOICES, normalize, parse_score, phone_token, to_i16,
+};
 use glottis::{TABLE_LEN, TOKEN_CW, TOKEN_PERIOD};
 
 // WAV format: mono at the synth's rate, 16-bit int or 32-bit float samples
@@ -28,6 +30,7 @@ options:
                       4 giant, 5 deep voice tiny head, 6 pulled apart, 7 shaky
     --whisper         whisper instead of voicing (also with --sing)
     --rate R          speaking rate, 0.5 to 4.0 (default 1.0)
+    --lang L          language of the text: en (default) or es, Spanish
     --16bit           with --wav, 16-bit samples instead of 32-bit float
     --text            print the normalized text instead of speaking
     --trace           print each word's and segment's plan
@@ -57,6 +60,7 @@ examples:
 struct Opts {
 	text:  String,
 	rate:  f32,
+	language: Language,
 	trace: bool,
 	text_only: bool,	// print the normalized text instead of speaking
 	seg_dump: Option<String>,	// file for the playing segment index of every sample
@@ -75,7 +79,8 @@ struct Opts {
 
 fn parse_args() -> Result<Opts, String> {
 	let mut opts = Opts {
-		text: String::new(), rate: 1.0, trace: false, text_only: false, seg_dump: None, pcm16: false, wav: None,
+		text: String::new(), rate: 1.0, language: Language::English, trace: false, text_only: false, seg_dump: None,
+		pcm16: false, wav: None,
 		voice: 0, whisper: false, phone: None, table: None, sing: None, rap: false, humanize: 1.0, expression: 1.0,
 		seed: 1
 	};
@@ -122,6 +127,12 @@ fn parse_args() -> Result<Opts, String> {
 				return Err(format!("voice must be between 0 and {}", VOICES.len() - 1));
 			}
 			opts.voice = n;
+		} else if arg == "--lang" {
+			opts.language = match args.next().as_deref() {
+				Some("en") => Language::English,
+				Some("es") => Language::Spanish,
+				_ => return Err("--lang needs en or es".to_string()),
+			};
 		} else if arg == "--rate" {
 			let r: f32 = args.next().and_then(|v| v.parse().ok()).unwrap_or(0.0);
 			if !(0.5..=4.0).contains(&r) { return Err("rate must be between 0.5 and 4.0".to_string()); }
@@ -200,6 +211,7 @@ fn render<W: Write + Seek>(opts: &Opts, writer: hound::WavWriter<W>) -> Result<(
 	let mut sp = Speaker::new();
 	sp.rate = opts.rate;
 	sp.trace = opts.trace;
+	sp.set_language(opts.language);
 	sp.set_voice(VOICES[opts.voice]);
 	sp.set_whisper(opts.whisper);
 	if let Some(path) = &opts.table { sp.set_table(read_table(path)?); }

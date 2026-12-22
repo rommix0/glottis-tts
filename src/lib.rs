@@ -2,11 +2,13 @@
 
 TEXT-TO-SPEECH SYNTHESIZER
 
-english text in, mono signed 16-bit samples out at SAMPLE_RATE.
+english or spanish text in, mono signed 16-bit samples out at SAMPLE_RATE.
 no_std: needs only an allocator.
 
 text -> normalizer -> dictionary, suffix matching or letter-to-sound
      -> utterance -> durations and pitch -> formant synthesizer -> samples
+
+spanish has its own normalizer and letter-to-sound, and no dictionary.
 
 inline commands in the text ([[rate 1.5]], see _markup.rs) change the
 speech where they stand.
@@ -16,7 +18,7 @@ and voice (through its synth) across sentences. the samples go to a
 WriteSample, or to a SpeechSink for the float samples and the trace.
 
 */
-//! A `no_std` formant text-to-speech synthesizer for English: text in, mono signed 16-bit samples out at
+//! A `no_std` formant text-to-speech synthesizer for English and Spanish: text in, mono signed 16-bit samples out at
 //! [`SAMPLE_RATE`]. It needs only an allocator.
 //!
 //! ```
@@ -52,8 +54,10 @@ mod _utils;
 mod _phone;
 mod _text;
 mod _text_rules;
+mod _text_es;
 mod _lts;
 mod _lts_tree;
+mod _lts_es;
 mod _morph;
 mod _known;
 mod _vtm;
@@ -158,6 +162,17 @@ async fn run_synth<O: SpeechSink>(
 	Ok(())
 }
 
+// the token of a punctuation mark
+fn mark_token(c: u8) -> Option<u8> {
+	match c {
+		b'!' => Some(TOKEN_BANG),
+		b',' => Some(TOKEN_COMMA),
+		b'.' => Some(TOKEN_PERIOD),
+		b'?' => Some(TOKEN_QMARK),
+		_ => None,
+	}
+}
+
 // the phrase-end release after a phone: the voice dying away
 fn release_phone(last_phone: u8) -> u8 {
 	match last_phone {
@@ -245,6 +260,17 @@ pub fn normalize(text: &str) -> String {
 	String::from_utf8_lossy(&out).into_owned()
 }
 
+/// The language a [`Speaker`] reads text in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Language {
+	/// American English.
+	#[default]
+	English,
+	/// Latin American Spanish.
+	Spanish,
+}
+
 /// Speaks text with a chosen voice and rate, as 16-bit samples or through a [`SpeechSink`].
 ///
 /// A `Speaker` can say several texts in a row. They run on as one stream: only the first starts with the short
@@ -256,6 +282,7 @@ pub struct Speaker {
 	pub rate:  f32,
 	/// Send each word's and segment's plan to [`SpeechSink::trace`].
 	pub trace: bool,
+	language:  Language,
 	synth:     _synth::engine,
 	contour:   _f0::Contour,
 	next_seg:  usize,		// stream index for the next segment
@@ -275,10 +302,27 @@ struct Draft {
 
 impl Draft {
 	fn new() -> Draft { Draft { tokens: Vec::new(), texts: Vec::new(), marks: Vec::new() } }
+	fn is_sentence(&self) -> bool {
+		matches!(self.tokens.last(), Some(&(TOKEN_PERIOD | TOKEN_QMARK | TOKEN_BANG)))
+	}
 	fn clear(&mut self) {
 		self.tokens.clear();
 		self.texts.clear();
 		self.marks.clear();
+	}
+}
+
+// normalized text as it is taken in, a character at a time
+struct Reading {
+	draft:       Draft,				// the current sentence
+	word:        cbuf,
+	command:     Option<Vec<u8>>,	// an inline command's text, while it comes in
+	dict_reader: dictreader,
+}
+
+impl Reading {
+	fn new() -> Reading {
+		Reading { draft: Draft::new(), word: cbuf::new(), command: None, dict_reader: dictreader::new() }
 	}
 }
 
@@ -296,6 +340,7 @@ impl Speaker {
 	/// A speaker with the default voice (`VOICES[0]`) at the normal rate.
 	pub fn new() -> Speaker {
 		Speaker {
+			language: Language::English,
 			synth:    _synth::engine::new(),
 			rate:     1.0,
 			trace:    false,
@@ -311,6 +356,9 @@ impl Speaker {
 
 	/// Speak with this voice: one of [`VOICES`], or a copy of one with its fields changed.
 	pub fn set_voice(&mut self, v: Voice) { self.synth.set_voice(v); }
+
+	/// Read text in this language, from the next [`speak`](Self::speak) or [`synthesize`](Self::synthesize) on.
+	pub fn set_language(&mut self, language: Language) { self.language = language; }
 
 	/// Whisper: breath takes the place of the voicing, with the same words, timing and vowels.
 	pub fn set_whisper(&mut self, on: bool) { self.synth.whisper = on; }
@@ -565,51 +613,85 @@ impl Speaker {
 	/// Say `text` into `out`, sentence by sentence. Inline commands such as `[[rate 1.5]]` or `[[voice 2]]` change
 	/// the speech where they stand; the guide lists them. Call [`finish`](Self::finish) after the last text.
 	pub async fn speak<O: SpeechSink>(&mut self, text: &str, out: &mut O) -> Result<(), O::Error> {
-		let mut buf  = cbuf::new();					// text stream buffer
-		let mut wbuf = cbuf::new();					// word buffer
-		let mut dict_reader = dictreader::new();
-
-		// read in text stream into input ring buffer
-		buf.write(0x20);
-		buf.write_text(text);
-		buf.write(0x20);
-		buf.write(0x00);
-
-		let mut text_engine  = _text::engine::new();
-
-		let mut draft = Draft::new();						// the current sentence
-		let mut command: Option<Vec<u8>> = None;			// an inline command's text, while it comes in
-
-		while buf.is_not_empty() {
-			if text_engine.lex(&mut buf) { break; }
-			while text_engine.is_not_empty() {
-				let cc = text_engine.read();		// normalized text character
-				if cc == _text::COMMAND_START {
-					command = Some(Vec::new());
-				} else if cc == _text::COMMAND_END {
-					if let Some(text) = command.take() { self.place_command(&text, &mut draft, out); }
-				} else if let Some(text) = command.as_mut() {
-					text.push(cc);
-				} else if wbuf.is_not_empty() && cc == 0x20 {
-					Self::word_tokens(&mut wbuf, &mut dict_reader, &mut draft.tokens, &mut draft.texts);
-
-					// synthesize when the sentence is complete
-					if matches!(draft.tokens.last(), Some(&(TOKEN_PERIOD | TOKEN_QMARK | TOKEN_BANG))) {
-						self.marked_sentence(&draft.tokens, &draft.texts, &draft.marks, out).await?;
-						draft.clear();
-					}
-				} else {
-					wbuf.write(cc);
-				}
-			}
+		let mut reading = Reading::new();
+		match self.language {
+			Language::English => self.read_english(text, &mut reading, out).await?,
+			Language::Spanish => {
+				for c in _text_es::normalize(text).bytes() { self.read_in(c, &mut reading, out).await?; }
+			},
 		}
 
 		// synthesize whatever is left at the end of input
+		let draft = &reading.draft;
 		if draft.tokens.is_empty() {
 			self.loose_marks(&draft.marks, out).await
 		} else {
 			self.marked_sentence(&draft.tokens, &draft.texts, &draft.marks, out).await
 		}
+	}
+
+	async fn read_english<O: SpeechSink>(
+		&mut self, text: &str, reading: &mut Reading, out: &mut O
+	) -> Result<(), O::Error> {
+		let mut buf = cbuf::new();					// text stream buffer
+		buf.write(0x20);
+		buf.write_text(text);
+		buf.write(0x20);
+		buf.write(0x00);
+
+		let mut text_engine = _text::engine::new();
+		while buf.is_not_empty() {
+			if text_engine.lex(&mut buf) { break; }
+			while text_engine.is_not_empty() {
+				self.read_in(text_engine.read(), reading, out).await?;
+			}
+		}
+		Ok(())
+	}
+
+	// take in a character of normalized text, and say the sentence once it is complete
+	async fn read_in<O: SpeechSink>(&mut self, c: u8, reading: &mut Reading, out: &mut O) -> Result<(), O::Error> {
+		if c == _text::COMMAND_START {
+			reading.command = Some(Vec::new());
+		} else if c == _text::COMMAND_END {
+			if let Some(text) = reading.command.take() { self.place_command(&text, &mut reading.draft, out); }
+		} else if let Some(text) = reading.command.as_mut() {
+			text.push(c);
+		} else if reading.word.is_not_empty() && c == 0x20 {
+			let draft = &mut reading.draft;
+			match self.language {
+				Language::English => {
+					Self::word_tokens(&mut reading.word, &mut reading.dict_reader, &mut draft.tokens, &mut draft.texts);
+				},
+				Language::Spanish => Self::spanish_word(&mut reading.word, draft),
+			}
+			if draft.is_sentence() {
+				self.marked_sentence(&draft.tokens, &draft.texts, &draft.marks, out).await?;
+				draft.clear();
+			}
+		} else {
+			reading.word.write(c);
+		}
+		Ok(())
+	}
+
+	// take the word or pause mark out of wbuf and add it to the sentence
+	fn spanish_word(wbuf: &mut cbuf, draft: &mut Draft) {
+		let mut word = Vec::new();
+		while wbuf.is_not_empty() {
+			word.push(wbuf.read());
+			wbuf.advance();
+		}
+		let word = String::from_utf8_lossy(&word);
+		if let Some(mark) = mark_token(word.as_bytes()[0]) {
+			draft.tokens.push(mark);
+			return;
+		}
+		let phones = _lts_es::word(&word);
+		if phones.is_empty() { return; }
+		draft.tokens.push(if _lts_es::is_function_word(&word) { TOKEN_FW } else { TOKEN_CW });
+		draft.tokens.extend(phones);
+		draft.texts.push(word.into_owned());
 	}
 
 	// read an inline command and place it in the sentence being gathered; a bad one is left out
@@ -717,13 +799,7 @@ impl Speaker {
 				tokens.extend(classes);
 				run.clear();
 			}
-			match b {
-				b'!' => tokens.push(TOKEN_BANG),
-				b',' => tokens.push(TOKEN_COMMA),
-				b'.' => tokens.push(TOKEN_PERIOD),
-				b'?' => tokens.push(TOKEN_QMARK),
-				_ => {}
-			}
+			tokens.extend(mark_token(b));
 		}
 	}
 
@@ -1549,6 +1625,30 @@ mod tests {
 		assert!(t.lines.iter().any(|l| l.starts_with("WORD two") && l.contains("phrase=0")));
 		assert!(t.lines.iter().any(|l| l.starts_with("WORD three") && l.contains("phrase=1")));
 		assert_eq!(traced_segs(&t).iter().filter(|s| s.0 == PAU && s.2 == 700.0).count(), 1);
+	}
+
+	fn speak_spanish(text: &str) -> Traced {
+		let mut t = Traced { x: Vec::new(), segs: Vec::new(), lines: Vec::new() };
+		let mut sp = Speaker::new();
+		sp.trace = true;
+		sp.set_language(Language::Spanish);
+		block_on(async { sp.speak(text, &mut t).await?; sp.finish(&mut t).await }).unwrap();
+		t
+	}
+
+	#[test]
+	fn spanish_text_is_said_with_spanish_phones() {
+		let t = speak_spanish("Hola, [[rate 1.5]] niño.");
+		let phones: Vec<u8> = traced_segs(&t).iter().map(|s| s.0).filter(|&p| p != PAU && p != AXP).collect();
+		assert_eq!(phones, [O, L, A, N, I, N, Y, O]);
+		assert!(t.lines.iter().any(|l| l.starts_with("WORD niño ")));
+	}
+
+	#[test]
+	fn spanish_text_without_words_says_nothing() {
+		for text in ["", " ", "¿?", "...", "[[rate 2]]", "\u{1F600}", "[[", "привет."] {
+			assert!(!speak_spanish(text).lines.iter().any(|l| l.starts_with("WORD")), "{:?}", text);
+		}
 	}
 
 	#[test]
