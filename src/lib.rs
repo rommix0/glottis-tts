@@ -260,6 +260,16 @@ pub fn normalize(text: &str) -> String {
 	String::from_utf8_lossy(&out).into_owned()
 }
 
+/// [`normalize`] for text in the given language.
+pub fn normalize_in(language: Language, text: &str) -> String {
+	match language {
+		Language::English => normalize(text),
+		Language::Spanish => _text_es::normalize(text)
+			.replace(_text::COMMAND_START as char, "[[")
+			.replace(_text::COMMAND_END as char, "]]"),
+	}
+}
+
 /// The language a [`Speaker`] reads text in.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -1650,6 +1660,12 @@ mod tests {
 		for text in ["", " ", "¿?", "...", "[[rate 2]]", "\u{1F600}", "[[", "привет."] {
 			assert!(!speak_spanish(text).lines.iter().any(|l| l.starts_with("WORD")), "{:?}", text);
 		}
+	}
+
+	#[test]
+	fn normalize_in_shows_what_each_language_says() {
+		assert_eq!(normalize_in(Language::English, "It's 5."), normalize("It's 5."));
+		assert_eq!(normalize_in(Language::Spanish, "Son [[rate 1.5]] 5."), "Son [[rate 1.5]]cinco . ");
 	}
 
 	#[test]

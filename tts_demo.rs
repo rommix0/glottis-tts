@@ -9,7 +9,7 @@ use std::pin::pin;
 use std::process::{Command, Stdio};
 use std::task::{Context, Poll, Waker};
 use glottis::{
-	Language, Singer, SpeechSink, Style, Speaker, SAMPLE_RATE, VOICES, normalize, parse_score, phone_token, to_i16,
+	Language, Singer, SpeechSink, Style, Speaker, SAMPLE_RATE, VOICES, normalize_in, parse_score, phone_token, to_i16,
 };
 use glottis::{TABLE_LEN, TOKEN_CW, TOKEN_PERIOD};
 
@@ -275,7 +275,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 	};
 
 	if opts.text_only {
-		println!("{}", normalize(&opts.text));
+		println!("{}", normalize_in(opts.language, &opts.text));
 		return Ok(());
 	}
 

@@ -37,11 +37,13 @@ const RESPELLED: [(&str, &str); 6] = [
 	("méxic", "méjic"), ("mexic", "mejic"), ("mexiq", "mejiq"), ("oaxa", "oaja"), ("texas", "tejas"), ("texan", "tejan"),
 ];
 
-// the names of the letters, for a word that is all consonants ("km")
-const LETTER_NAMES: [(char, &str); 22] = [
-	('b', "be"), ('c', "ce"), ('d', "de"), ('f', "efe"), ('g', "ge"), ('h', "hache"), ('j', "jota"), ('k', "ka"),
+// the names of the letters; an accent where the name would else be read as an unstressed word ("de", "o")
+const LETTER_NAMES: [(char, &str); 33] = [
+	('b', "be"), ('c', "ce"), ('d', "dé"), ('f', "efe"), ('g', "ge"), ('h', "hache"), ('j', "jota"), ('k', "ka"),
 	('l', "ele"), ('m', "eme"), ('n', "ene"), ('ñ', "eñe"), ('p', "pe"), ('q', "cu"), ('r', "erre"), ('s', "ese"),
-	('t', "te"), ('v', "uve"), ('w', "dobleú"), ('x', "equis"), ('y', "ye"), ('z', "zeta"),
+	('t', "té"), ('v', "uve"), ('w', "dobleú"), ('x', "equis"), ('y', "ye"), ('z', "zeta"),
+	('a', "á"), ('e', "é"), ('i', "í"), ('o', "ó"), ('u', "ú"),
+	('á', "á"), ('é', "é"), ('í', "í"), ('ó', "ó"), ('ú', "ú"), ('ü', "ú"),
 ];
 
 pub fn is_function_word(word: &str) -> bool { FUNCTION_WORDS.contains(&word.to_lowercase().as_str()) }
@@ -198,11 +200,16 @@ fn adverb_stem(letters: &[char]) -> Option<&[char]> {
 	(stem.len() >= 4).then_some(stem)
 }
 
+// a small letter's name
+pub fn letter_name(letter: char) -> Option<&'static str> {
+	LETTER_NAMES.iter().find(|n| n.0 == letter).map(|n| n.1)
+}
+
 // each letter by its name
 fn spell_out(letters: &[char]) -> Vec<u8> {
 	letters.iter()
-		.filter_map(|c| LETTER_NAMES.iter().find(|n| n.0 == *c))
-		.flat_map(|n| word(n.1))
+		.filter_map(|&c| letter_name(c))
+		.flat_map(word)
 		.collect()
 }
 

@@ -347,7 +347,9 @@ impl Utterance {
 		let prev = self.words[j - 1].text.to_lowercase();
 		if SPANISH_NUMBER_WORDS.contains(&prev.as_str()) { return None; }
 		if SPANISH_BREAK_BEFORE.contains(&text.as_str()) { return Some(3.0); }
-		if SPANISH_PREPOSITIONS.contains(&text.as_str()) { return Some(2.0); }
+		// "veinte por ciento" is one number
+		let is_percent = self.words.get(j + 1).is_some_and(|w| w.text == "ciento");
+		if SPANISH_PREPOSITIONS.contains(&text.as_str()) && !is_percent { return Some(2.0); }
 		None
 	}
 	// "and" or "or" at word j joins two words after a modifier, likely two adjectives:
@@ -878,8 +880,12 @@ mod tests {
 		let u = spanish("mañana vamos a comer pescado en la playa y volvemos tarde a casa .");
 		assert_eq!(u.phrases.len(), 2);
 		assert_eq!(u.words[u.phrases[1].words.start].text, "y");
-		let u = spanish("mañana compramos cuarenta y cinco manzanas maduras .");
-		assert_eq!(u.phrases.len(), 1);
+		for text in [
+			"mañana compramos cuarenta y cinco manzanas maduras .",
+			"mañana compramos el veinte por ciento restante .",
+		] {
+			assert_eq!(spanish(text).phrases.len(), 1, "{}", text);
+		}
 	}
 
 	// the utterance with every segment ms long and its trills split
