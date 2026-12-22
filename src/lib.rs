@@ -1194,6 +1194,24 @@ mod tests {
 	}
 
 	#[test]
+	fn dr_is_a_doctor_or_a_drive() {
+		says_all(&[("dr. jones", "doctor jones"), ("saw DR. JONES", "saw doctor jones"), ("Dr Jones", "doctor jones"),
+			("the dr. is in", "the doctor is in"), ("(dr. smith)", "doctor smith"),
+			("Dr. and Mrs. Smith", "doctor and missus smith"), ("12 Oak Dr.", "twelve oak drive ."),
+			("Oak Dr. is closed", "oak drive is closed"), ("5 main dr", "five main drive")]);
+	}
+
+	#[test]
+	fn a_house_number_makes_dr_a_drive() {
+		says_all(&[("12 Oak Dr. Then we left", "twelve oak drive . then we"), ("12 oak dr. then", "twelve oak drive then"),
+			("1200 North Oak Dr. Bring", "north oak drive . bring"), ("12 Oak Dr. Apt 4", "oak drive Apt four"),
+			("At 5 pm Dr. Smith", "p m doctor smith"), ("At 5 Dr. Smith", "five doctor smith"),
+			("5 patients saw Dr. Jones", "saw doctor jones"), ("the 5th Dr. Jones", "fifth doctor jones"),
+			("5 days dr. jones", "days doctor jones"),
+			("5 PATIENTS SAW DR. JONES", "saw doctor jones")]);
+	}
+
+	#[test]
 	fn lowercase_abbreviations_are_spelled() {
 		says_all(&[("glottis-tts speaks", "glottis t t s speaks"), ("Npm, sdk.", "n p m , s d k ."),
 			("the tts's voice", "the t t s's voice"), ("two gpus", "two g p u's"), ("an mp3 file", "an m p three file"),

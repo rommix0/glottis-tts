@@ -248,6 +248,20 @@ impl engine {
 		buf.setcurs(start);
 		found
 	}
+	fn after_house_number(buf: &mut cbuf, titled: bool) -> bool {
+		// is a street's name with its house number before the cursor ("12 Oak ")? the name is one word that is no
+		// plural ("5 days dr. jones"), or up to three capitalized ones before a titled "Dr." ("12 North Oak Dr.")
+		let text = String::from_utf8_lossy(&Self::behind(buf, 64)).into_owned();
+		let most = if titled { 3 } else { 1 };
+		for (count, w) in text.split_whitespace().rev().take(most + 1).enumerate() {
+			if w.bytes().all(|c| c.is_ascii_digit()) { return count > 0; }
+			let fits = if titled { w.as_bytes()[0].is_ascii_uppercase() } else { !w.to_ascii_lowercase().ends_with('s') };
+			let named = fits && w.bytes().all(|c| c.is_ascii_alphabetic())
+				&& !w.eq_ignore_ascii_case("am") && !w.eq_ignore_ascii_case("pm");
+			if !named { return false; }
+		}
+		false
+	}
 	fn is_word(w: &str) -> bool {
 		// the dictionary has it, or it is a word the letter-to-sound tree says right
 		if crate::_morph::known(w) { return true; }
@@ -419,6 +433,12 @@ impl engine {
 			"two", "three", "medical", "practical"];
 		// and before these ("make use of it", "drug use is")
 		const AFTER_USE: &[&str] = &["of", "is", "are", "was", "were", "include"];
+		// "Dr." after these is a doctor even with no name behind it ("thanks dr.")
+		const BEFORE_DOCTOR: &[&str] = &["to", "of", "with", "by", "from", "for", "and", "or", "is", "see", "call", "ask",
+			"dear", "hi", "hello", "thanks", "yes", "no"];
+		// "Dr." before these ends a street's name ("Oak Dr. is closed")
+		const AFTER_STREET: &[&str] = &["is", "was", "has", "in", "at", "on", "to", "near", "from", "for", "apt", "suite",
+			"unit"];
 		// "live" after these is on the air or on stage ("played live", "a live wire")
 		const BEFORE_LIVE: &[&str] = &["a", "the", "is", "are", "was", "were", "be", "been", "am", "aired", "broadcast",
 			"broadcasted", "stream", "streamed", "streaming", "went", "goes", "played", "playing", "performed",
@@ -916,6 +936,28 @@ impl engine {
 			return true;
 		}
 
+		// "Dr.": drive after a street's name, unless a name follows and no house number tells; doctor otherwise
+		if !prev.is_ascii_alphabetic() && a.len() >= 2 && a[..2].eq_ignore_ascii_case(b"dr") {
+			let period = at(2) == b'.';
+			let n = if period { 3 } else { 2 };
+			if !at(n).is_ascii_alphanumeric() && at(n) != b'\'' {
+				let before = Self::prev_word(buf).to_ascii_lowercase();
+				let b = before.as_str();
+				let (next, _) = word_after(n);
+				let titled = at(0) == b'D' && at(1) == b'r';
+				let street = !b.is_empty() && !DETERMINERS.contains(&b) && !BEFORE_DOCTOR.contains(&b)
+					&& (next.is_empty() || AFTER_STREET.contains(&next.as_str())
+						|| Self::after_house_number(buf, titled));
+				self.digit_prev = false;
+				self.is_plural = false;
+				self.say(if street { "drive" } else { "doctor" });
+				consume(buf, n);
+				let same_address = matches!(next.as_str(), "apt" | "suite" | "unit");
+				if period { self.end_after_period(buf, street && !same_address); }
+				return true;
+			}
+		}
+
 		// "www." spelled letter by letter
 		if !prev.is_ascii_alphabetic() && a.len() >= 4 && a[..4].eq_ignore_ascii_case(b"www.") {
 			self.scratch_pad.write_text(" w w w dot ");
@@ -1217,8 +1259,8 @@ impl engine {
 		self.scratch_pad.write_text(rest);
 		// a unit or abbreviation ends what a number before it started
 		self.digit_prev = false;
-		// a title stays with the name after it ("Dr. Smith"); other abbreviations end a sentence before a capital
-		const TITLES: [&str; 20] = ["mister", "missus", "miz", "misters", "doctor", "professor", "sergeant", "corporal",
+		// a title stays with the name after it ("Mr. Smith"); other abbreviations end a sentence before a capital
+		const TITLES: [&str; 19] = ["mister", "missus", "miz", "misters", "professor", "sergeant", "corporal",
 			"lieutenant", "major", "general", "colonel", "captain", "commander", "governor", "mount", "fort",
 			"attorney general", "for example ,", "in other words ,"];
 		if pat.last() == Some(&b'.') && !text.trim_end().ends_with('.') {
