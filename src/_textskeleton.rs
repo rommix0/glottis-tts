@@ -275,6 +275,8 @@ impl engine {
 			("fr", "father"), ("gen", "general"), ("gov", "governor"), ("hon", "honorable"), ("ofc", "officer"),
 			("pres", "president"), ("rep", "representative"), ("rev", "reverend"), ("sec", "secretary"),
 			("sen", "senator")];
+		// ... and these only with their period ("Gen Con", "Rep Range")
+		const NEED_PERIOD: &[&str] = &["col", "det", "gen", "gov", "hon", "rep", "rev", "sec"];
 		// capitalized words that start a sentence or name a generation, not a person
 		const NO_NAME: &[&str] = &["a", "an", "the", "this", "that", "it", "he", "she", "they", "we", "i", "you", "but",
 			"and", "in", "then", "when", "if", "alpha"];
@@ -302,9 +304,18 @@ impl engine {
 		let from = n + gap;
 		let next = if gap > 0 || joined { &a[from..from + letters(from)] } else { &[] };
 		let next_low = String::from_utf8_lossy(next).to_ascii_lowercase();
-		let initial = next.len() == 1 && matches!(at(from + 1), b'.' | b'\'');
-		let name_next = next.first().is_some_and(u8::is_ascii_uppercase) && (next.len() > 1 || initial)
-			&& !NO_NAME.contains(&next_low.as_str());
+		// "J. Smith" or "O'Brien", not the letter of "Gen Z." or "Gen X's"
+		let initial = next.len() == 1 && match at(from + 1) {
+			b'.' => {
+				let surname = from + 2 + a.iter().skip(from + 2).take_while(|c| is_space(**c)).count();
+				at(surname).is_ascii_uppercase()
+					&& !NO_NAME.iter().any(|w| a[surname..surname + letters(surname)].eq_ignore_ascii_case(w.as_bytes()))
+			}
+			b'\'' => at(from + 2).is_ascii_uppercase(),
+			_ => false,
+		};
+		let name_next = next.first().is_some_and(u8::is_ascii_uppercase)
+			&& (initial || (next.len() > 1 && !NO_NAME.contains(&next_low.as_str())));
 		// "SEN. SMITH", but not "the SEC. Chairman"
 		let titled = word.as_bytes()[0].is_ascii_uppercase() && (!shouted || (period && all_caps(next)));
 		let after_number = Self::behind(buf, 8).trim_ascii_end().last().is_some_and(u8::is_ascii_digit);
@@ -320,7 +331,8 @@ impl engine {
 			_ if period || !shouted || name_next => find(ALWAYS),
 			_ => None,
 		};
-		let full = full.or_else(|| if titled && name_next && !after_number { find(BEFORE_NAME) } else { None });
+		let clear = period || !NEED_PERIOD.contains(&low.as_str());
+		let full = full.or_else(|| if titled && name_next && clear && !after_number { find(BEFORE_NAME) } else { None });
 		let Some(full) = full else { return false };
 		self.digit_prev = false;
 		self.is_plural = false;
@@ -362,7 +374,8 @@ impl engine {
 	}
 	fn is_abbreviation(w: &str) -> bool {
 		// letters with no vowel among them that make no word ("tts"). letters drawn out for effect are a sound ("hmmm")
-		w.len() >= 2 && !w.bytes().any(|c| b"aeiouy".contains(&c))
+		const SOUNDS: &[&str] = &["bzz", "hrm", "ngh", "psh", "tch", "tss", "vrr"];
+		w.len() >= 2 && !SOUNDS.contains(&w) && !w.bytes().any(|c| b"aeiouy".contains(&c))
 			&& crate::drawn_out(w.as_bytes()).len() == w.len()
 			&& !Self::is_word(w) && crate::morph_word(w, &mut dictreader::new()).is_none()
 	}
@@ -522,6 +535,10 @@ impl engine {
 			"deal", "fact", "idea", "law", "merger", "motion", "notion", "plan", "plans", "policy", "proposal",
 			"question", "request", "rule", "rules", "ruling", "suggestion", "tax", "terms", "treatment", "use", "war",
 			"way"];
+		// "object" after these is a thing ("add objects to the plan"), with or without their -s, -ed or -ing
+		const HANDLE: &[&str] = &["add", "append", "appli", "apply", "assign", "attach", "bind", "bound", "cast",
+			"compar", "compare", "connect", "convert", "copi", "copy", "link", "map", "mapp", "mov", "move",
+			"pass", "push", "send", "sent", "turn"];
 		// "sow" before these is planting ("sow seeds", "sow doubt")
 		const SOWN: &[&str] = &["seed", "seeds", "crops", "wheat", "corn", "discord", "doubt", "doubts", "division",
 			"chaos", "confusion"];
@@ -1037,23 +1054,39 @@ impl engine {
 			}
 		}
 
+		// the start of a word said again is a stutter ("st-stop", "wh-what")
+		let stutter = |n: usize| at(n) == b'-'
+			&& a.get(n + 1..2 * n + 1).is_some_and(|again| again.eq_ignore_ascii_case(&a[..n]));
+		// a title joined to its name ("Dr.Smith") or an ending ("the Dr.'s")
+		let glued = at(2) == b'.' && ((at(0).is_ascii_uppercase() && at(1).is_ascii_lowercase()
+			&& at(3).is_ascii_uppercase() && at(4).is_ascii_lowercase()) || at(3) == b'\'');
+		// "ST" and "DR" with no period are letters ("Atari ST", "DR Congo"), unless a word beside is in capitals too
+		let shouted = |w: &[u8]| w.len() > 1 && w.iter().all(u8::is_ascii_uppercase);
+		let bare = a.len() >= 2 && shouted(&a[..2]) && at(2) != b'.';
+		let shouted_before = shouted(Self::prev_word(buf).as_bytes());
+
 		// "St.": saint before a saint's name, or after a titled "St." before any capitalized word unless a house
 		// number tells it is a street; street otherwise
 		if !prev.is_ascii_alphanumeric() && a.len() >= 2 && a[..2].eq_ignore_ascii_case(b"st") {
 			let period = at(2) == b'.';
 			let n = if period { 3 } else { 2 };
-			if !at(n).is_ascii_alphanumeric() && at(n) != b'\'' {
+			if glued || (!at(n).is_ascii_alphanumeric() && at(n) != b'\'' && !stutter(n)) {
 				let (next, end) = word_after(n);
 				let named = SAINTS.contains(&next.as_str()) || next.strip_suffix('s').is_some_and(|w| SAINTS.contains(&w));
 				let titled = period && at(0) == b'S' && at(1) == b't';
 				let capital = !next.is_empty() && at(end - next.len()).is_ascii_uppercase();
-				let saint = named || (titled && capital && !Self::after_house_number(buf, true));
-				self.digit_prev = false;
-				self.is_plural = false;
-				self.say(if saint { "saint" } else { "street" });
-				consume(buf, n);
-				if period && !saint { self.end_after_period(buf, !SAME_ADDRESS.contains(&next.as_str())); }
-				return true;
+				let saint = named || (glued && at(n) != b'\'')
+					|| (titled && capital && !Self::after_house_number(buf, true));
+				let street = !bare || (shouted_before && (next.is_empty() || AFTER_STREET.contains(&next.as_str())
+					|| shouted(&a[end - next.len()..end])));
+				if saint || street {
+					self.digit_prev = false;
+					self.is_plural = false;
+					self.say(if saint { "saint" } else { "street" });
+					consume(buf, n);
+					if period && !saint { self.end_after_period(buf, !SAME_ADDRESS.contains(&next.as_str())); }
+					return true;
+				}
 			}
 		}
 
@@ -1068,21 +1101,32 @@ impl engine {
 		if !prev.is_ascii_alphabetic() && a.len() >= 2 && a[..2].eq_ignore_ascii_case(b"dr") {
 			let period = at(2) == b'.';
 			let n = if period { 3 } else { 2 };
-			if !at(n).is_ascii_alphanumeric() && at(n) != b'\'' {
+			if glued || (!at(n).is_ascii_alphanumeric() && at(n) != b'\'' && !stutter(n)) {
 				let before = Self::prev_word(buf).to_ascii_lowercase();
 				let b = before.as_str();
-				let (next, _) = word_after(n);
+				let (next, end) = word_after(n);
 				let titled = at(0) == b'D' && at(1) == b'r';
-				let street = !b.is_empty() && !DETERMINERS.contains(&b) && !BEFORE_DOCTOR.contains(&b)
+				let street = !glued && !b.is_empty() && !DETERMINERS.contains(&b) && !BEFORE_DOCTOR.contains(&b)
 					&& (next.is_empty() || AFTER_STREET.contains(&next.as_str())
 						|| Self::after_house_number(buf, titled));
-				self.digit_prev = false;
-				self.is_plural = false;
-				self.say(if street { "drive" } else { "doctor" });
-				consume(buf, n);
-				if period { self.end_after_period(buf, street && !SAME_ADDRESS.contains(&next.as_str())); }
-				return true;
+				if !bare || (street && shouted_before) || shouted(&a[end - next.len()..end]) {
+					self.digit_prev = false;
+					self.is_plural = false;
+					self.say(if street { "drive" } else { "doctor" });
+					consume(buf, n);
+					if period { self.end_after_period(buf, street && !SAME_ADDRESS.contains(&next.as_str())); }
+					return true;
+				}
 			}
+		}
+
+		if bare && matches!(&a[..2], b"ST" | b"DR") && !prev.is_ascii_alphanumeric() && !at(2).is_ascii_alphanumeric()
+			&& at(2) != b'\'' {
+			self.digit_prev = false;
+			self.is_plural = false;
+			for c in &a[..2] { self.say_letter(*c); }
+			consume(buf, 2);
+			return true;
 		}
 
 		// "No. 5" is number five and "Nos. 5 and 6" numbers, but not a spoken no ("she said no. 5 people left")
@@ -1126,7 +1170,10 @@ impl engine {
 			let ahead = String::from_utf8_lossy(&a[n..]).to_ascii_lowercase();
 			let clause = ahead.split(['.', ',', ';', ':', '!', '?']).next().unwrap_or("");
 			let crying = clause.split_whitespace().any(|w| CRYING.contains(&w));
-			let opposed = clause.split_whitespace().skip(1).take(4).any(|w| OPPOSED.contains(&w));
+			let opposed = next2 != "use"
+				&& clause.split_whitespace().skip(1).take(4).any(|w| OPPOSED.contains(&w));
+			let handled = HANDLE.contains(&b)
+				|| ["s", "es", "d", "ed", "ing"].iter().any(|e| b.strip_suffix(e).is_some_and(|v| HANDLE.contains(&v)));
 			let rip = RIP_NEXT.contains(&next.as_str()) && !crying;
 			let pair = STRESS_PAIRS.iter().find(|p| p.0 == w);
 			// the cues only look one word either side, so they miss a verb or noun further off
@@ -1141,7 +1188,7 @@ impl engine {
 					&& !matches!(b, "in" | "on" | "at" | "by" | "for" | "with" | "from" | "into" | "without"
 						| "under"));
 				// "people object to it", "she strongly objects to the plan", not "two objects to the left"
-				let verb = verb || (!noun && next == "to" && (w == "object" || (w == "objects"
+				let verb = verb || (!noun && !handled && next == "to" && (w == "object" || (w == "objects"
 					&& (opposed || b.ends_with("ly") || matches!(next2.as_str(), "it" | "them" | "being")))));
 				Some(if verb { cap_verb } else if noun { !cap_verb } else { cap_verb == default_verb })
 			} else {
@@ -1257,7 +1304,10 @@ impl engine {
 			let w = core::str::from_utf8(&a[..n]).unwrap_or("").to_ascii_lowercase();
 			let plural = w.strip_suffix('s').is_some_and(|one| SPELLED.contains(&one));
 			let lowercase = n >= 2 && a[1..n].iter().all(u8::is_ascii_lowercase);
-			if lowercase && (plural || SPELLED.contains(&w.as_str()) || Self::is_abbreviation(&w)) {
+			// a fixed rule may say it in full ("kg")
+			let ruled = Self::table_best(buf).is_some_and(|(len, _)| len >= n);
+			if lowercase && !ruled && !stutter(n)
+				&& (plural || SPELLED.contains(&w.as_str()) || Self::is_abbreviation(&w)) {
 				self.digit_prev = false;
 				self.is_plural = false;
 				let letters = if plural { n - 1 } else { n };

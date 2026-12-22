@@ -1267,6 +1267,50 @@ mod tests {
 	}
 
 	#[test]
+	fn a_unit_with_no_number_is_said_in_full() {
+		says_all(&[("weight in kg", "weight in kilogram"), ("the km marker", "the kilometer marker"),
+			("2.4 ghz wifi", "four gigahertz wifi"), ("in cm\u{b2}", "in squared centimeter")]);
+	}
+
+	#[test]
+	fn a_stutter_is_not_an_abbreviation() {
+		says_all(&[("wh-what is it", "wh what is it"), ("ch-ch-changes", "ch ch changes"), ("st-stop it", "st stop it"),
+			("dr-drive on", "dr drive on"), ("tch, psh", "tch , psh")]);
+	}
+
+	#[test]
+	fn st_and_dr_in_bare_capitals_are_spelled() {
+		says_all(&[("the Atari ST is", "Atari s t is"), ("DR Congo won", "d r congo won"), ("a (DR) plan", "d r , plan"),
+			("AWS DR plan", "d r plan"), ("123 MAIN ST", "main street"), ("12 OAK DR", "oak drive"),
+			("ASK DR SMITH", "ask doctor smith"), ("ST LOUIS", "saint louis")]);
+	}
+
+	#[test]
+	fn a_title_joined_to_its_name_is_said_in_full() {
+		says_all(&[("said Dr.Smith", "said doctor smith"), ("in St.Louis now", "in saint louis now"),
+			("the Dr.'s orders", "the doctor 's orders")]);
+	}
+
+	#[test]
+	fn a_letter_after_a_title_is_an_initial_only_before_a_name() {
+		says_all(&[("I'm Gen Z.", "gen z ."), ("Gen X's music", "gen x's music"), ("Rev. A. Smith", "reverend A . smith"),
+			("Sec. B. Then", "sec . b . then")]);
+	}
+
+	#[test]
+	fn words_like_titles_need_a_period() {
+		says_all(&[("Rep Range", "rep range"), ("Gen Con", "gen con"), ("Rev Counter", "rev counter"),
+			("US Gov Shutdown", "gov shutdown")]);
+	}
+
+	#[test]
+	fn what_is_added_to_something_is_a_thing() {
+		says_all(&[("add objects to the plan", "add OBJECTS to"), ("he sends objects to it", "sends OBJECTS to"),
+			("convert object to string", "convert OBJECT to"), ("objects to use are", "OBJECTS to USE"),
+			("nobody objects to it", "nobody objects to"), ("people object to it", "people object to")]);
+	}
+
+	#[test]
 	fn times_web_addresses_and_versions() {
 		says_all(&[("at 10:05 today", "ten oh five today"), ("at 3:07 pm", "three oh seven p m"),
 			("Wow :0 there", "wow shocked face there"),
