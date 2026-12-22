@@ -1194,6 +1194,18 @@ mod tests {
 	}
 
 	#[test]
+	fn lowercase_abbreviations_are_spelled() {
+		says_all(&[("glottis-tts speaks", "glottis t t s speaks"), ("Npm, sdk.", "n p m , s d k ."),
+			("the tts's voice", "the t t s's voice"), ("two gpus", "two g p u's"), ("an mp3 file", "an m p three file"),
+			("my pdfs", "my pdfs")]);
+	}
+
+	#[test]
+	fn sounds_without_a_vowel_are_not_spelled() {
+		says_all(&[("hmmm", "hmmm"), ("brrr", "brrr"), ("psst, shh", "psst , shh"), ("they'll", "they'll")]);
+	}
+
+	#[test]
 	fn times_web_addresses_and_versions() {
 		says_all(&[("at 10:05 today", "ten oh five today"), ("at 3:07 pm", "three oh seven p m"),
 			("Wow :0 there", "wow shocked face there"),

@@ -255,6 +255,12 @@ impl engine {
 		for b in w.bytes() { r.readIn(b); }
 		r.search()
 	}
+	fn is_abbreviation(w: &str) -> bool {
+		// letters with no vowel among them that make no word ("tts"). letters drawn out for effect are a sound ("hmmm")
+		w.len() >= 2 && !w.bytes().any(|c| b"aeiouy".contains(&c))
+			&& crate::drawn_out(w.as_bytes()).len() == w.len()
+			&& !Self::is_word(w) && crate::morph_word(w, &mut dictreader::new()).is_none()
+	}
 	fn words(&mut self, n: u64, ordinal: bool, zero_oh: bool) -> String {
 		// spell out n as the number reader would
 		let saved = core::mem::replace(&mut self.scratch_pad, cbuf::new());
@@ -417,6 +423,9 @@ impl engine {
 		const BEFORE_LIVE: &[&str] = &["a", "the", "is", "are", "was", "were", "be", "been", "am", "aired", "broadcast",
 			"broadcasted", "stream", "streamed", "streaming", "went", "goes", "played", "playing", "performed",
 			"performing", "sang", "recorded"];
+		// abbreviations with a vowel, which look like words
+		const SPELLED: [&str; 13] = ["ai", "aka", "gpu", "hdmi", "ide", "ios", "iot", "isp", "lfo", "nvda", "oem", "udp",
+			"ux"];
 		let a = Self::ahead(buf, 48);
 		if a.is_empty() { return false; }
 		let at = |i: usize| a.get(i).copied().unwrap_or(0);
@@ -1037,6 +1046,23 @@ impl engine {
 					consume(buf, 1);
 					return true;
 				}
+			}
+		}
+
+		// an abbreviation in lowercase ("tts", "gpus") is spelled like one in capitals
+		if at(0).is_ascii_alphabetic() && !prev.is_ascii_alphabetic() && prev != b'\'' {
+			let n = a.iter().take_while(|c| c.is_ascii_alphabetic()).count();
+			let w = core::str::from_utf8(&a[..n]).unwrap_or("").to_ascii_lowercase();
+			let plural = w.strip_suffix('s').is_some_and(|one| SPELLED.contains(&one));
+			let lowercase = n >= 2 && a[1..n].iter().all(u8::is_ascii_lowercase);
+			if lowercase && (plural || SPELLED.contains(&w.as_str()) || Self::is_abbreviation(&w)) {
+				self.digit_prev = false;
+				self.is_plural = false;
+				let letters = if plural { n - 1 } else { n };
+				for c in &a[..letters] { self.say_letter(c.to_ascii_uppercase()); }
+				if plural { self.scratch_pad.write_text("'s"); }
+				consume(buf, n);
+				return true;
 			}
 		}
 
