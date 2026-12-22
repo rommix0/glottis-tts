@@ -1212,6 +1212,17 @@ mod tests {
 	}
 
 	#[test]
+	fn st_is_a_saint_or_a_street() {
+		says_all(&[("visit st. john", "visit saint john"), ("ST. LOUIS", "saint louis"),
+			("St Patrick's Day", "saint patrick's day"),
+			("St. Bede wrote", "saint bede wrote"),
+			("near st. johns", "near saint johns"), ("main st. bridge", "main street bridge"),
+			("Main St. and Elm", "main street and elm"), ("12 Elm St. Then we", "twelve elm street . then we"),
+			("12 Elm St. Apt 4", "elm street Apt four"), ("Route 66 East St. Louis", "east saint louis"),
+			("the 1st. John", "first"), ("oak st", "oak street")]);
+	}
+
+	#[test]
 	fn lowercase_abbreviations_are_spelled() {
 		says_all(&[("glottis-tts speaks", "glottis t t s speaks"), ("Npm, sdk.", "n p m , s d k ."),
 			("the tts's voice", "the t t s's voice"), ("two gpus", "two g p u's"), ("an mp3 file", "an m p three file"),

@@ -440,6 +440,15 @@ impl engine {
 		// "Dr." before these ends a street's name ("Oak Dr. is closed")
 		const AFTER_STREET: &[&str] = &["is", "was", "has", "in", "at", "on", "to", "near", "from", "for", "apt", "suite",
 			"unit"];
+		// an address goes on with these after its street
+		const SAME_ADDRESS: &[&str] = &["apt", "suite", "unit"];
+		// names after "St." that make it a saint even in lowercase ("st. john"); the plural covers "st. johns"
+		const SAINTS: &[&str] = &["agnes", "alban", "andrew", "anne", "anthony", "augustine", "barbara", "bernard",
+			"catharine", "catherine", "charles", "christopher", "clair", "cloud", "croix", "david", "elmo", "francis",
+			"gabriel", "george", "helena", "helens", "ives", "james", "jerome", "john", "joseph", "jude", "kitts",
+			"lawrence", "louis", "lucia", "luke", "mark", "martin", "mary", "matthew", "michael", "moritz", "nicholas",
+			"nick", "patrick", "paul", "peter", "petersburg", "stephen", "teresa", "thomas", "tropez", "valentine",
+			"vincent"];
 		// "live" after these is on the air or on stage ("played live", "a live wire")
 		const BEFORE_LIVE: &[&str] = &["a", "the", "is", "are", "was", "were", "be", "been", "am", "aired", "broadcast",
 			"broadcasted", "stream", "streamed", "streaming", "went", "goes", "played", "playing", "performed",
@@ -926,15 +935,24 @@ impl engine {
 			}
 		}
 
-		// "St.": saint before a name, street otherwise
-		if is_space(at(0)) && a[1..].starts_with(b"St.") {
-			let mut k = 4;
-			while is_space(at(k)) { k += 1; }
-			let saint = k > 4 && at(k).is_ascii_uppercase();
-			self.scratch_pad.write_text(if saint { " saint " } else { " street " });
-			consume(buf, 4);
-			if !saint { self.end_after_period(buf, true); }
-			return true;
+		// "St.": saint before a saint's name, or after a titled "St." before any capitalized word unless a house
+		// number tells it is a street; street otherwise
+		if !prev.is_ascii_alphanumeric() && a.len() >= 2 && a[..2].eq_ignore_ascii_case(b"st") {
+			let period = at(2) == b'.';
+			let n = if period { 3 } else { 2 };
+			if !at(n).is_ascii_alphanumeric() && at(n) != b'\'' {
+				let (next, end) = word_after(n);
+				let named = SAINTS.contains(&next.as_str()) || next.strip_suffix('s').is_some_and(|w| SAINTS.contains(&w));
+				let titled = period && at(0) == b'S' && at(1) == b't';
+				let capital = !next.is_empty() && at(end - next.len()).is_ascii_uppercase();
+				let saint = named || (titled && capital && !Self::after_house_number(buf, true));
+				self.digit_prev = false;
+				self.is_plural = false;
+				self.say(if saint { "saint" } else { "street" });
+				consume(buf, n);
+				if period && !saint { self.end_after_period(buf, !SAME_ADDRESS.contains(&next.as_str())); }
+				return true;
+			}
 		}
 
 		// "Dr.": drive after a street's name, unless a name follows and no house number tells; doctor otherwise
@@ -953,8 +971,7 @@ impl engine {
 				self.is_plural = false;
 				self.say(if street { "drive" } else { "doctor" });
 				consume(buf, n);
-				let same_address = matches!(next.as_str(), "apt" | "suite" | "unit");
-				if period { self.end_after_period(buf, street && !same_address); }
+				if period { self.end_after_period(buf, street && !SAME_ADDRESS.contains(&next.as_str())); }
 				return true;
 			}
 		}
