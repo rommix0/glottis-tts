@@ -1,6 +1,6 @@
 # HOW TO USE GLOTTIS (src/lib.rs)
 
-glottis turns English text into speech: mono, signed 16-bit samples at
+glottis turns English or Spanish text into speech: mono, signed 16-bit samples at
 SAMPLE_RATE (22050 Hz). It is a no_std library that needs only an allocator,
 so the same code runs on a desktop, or on a microcontroller with an FPU.
 
@@ -124,6 +124,32 @@ words, timing and vowels.
     MIDI key (60 is middle C) it is sung on:
     [[ph hh<60,67> ae1<350,67> p<50,67> iy0<300,67>]]. A command that can't be
     read is left out (trace reports it); \[[ writes a [[ that starts none.
+
+### Spanish
+A Speaker reads English until told otherwise. set_language takes effect from the
+next speak or synthesize call, so one Speaker can switch between texts, but not
+inside one:
+
+    use glottis::{Language, Speaker};
+
+    let mut sp = Speaker::new();
+    sp.set_language(Language::Spanish);
+    let Ok(()) = block_on(sp.synthesize("Hola, ¿cómo está usted?", &mut out));
+
+  - The accent is Latin American: z and soft c are said like s. Words are read
+    by their spelling, so write the accents ("esta" and "está" differ).
+  - Numbers, dates (day/month/year), times, money, common units and
+    abbreviations such as "Sra." are read as words. A dot or comma before
+    exactly three digits marks thousands, any other the decimals: 1.500 and
+    1,500 are both "mil quinientos". "$" is read as pesos, "US$" as dollars.
+  - normalize_in(Language::Spanish, text) shows what it makes of a text.
+  - Every voice, the rate, whispering and the inline commands work as in
+    English. [[spell ONU]] uses the Spanish letter names, and section 6 lists
+    the Spanish phones for [[ph]].
+  - Not read well yet: Roman numerals ("siglo XXI"), initials ("J. García"),
+    acronyms that need spelling ("DNI"), phone numbers and ranges ("10-20").
+    Write them out, or use [[spell]].
+  - Singer's lyrics are English only.
 
 ## 5. FLOAT SAMPLES AND TIMING (LIP SYNC)
 Speaker::speak with your own SpeechSink gives more than 16-bit samples: each
@@ -291,6 +317,10 @@ tts_demo speaks the text on the default output device (on Linux through aplay):
 
     cargo run --release --example tts_demo -- "this is an example sentence."
 
+In Spanish:
+
+    cargo run --release --example tts_demo -- --lang es "Hola, ¿cómo está usted?"
+
 At 44100 Hz:
 
     cargo run --release --features rate-44100 --example tts_demo -- "this is an example sentence."
@@ -300,6 +330,7 @@ Options:
     --voice N         voice 0 to 7
     --whisper         whisper instead of voicing (also with --sing)
     --rate R          speaking rate, 0.5 to 4.0 (default 1.0)
+    --lang L          language of the text: en (default) or es, Spanish
     --16bit           with --wav, 16-bit samples instead of 32-bit float
     --text            print the normalized text instead of speaking
     --trace           print each word's and segment's plan

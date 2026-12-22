@@ -4,11 +4,11 @@
 
 [Try the TTS out in the browser](https://rommix0.github.io/glottis/)
 
-A formant text-to-speech synthesizer for English, written in Rust.
+A formant text-to-speech synthesizer for English and Spanish, written in Rust.
 
 The release section includes the Windows, Linux, NVDA, Android, and VST3/CLAP builds.
 
-It turns plain English text into mono, signed 16-bit speech at 22050 Hz, or at 44100 Hz with the `rate-44100` feature for music hosts (the same voice, at twice the DSP work). The library is `#![no_std]` and needs only an allocator, so the same code runs on a desktop or on a microcontroller with an FPU.
+It turns plain English or Spanish text into mono, signed 16-bit speech at 22050 Hz, or at 44100 Hz with the `rate-44100` feature for music hosts (the same voice, at twice the DSP work). The library is `#![no_std]` and needs only an allocator, so the same code runs on a desktop or on a microcontroller with an FPU.
 
 ```
 text -> normalizer -> dictionary / suffix matching / letter-to-sound
@@ -28,6 +28,7 @@ text -> normalizer -> dictionary / suffix matching / letter-to-sound
 - Text normalizer for numbers, money, times, abbreviations and symbols
 - Pronunciation from a dictionary, stem + suffix matching, and a letter-to-sound tree trained on the included lexicon files
 - Pitch contours for statements, yes/no and wh-questions, exclamations and commas
+- English and Latin American Spanish, chosen at run time
 - 8 voices and an adjustable speaking rate
 - Singing and rapping: notes with MIDI keys, on any voice
 - Async, streaming output: samples go to your writer as they are made, so it can feed a sound card in any runtime
@@ -35,16 +36,19 @@ text -> normalizer -> dictionary / suffix matching / letter-to-sound
 - Inline commands in the text for pauses, rate, voice, formants, spelling, and phones with their own lengths and sung notes
 - Direct phone input that skips the text front end
 
-English only, and no SSML.
+There is no SSML.
+
+Spanish is for the library and its command line so far. The singing plugin, the NVDA add-on, the Android engine and the browser demo speak English only.
 
 ## How it works
 
 - **Text.** A normalizer generated with `re2c` spells out numbers, money, times and abbreviations. Each word comes from a dictionary, from stem + suffix matching, or from a letter-to-sound decision tree trained on the included lexicon.
+- **Spanish.** It has its own normalizer, and spelling rules in place of a dictionary, with rules for stress, soft b, d and g, and the trilled r. Its syllables keep nearly even lengths, and it shares the voices, the pitch contours and the synthesizer with English.
 - **Prosody.** Each phone has an inherent and a minimum duration, stretched by rules for stress, position in the phrase and neighbouring sounds. Pitch is built from accent peaks, troughs and phrase-end targets, with small offsets after consonants.
 - **Voice source.** A glottal pulse model shaped by one tension parameter, with jitter, shimmer, slow flutter, and breath noise that follows the glottal airflow.
-- **Vocal tract.** A cascade of formant resonators for voiced sounds and a parallel branch for frication, in fixed-point arithmetic. Formants move between targets from a 50-phone table along transitions fitted to recordings of real speech; F4 and F5 follow F3 as they do in recorded vowels.
+- **Vocal tract.** A cascade of formant resonators for voiced sounds and a parallel branch for frication, in fixed-point arithmetic. Formants move between targets from a table with a row per phone along transitions fitted to recordings of real speech; F4 and F5 follow F3 as they do in recorded vowels.
 - **Voices.** Each voice scales the male voice's formants, pitch range and source, so all 8 share one set of rules.
-- **Tests.** About 240 unit tests, passing at both sample rates.
+- **Tests.** About 350 unit tests, passing at both sample rates.
 
 ## Performance
 
@@ -108,7 +112,16 @@ sp.set_voice(VOICES[2]);        // female
 let Ok(()) = block_on(sp.synthesize("Hello again.", &mut out));
 ```
 
-See [GUIDE.md](GUIDE.md) for the full guide: voices, rate, inline commands, float samples and timing, phone input, singing, and running without `std`. The API is documented on [docs.rs](https://docs.rs/glottis).
+For Spanish text, set the language:
+
+```rust
+use glottis::Language;
+
+sp.set_language(Language::Spanish);
+let Ok(()) = block_on(sp.synthesize("Hola, ¿cómo está usted?", &mut out));
+```
+
+See [GUIDE.md](GUIDE.md) for the full guide: voices, rate, Spanish, inline commands, float samples and timing, phone input, singing, and running without `std`. The API is documented on [docs.rs](https://docs.rs/glottis).
 
 ## Try it
 
@@ -116,9 +129,10 @@ From a clone of the repository, try it from the command line. It speaks on the d
 
 ```bash
 cargo run --release --example tts_demo -- "this is an example sentence."
+cargo run --release --example tts_demo -- --lang es "Hola, ¿cómo está usted?"
 ```
 
-Options include `--wav FILE`, `--voice N`, `--whisper`, `--rate R`, `--16bit`, `--text`, `--trace`, `--phone N` and `--sing SCORE`; `--help` lists them all.
+Options include `--wav FILE`, `--voice N`, `--whisper`, `--rate R`, `--lang L`, `--16bit`, `--text`, `--trace`, `--phone N` and `--sing SCORE`; `--help` lists them all.
 
 There is also a [browser demo](https://rommix0.github.io/glottis/) for speaking, singing and rapping. It is built from the repository's `web/` crate as WebAssembly; `web/src/lib.rs` says how.
 
