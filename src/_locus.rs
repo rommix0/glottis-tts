@@ -78,12 +78,18 @@ const BLEND: [[(f32, f32, f32); 4]; 4] = [
 	[(0.5, 10.0,  0.0), (0.5, 10.0, 20.0), (0.3, 20.0, 15.0), (0.5, 10.0, 10.0)],	// obstruent
 ];
 
-// the F1-F3 loci of a phone; front_next picks k and g's front row. a flap takes d's
+// the F1-F3 loci of a phone; front_next picks k and g's front row. a flap takes d's, a soft b or g and a stop
+// without aspiration the plain stop's
 pub fn loci(phone: u8, front_next: bool) -> Option<&'static [Locus; 3]> {
 	match phone {
 		K if front_next => Some(&K_FRONT),
 		G if front_next => Some(&G_FRONT),
 		DX => loci(D, false),
+		PP => loci(P, false),
+		TT => loci(T, false),
+		KK => loci(K, front_next),
+		BH => loci(B, false),
+		GH => loci(G, front_next),
 		_ => LOCI.iter().find(|row| row.0 == phone).map(|row| &row.1),
 	}
 }

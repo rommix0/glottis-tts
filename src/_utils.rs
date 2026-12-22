@@ -168,6 +168,27 @@ pub fn PHNIDToPhoneme(token: u8) -> (u8, u8, u8, u8) {
 		TOKEN_QMARK  => (QMARK, SIL, 0, 0),		// question mark
 		TOKEN_BANG   => (BANG, SIL, 0, 0),		// exclamation point
 		TOKEN_FW     => (FW, SIL, 0, 0),		// function word boundary
+		96           => (A, SIL, 2, 0),		// "a
+		97           => (E, SIL, 2, 0),		// "e
+		98           => (I, SIL, 2, 0),		// "i
+		99           => (O, SIL, 2, 0),		// "o
+		100          => (U, SIL, 2, 0),		// "u
+		101          => (A, SIL, 1, 0),		// 'a
+		102          => (E, SIL, 1, 0),		// 'e
+		103          => (I, SIL, 1, 0),		// 'i
+		104          => (O, SIL, 1, 0),		// 'o
+		105          => (U, SIL, 1, 0),		// 'u
+		106          => (A, SIL, 0, 0),		// a
+		107          => (E, SIL, 0, 0),		// e
+		108          => (I, SIL, 0, 0),		// i
+		109          => (O, SIL, 0, 0),		// o
+		110          => (U, SIL, 0, 0),		// u
+		111          => (PP, SIL, 0, 0),		// pp
+		112          => (TT, SIL, 0, 0),		// tt
+		113          => (KK, SIL, 0, 0),		// kk
+		114          => (BH, SIL, 0, 0),		// bh
+		115          => (GH, SIL, 0, 0),		// gh
+		116          => (DX, SIL, 0, 0),		// dx
 		_            => (SIL, SIL, 0, 0),		// otherwise
 	}
 }

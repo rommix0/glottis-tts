@@ -161,13 +161,13 @@ async fn run_synth<O: SpeechSink>(
 // the phrase-end release after a phone: the voice dying away
 fn release_phone(last_phone: u8) -> u8 {
 	match last_phone {
-		D | T => IXP,
+		D | T | TT => IXP,
 		_     => AXP,
 	}
 }
 
-/// The token for one phone, for [`Speaker::sentence`]: `p` is a phone number from 1 (aa) to 44 (zh), listed in
-/// the guide. A vowel gets primary stress; [`stressed_token`] picks another. `None` for a phone with no token.
+/// The token for one phone, for [`Speaker::sentence`]: `p` is a phone number, listed in the guide. A vowel gets
+/// primary stress; [`stressed_token`] picks another. `None` for a phone with no token.
 pub fn phone_token(p: u8) -> Option<u8> {
 	if p == SIL { return None; }
 	stressed_token(p, 1)
@@ -877,7 +877,7 @@ mod tests {
 
 	#[test]
 	fn every_spoken_phone_has_a_token_of_its_own() {
-		for p in 1..=44 {
+		for p in (1..=47).chain(57..=64) {
 			let (a, b, s, _) = _utils::PHNIDToPhoneme(phone_token(p).unwrap());
 			assert_eq!((a, b), (p, 0));
 			assert!(!_utt::is_vowel(p) || s == 1 || matches!(p, 6 | 7 | 20), "phone {} stress {}", p, s);

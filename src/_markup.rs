@@ -45,13 +45,15 @@ const MAX_PHONE_MS: f32 = 10_000.0;
 const MIN_KEY:      f32 = 24.0;		// C1
 const MAX_KEY:      f32 = 108.0;	// C8
 
-const PHONES: [(&str, u8); 42] = [
+const PHONES: [(&str, u8); 53] = [
 	("aa", AA), ("ae", AE), ("ah", AH), ("ao", AO), ("aw", AW), ("ax", AX), ("axr", AXR), ("ay", AY),
 	("b", B), ("ch", CH), ("d", D), ("dh", DH), ("eh", EH), ("er", ER), ("ey", EY), ("f", F),
 	("g", G), ("hh", HH), ("ih", IH), ("ix", IX), ("iy", IY), ("jh", JH), ("k", K), ("l", L),
 	("m", M), ("n", N), ("ng", NG), ("ow", OW), ("oy", OY), ("p", P), ("r", R), ("s", S),
 	("sh", SH), ("t", T), ("th", TH), ("uh", UH), ("uw", UW), ("v", V), ("w", W), ("y", Y),
 	("z", Z), ("zh", ZH),
+	("a", A), ("e", E), ("i", I), ("o", O), ("u", U), ("pp", PP), ("tt", TT), ("kk", KK),
+	("bh", BH), ("gh", GH), ("dx", DX),
 ];
 
 // read one command's text; a [[ph]] gives a command for each word and pause in it

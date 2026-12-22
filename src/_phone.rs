@@ -52,6 +52,8 @@ pub const W:   u8 = 41;
 pub const Y:   u8 = 42;
 pub const Z:   u8 = 43;
 pub const ZH:  u8 = 44;
+pub const BH:  u8 = 45;			// soft b, between vowels in Spanish
+pub const GH:  u8 = 46;			// soft g, the same
 pub const DX:  u8 = 47;			// alveolar flap
 pub const AXP: u8 = 48;			// phrase-final release
 pub const IXP: u8 = 49;			// phrase-final release after an alveolar
@@ -64,6 +66,16 @@ pub const QMARK:  u8 = 53;
 pub const BANG:   u8 = 54;
 pub const FW:     u8 = 55;		// function word
 pub const PAU:    u8 = 56;		// silent pause
+
+// Spanish phones: vowels that hold one quality however short they are, and stops without aspiration
+pub const A:  u8 = 57;
+pub const E:  u8 = 58;
+pub const I:  u8 = 59;
+pub const O:  u8 = 60;
+pub const U:  u8 = 61;
+pub const PP: u8 = 62;
+pub const TT: u8 = 63;
+pub const KK: u8 = 64;
 
 // the same boundaries as tokens from the dictionary and letter-to-sound
 /// Starts a content word, for [`Speaker::sentence`](crate::Speaker::sentence).

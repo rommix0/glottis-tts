@@ -200,7 +200,14 @@ Phone numbers for phone_token:
     10 ch    21 iy    32 r     43 z
     11 d     22 jh    33 rx    44 zh
 
-The synthesizer makes a few more phones itself: 47 dx (flap), 48 axp and
+And for Spanish, where the vowels keep their quality however short they are
+and pp, tt and kk have no puff of air after them:
+
+    45 bh (soft b)    57 a    60 o     63 tt
+    46 gh (soft g)    58 e    61 u     64 kk
+    47 dx (tapped r)  59 i    62 pp
+
+The synthesizer makes a few more phones itself: 48 axp and
 49 ixp (phrase-final releases) and 56 pau (pause). They have no token, so
 phone_token returns None for them, as it does for 0.
 

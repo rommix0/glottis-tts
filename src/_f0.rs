@@ -510,9 +510,9 @@ impl<'a> Layout<'a> {
 			self.add_microprosody(i);
 			self.add_t_dip(i);
 			self.add_glottal_onset(i);
-			// ih iy uh uw: intrinsically a little higher
+			// ih iy uh uw i u: intrinsically a little higher
 			let s = &utt.segs[i];
-			if matches!(s.phone, IH | IY | UH | UW) {
+			if matches!(s.phone, IH | IY | UH | UW | I | U) {
 				self.draw(i..i + 1, self.t0[i], Shape::Hump { st: HIGH_VOWEL_ST, ms: s.dur_ms });
 			}
 		}

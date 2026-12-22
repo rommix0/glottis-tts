@@ -15,14 +15,17 @@ use alloc::{string::String, vec, vec::Vec};
 // phone classes
 pub fn is_vowel(p: u8) -> bool {
 	matches!(p, AA | AE | AH | AO | AW | AX | AXR | AY | EH | ER | EY | IH | IX | IY | OW | OY | UH | UW | AXP | IXP)
+		|| is_plain_vowel(p)
 }
-pub fn is_stop(p: u8)  -> bool { matches!(p, B | D | G | K | P | T | DX) }
+// the Spanish vowels: one quality, however short they are
+pub fn is_plain_vowel(p: u8) -> bool { matches!(p, A | E | I | O | U) }
+pub fn is_stop(p: u8)  -> bool { matches!(p, B | D | G | K | P | T | DX | PP | TT | KK) }
 fn is_fricative(p: u8) -> bool { matches!(p, CH | DH | F | HH | JH | S | SH | TH | V | Z | ZH) }
 pub fn is_voiced(p: u8) -> bool {
-	is_vowel(p) || matches!(p, B | D | DH | G | JH | L | LX | M | N | NG | R | RX | V | W | Y | Z | ZH | DX)
+	is_vowel(p) || matches!(p, B | BH | D | DH | G | GH | JH | L | LX | M | N | NG | R | RX | V | W | Y | Z | ZH | DX)
 }
 pub fn is_obstruent(p: u8) -> bool { is_stop(p) || is_fricative(p) }
-pub fn is_sonorant(p: u8)  -> bool { is_vowel(p) || matches!(p, L | LX | M | N | NG | R | RX | W | Y) }
+pub fn is_sonorant(p: u8)  -> bool { is_vowel(p) || matches!(p, BH | GH | L | LX | M | N | NG | R | RX | W | Y) }
 
 // the glide a vowel ends on: w after ow uw aw, y after iy ey ay oy
 fn offglide(p: u8) -> Option<u8> {
@@ -402,6 +405,19 @@ mod tests {
 		assert_eq!(u.segs.len(), 2);
 		let u = Utterance::build(&[CW, 66, COMMA, CW, 32, PERIOD], &["owe", "aa"]);
 		assert_eq!(u.segs.len(), 2);
+	}
+
+	#[test]
+	fn the_spanish_phones_have_the_classes_of_their_sounds() {
+		for v in [A, E, I, O, U] {
+			assert!(is_vowel(v) && is_voiced(v) && is_sonorant(v), "vowel {}", v);
+		}
+		for c in [PP, TT, KK] {
+			assert!(is_stop(c) && is_obstruent(c) && !is_voiced(c), "stop {}", c);
+		}
+		for c in [BH, GH] {
+			assert!(is_voiced(c) && is_sonorant(c) && !is_obstruent(c), "soft consonant {}", c);
+		}
 	}
 
 	#[test]

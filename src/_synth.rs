@@ -8,6 +8,7 @@
 use crate::_vtm::{vtm, Outside, Voice, DB_GAIN, DB_PER_HALF, G_MAX};
 use crate::_vtm::m_sr;
 use crate::_vtbl::{formant_tbl, ROW_LEN, TABLE_LEN};
+use crate::_utt::is_plain_vowel;
 use crate::_phone::*;
 use crate::_locus::{self, Class, Edge, Path, Side, TRACKS, VOWEL_SHARE};
 
@@ -219,7 +220,7 @@ fn relaxed(f1: f32, f2: f32, neutral_f2: f32, lax: f32, vowel: f32) -> (f32, f32
 const BACK_VOWEL_F2: f32 = 1500.0;
 
 // k and g before a front vowel: F2 this far up (Hz), the fitted front allophones' rise over the plain ones
-const VELAR_FRONT_F2: [(u8, f32); 2] = [(K, 760.0), (G, 807.0)];
+const VELAR_FRONT_F2: [(u8, f32); 4] = [(K, 760.0), (KK, 760.0), (G, 807.0), (GH, 807.0)];
 
 fn db_gain(db: f32) -> f32 {
 	// amplitude in dB (0 is off) to linear gain: G_MAX is full scale, every DB_PER_HALF dB under it halves it
@@ -271,14 +272,15 @@ const APPROXIMANT: u32 = LATERAL | RHOTIC | GLIDE;
 fn feats(x: u8) -> u32 {
 	match x {
 		AA | AE | AH | AO | AX | AXR | ER => VOWEL | VOICED,
-		EH | EY | IH | IX | IY            => VOWEL | VOICED | FRONT,
+		A | O | U                         => VOWEL | VOICED,				// u is not BACK: it never moves forward
+		EH | EY | IH | IX | IY | E | I    => VOWEL | VOICED | FRONT,
 		UH | UW                           => VOWEL | VOICED | BACK,
 		AW | AY | OW | OY                 => VOWEL | VOICED | DIPHTHONG,
-		P                                 => STOP | BILABIAL,
+		P | PP                            => STOP | BILABIAL,
 		B                                 => VOICED | STOP | BILABIAL,
-		T                                 => ALVEOLAR | STOP,
+		T | TT                            => ALVEOLAR | STOP,
 		D                                 => VOICED | ALVEOLAR | STOP,
-		K                                 => STOP | VELAR,
+		K | KK                            => STOP | VELAR,
 		G                                 => VOICED | STOP | VELAR,
 		DX                                => VOICED | ALVEOLAR,
 		M                                 => VOICED | NASAL | BILABIAL,
@@ -296,7 +298,8 @@ fn feats(x: u8) -> u32 {
 		LX                                => VOICED | LATERAL,				// dark l: the tongue is back
 		R | RX                            => VOICED | ALVEOLAR | RHOTIC,
 		Y                                 => VOICED | GLIDE,
-		W                                 => VOICED | BILABIAL | GLIDE,
+		W | BH                            => VOICED | BILABIAL | GLIDE,
+		GH                                => VOICED | VELAR | GLIDE,
 		_                                 => 0,
 	}
 }
@@ -313,7 +316,7 @@ fn postalveolar(p: u8) -> bool { matches!(p, SH | ZH | CH | JH) }
 // the central vowels: ah, ax, er and axr
 fn central(p: u8) -> bool { matches!(p, AH | AX | ER | AXR) }
 // the phones that round the lips: the rounded vowels and w
-fn rounded(p: u8) -> bool { matches!(p, UW | UH | OW | OY | AO | W) }
+fn rounded(p: u8) -> bool { matches!(p, UW | UH | OW | OY | AO | W | O | U) }
 // a vowel that brings k and g forward: the front vowels and ae
 fn fronts_velars(p: u8) -> bool { feats(p) & FRONT != 0 || p == AE }
 // the phone's class for the boundaries between formant paths: a phrase-end release dies into silence like one
@@ -330,16 +333,23 @@ fn class(p: u8) -> Class {
 	}
 }
 // formant table row for a phone (the pause uses the silent row)
-fn table_row(p: u8) -> u8 { if p == PAU { SIL } else { p } }
-// vowels reduce() moves toward ax as they get shorter (all but ax and ix)
-fn reduces(p: u8) -> bool { feats(p) & VOWEL != 0 && !matches!(p, AX | IX) }
+fn table_row(p: u8) -> u8 {
+	match p {
+		PAU => SIL,
+		// the boundary phones between the two groups have no rows
+		A.. => p - (A - CW),
+		_ => p,
+	}
+}
+// vowels reduce() moves toward ax as they get shorter (all but ax, ix and the Spanish ones)
+fn reduces(p: u8) -> bool { feats(p) & VOWEL != 0 && !matches!(p, AX | IX) && !is_plain_vowel(p) }
 
 // a word-internal t before an unstressed schwa ("button"): softened by SCHWA_T_ASP and SCHWA_T_ASP_DB
 fn schwa_t(phone: u8, word_start: bool, next: u8, next_stressed: bool) -> bool {
 	phone == T && !word_start && matches!(next, AX | IX) && !next_stressed
 }
 
-fn stop_place(x: u8) -> usize { match x { P | B => 0, T | D => 1, _ => 2 } }
+fn stop_place(x: u8) -> usize { match x { P | PP | B => 0, T | TT | D => 1, _ => 2 } }
 
 // plosive parts in samples: closure and burst (or an affricate's frication) play in its own segment,
 // aspiration plays at the start of the next phone
@@ -372,7 +382,8 @@ fn stop_timeline(
 	let voiced = pf & VOICED != 0;
 	let mut burst = samples(BURST_MS[voiced as usize][place]);
 	// a lip stop before th or dh keeps its release, without aspiration ("keep the")
-	let mut asp = if voiced || before_dental { 0 } else { samples(ASP_MS[place]) };
+	let unaspirated = matches!(phone, PP | TT | KK);
+	let mut asp = if voiced || unaspirated || before_dental { 0 } else { samples(ASP_MS[place]) };
 
 	// too short for the whole release: burst and aspiration shrink together
 	let room = (pdr - min_closure).max(0);
@@ -920,7 +931,7 @@ impl engine {
 			&& !quiet(self.phn_r1) && self.phn_r1 != HH {
 			let next_f2 = match _locus::loci(self.phn_r1, false) {
 				Some(x) => _locus::edge_value(&x[_locus::F2], self.F2_B_src),
-				None => self.tbl[self.phn_r1 as usize * ROW_LEN + 6] as f32,
+				None => self.tbl[table_row(self.phn_r1) as usize * ROW_LEN + 6] as f32,
 			};
 			if (self.F2_B_src - self.F2_A_src) * (next_f2 - self.F2_B_src) < 0.0 {
 				self.F2_B_src = self.F2_A_src;
@@ -946,7 +957,7 @@ impl engine {
 			|| feats(self.phn_r2) & VOWEL == 0 {
 			return;
 		}
-		let next_f2 = self.tbl[self.phn_r2 as usize * ROW_LEN + 6] as f32;
+		let next_f2 = self.tbl[table_row(self.phn_r2) as usize * ROW_LEN + 6] as f32;
 		self.F2_B_src += SCHWA_ANTICIPATION * (next_f2 - self.F2_B_src);
 	}
 	fn apply_consonant_rules(&mut self) {
@@ -969,7 +980,7 @@ impl engine {
 			}
 		}
 		// BEFORE A ROUNDED VOWEL OR W: the lips round through a sibilant, t or d, lowering its F3 (and A3)
-		if rounded(self.phn_r1) && (self.pft_c & SIBILANT != 0 || matches!(self.phn_c, T | D)) {
+		if rounded(self.phn_r1) && (self.pft_c & SIBILANT != 0 || matches!(self.phn_c, T | TT | D)) {
 			self.F3_A_src -= ROUNDED_F3;
 			self.F3_B_src -= ROUNDED_F3;
 		}
@@ -1041,7 +1052,7 @@ impl engine {
 		// unlike reduce(), l, r, w and y are reduced too: the release level before them was set by ear that way
 		let row = table_row(self.phn_r1) as usize * ROW_LEN;
 		let target = [self.tbl[row + 5] as f32, self.tbl[row + 6] as f32, self.tbl[row + 7] as f32];
-		if matches!(self.phn_r1, AX | IX | PAU) { return target; }
+		if matches!(self.phn_r1, AX | IX | PAU) || is_plain_vowel(self.phn_r1) { return target; }
 		self.reduced(target, self.pdr_r1)
 	}
 	fn breathe_next_vowel(&mut self) {
@@ -1435,7 +1446,7 @@ impl engine {
 		let unstressed = self.pft_r1 & VOWEL != 0 && !self.pst_r1;
 		let sibilant = (self.pft_l1 | self.pft_r1) & SIBILANT != 0;
 		// a voiced stop or a t before a liquid or glide keeps its release ("gloves", "bridge", "tree")
-		let follow = if (self.pft_c & VOICED != 0 || self.phn_c == T) && self.pft_r1 & VOWEL == 0 {
+		let follow = if (self.pft_c & VOICED != 0 || matches!(self.phn_c, T | TT)) && self.pft_r1 & VOWEL == 0 {
 			0.0
 		} else {
 			-RELEASE_FOLLOW * self.quiet_next_db()
@@ -1528,7 +1539,7 @@ impl engine {
 			self.dip_db = NASAL_DIP_DB;
 		}
 		if self.word_catch && self.pft_c & VOWEL != 0 && self.pwi_c && self.pft_l1 & VOWEL != 0 && !quiet(self.phn_l1)
-			&& (self.pst_c || !matches!(self.phn_l1, AXR | ER)) {
+			&& !is_plain_vowel(self.phn_c) && (self.pst_c || !matches!(self.phn_l1, AXR | ER)) {
 			self.dip_mid = 0;
 			self.dip_half = samples(GLOTTAL_DIP_MS / 2.0).min(-self.counter);
 			self.dip_db = if self.pst_c { GLOTTAL_DIP_DB } else { GLOTTAL_DIP_UNSTRESSED_DB };
@@ -1934,6 +1945,42 @@ mod tests {
 		let full = stop_timeline(23, ms(150.0), 1, 1, true, true, false);
 		assert!(short.burst < full.burst && short.asp < full.asp);
 		assert!((short.burst as f32 / short.asp as f32 - full.burst as f32 / full.asp as f32).abs() < 0.02);
+	}
+
+	#[test]
+	fn pp_tt_kk_have_no_aspiration() {
+		// long enough for the whole release
+		for (plain, english) in [(PP, P), (TT, T), (KK, K)] {
+			let t = |p: u8| stop_timeline(p, ms(150.0), A, A, true, true, false);
+			assert_eq!((t(plain).asp, t(plain).burst), (0, t(english).burst), "stop {}", plain);
+			assert!(t(english).asp > 0);
+		}
+	}
+
+	#[test]
+	fn a_spanish_vowel_keeps_its_quality_when_short() {
+		// between two h's, which leave a vowel's targets alone
+		let targets = |p: u8, d: i32| {
+			let e = loaded(&[(HH, 80, true), (p, d, true), (HH, 80, true)], p);
+			[e.F1_A_src, e.F2_A_src, e.F3_A_src]
+		};
+		for v in [A, E, I, O, U] {
+			assert_eq!(targets(v, 50), targets(v, 400), "vowel {}", v);
+			// and so does the edge the sound before it aims for
+			let edge = |d: i32| {
+				let phones = [(PAU, 50, false), (M, 80, false), (v, d, true), (HH, 80, true)];
+				loaded(&phones, M).next_start_targets()
+			};
+			assert_eq!(edge(50), edge(400), "into vowel {}", v);
+		}
+		assert_ne!(targets(EH, 50), targets(EH, 400));
+	}
+
+	#[test]
+	fn a_spanish_word_after_a_vowel_starts_without_a_catch() {
+		let dip = |v: u8| loaded(&[(PAU, 50, false), (A, 150, true), (v, 151, true), (SIL, 50, false)], v).dip_half;
+		assert_eq!(dip(E), 0);
+		assert!(dip(EH) > 0);
 	}
 
 	#[test]
