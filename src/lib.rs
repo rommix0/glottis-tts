@@ -1426,6 +1426,24 @@ mod tests {
 	}
 
 	#[test]
+	fn tears_sow_and_object_look_past_the_next_word() {
+		says_all(&[("Tears in her eyes.", "TEARS in her"), ("a tear on his cheek", "TEAR on his"),
+			("tears in the paper", "tears in the"), ("She tears up the page.", "she tears up"),
+			("Sow the seeds.", "SOW the seeds"), ("Sow carrots early.", "SOW carrots"), ("as you sow", "you SOW"),
+			("The sow ate.", "the sow ate"), ("a fat sow", "fat sow"),
+			("People object to it.", "people object to"), ("Object to it.", "object to it"),
+			("the object to buy", "the OBJECT to"), ("objects to find", "OBJECTS to find"),
+			("two objects to the left", "two OBJECTS to"), ("She strongly objects to the plan.", "strongly objects to")]);
+	}
+
+	#[test]
+	fn wound_and_invalid_have_two_readings() {
+		says_all(&[("He wound up.", "he WOUND up ."), ("It was wound around the pole.", "was WOUND around"),
+			("The wound around his neck", "the wound around"), ("an invalid code", "an invalid code"),
+			("The code is invalid.", "is invalid ."), ("He was an invalid.", "an INVALID .")]);
+	}
+
+	#[test]
 	fn a_verb_ending_in_ss_is_the_plain_form() {
 		says_all(&[("We progress slowly.", "we PROGRESS slowly"), ("They address us.", "they ADDRESS us"),
 			("The progress is slow.", "the progress is")]);

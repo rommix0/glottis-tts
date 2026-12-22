@@ -514,6 +514,13 @@ impl engine {
 			"its", "our", "their", "some", "every", "each"];
 		// "tear" before these is the rip ("a tear in the paper", "tear it up")
 		const RIP_NEXT: &[&str] = &["in", "on", "up", "down", "apart", "off", "out", "through", "into", "it", "them"];
+		// ... unless one of these comes after it ("tears in her eyes")
+		const CRYING: &[&str] = &["eye", "eyes", "cheek", "cheeks", "face"];
+		// "wound" before these is the past of "wind" ("wound up")
+		const WOUND_NEXT: &[&str] = &["up", "down", "around", "round", "through", "back", "tightly"];
+		// "sow" before these is planting ("sow seeds", "sow doubt")
+		const SOWN: &[&str] = &["seed", "seeds", "crops", "wheat", "corn", "discord", "doubt", "doubts", "division",
+			"chaos", "confusion"];
 		// an adjective follows these ("it is close", "she was content")
 		const BEFORE_ADJ: &[&str] = &["is", "are", "was", "were", "be", "been", "am", "so", "very", "too", "quite",
 			"really", "fairly", "pretty", "stay", "stayed", "remain", "feel"];
@@ -1112,6 +1119,10 @@ impl engine {
 			let det_next = DETERMINERS.contains(&next.as_str());
 			let phrase_ends = next.is_empty()
 				&& matches!(at(k), 0 | b'.' | b',' | b';' | b':' | b'!' | b'?' | b')');
+			let ahead = String::from_utf8_lossy(&a[n..]).to_ascii_lowercase();
+			let clause = ahead.split(['.', ',', ';', ':', '!', '?']).next().unwrap_or("");
+			let crying = clause.split_whitespace().any(|w| CRYING.contains(&w));
+			let rip = RIP_NEXT.contains(&next.as_str()) && !crying;
 			let pair = STRESS_PAIRS.iter().find(|p| p.0 == w);
 			// the cues only look one word either side, so they miss a verb or noun further off
 			// ("the wind that blew", "bow of the ship")
@@ -1124,6 +1135,9 @@ impl engine {
 				let verb = verb || (!noun && det_next
 					&& !matches!(b, "in" | "on" | "at" | "by" | "for" | "with" | "from" | "into" | "without"
 						| "under"));
+				// "people object to it", "she strongly objects to the plan", not "two objects to the left"
+				let verb = verb || (!noun && next == "to" && (w == "object" || (w == "objects"
+					&& (b.ends_with("ly") || matches!(next2.as_str(), "it" | "them" | "being")))));
 				Some(if verb { cap_verb } else if noun { !cap_verb } else { cap_verb == default_verb })
 			} else {
 				match w.as_str() {
@@ -1150,16 +1164,24 @@ impl engine {
 					"refuse" => Some(matches!(b, "the" | "my" | "your" | "his" | "her" | "its" | "our" | "their")),
 					// past tense of "wind" before its object ("he wound the clock"), not the injury ("a stab wound
 					// that bled", "to wound the king")
-					"wound" => Some(!BEFORE_NOUN.contains(&b)
-						&& (!BEFORE_VERB.contains(&b) || matches!(b, "i" | "you" | "we" | "they" | "who"))
-						&& (next == "it" || (det_next && next != "that" && next != "this"))),
+					"wound" => Some((WOUND_NEXT.contains(&next.as_str())
+							&& (BEFORE_ADJ.contains(&b) || !BEFORE_NOUN.contains(&b)))
+						|| (!BEFORE_NOUN.contains(&b)
+							&& (!BEFORE_VERB.contains(&b) || matches!(b, "i" | "you" | "we" | "they" | "who"))
+							&& (next == "it" || (det_next && next != "that" && next != "this")))),
+					// planting, not the pig ("to sow", "sow the seeds", "Sow carrots")
+					"sow" => Some(BEFORE_VERB.contains(&b) || (!BEFORE_NOUN.contains(&b)
+						&& (det_next || SOWN.contains(&next.as_str()) || (b.is_empty() && plural(&next))))),
+					// a sick person ("he was an invalid"), not the adjective ("an invalid code")
+					"invalid" => Some(DETERMINERS.contains(&b)
+						&& (phrase_ends || matches!(next.as_str(), "is" | "was" | "has" | "who"))),
 					"wind" => Some(BEFORE_VERB.contains(&b)
 						|| (!BEFORE_NOUN.contains(&b) && (det_next || next == "up" || next == "down"))),
 					"bow" => Some(BEFORE_VERB.contains(&b) || det_next
 						|| matches!(next.as_str(), "to" | "down" | "out" | "before")),
 					// crying after a determiner ("a tear fell"), the rip before a particle ("a tear in the paper")
-					"tear" => Some(DETERMINERS.contains(&b) && !RIP_NEXT.contains(&next.as_str())),
-					"tears" => Some(!BEFORE_VERB_S.contains(&b) && !det_next && !RIP_NEXT.contains(&next.as_str())),
+					"tear" => Some(DETERMINERS.contains(&b) && !rip),
+					"tears" => Some(!BEFORE_VERB_S.contains(&b) && !det_next && !rip),
 					// tiny before a plural noun ("the minute details") or after very/so/too
 					"minute" => Some(matches!(b, "very" | "so" | "too") || (plural(&next) && next != "minutes"
 						&& !matches!(b, "a" | "an" | "one" | "every" | "each" | "per" | "last" | "next" | "this"

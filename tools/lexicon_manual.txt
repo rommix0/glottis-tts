@@ -353,3 +353,5 @@ t u l l e	t 'uw lx
 v i c t u a l	v 'ih t ax l
 w e a l d	w 'iy lx d
 w h i r	w 'er
+i n v a l i d	ix n v 'ae l ax d
+I N V A L I D	'ih n v ax l ax d
