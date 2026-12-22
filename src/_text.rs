@@ -1074,6 +1074,23 @@ impl engine {
 			}
 		}
 
+		// "No. 5" is number five and "Nos. 5 and 6" numbers, but not a spoken no ("she said no. 5 people left")
+		if !prev.is_ascii_alphanumeric() && a.len() >= 2 && a[..2].eq_ignore_ascii_case(b"no") {
+			let many = at(2).eq_ignore_ascii_case(&b's');
+			let n = if many { 4 } else { 3 };
+			let mut k = n;
+			while is_space(at(k)) { k += 1; }
+			let spoken = matches!(Self::prev_word(buf).to_ascii_lowercase().as_str(), "oh" | "or" | "say" | "says" | "said"
+				| "answered" | "replied");
+			if at(n - 1) == b'.' && at(k).is_ascii_digit() && !spoken {
+				self.digit_prev = false;
+				self.is_plural = false;
+				self.say(if many { "numbers" } else { "number" });
+				consume(buf, n);
+				return true;
+			}
+		}
+
 		// "www." spelled letter by letter
 		if !prev.is_ascii_alphabetic() && a.len() >= 4 && a[..4].eq_ignore_ascii_case(b"www.") {
 			self.scratch_pad.write_text(" w w w dot ");

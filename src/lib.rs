@@ -1247,6 +1247,14 @@ mod tests {
 	}
 
 	#[test]
+	fn no_before_a_digit_is_number() {
+		says_all(&[("No. 5 seed", "number five seed"), ("track no.12", "track number twelve"),
+			("Nos. 5 and 6", "numbers five and six"), ("she said no. 5 people left", "said no . five"),
+			("Oh no. 5 left", "oh no . five left"),
+			("No. Five left", "no . five left"), ("a casino. 5 people", "casino . five")]);
+	}
+
+	#[test]
 	fn lowercase_abbreviations_are_spelled() {
 		says_all(&[("glottis-tts speaks", "glottis t t s speaks"), ("Npm, sdk.", "n p m , s d k ."),
 			("the tts's voice", "the t t s's voice"), ("two gpus", "two g p u's"), ("an mp3 file", "an m p three file"),
