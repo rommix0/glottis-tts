@@ -7,10 +7,10 @@ UTF-8 text (or a score) into text_buf, calls speak, sing or rap, and reads
 the float samples at out_ptr, SAMPLE_RATE of them a second. a bad score
 returns -1 and leaves the reason at message_ptr.
 
-build it and copy it next to the page:
+build it from the repository's root and copy it next to the page:
 
-	cargo build --release --target wasm32-unknown-unknown
-	copy target\wasm32-unknown-unknown\release\glottis_web.wasm to the site's glottis\ folder
+	python tools/build_web.py
+	copy web\target\wasm32-unknown-unknown\release\glottis_web.wasm to the site's glottis\ folder
 
 */
 use std::future::Future;

@@ -192,12 +192,12 @@ def licence_texts(crates):
     return '\n'.join(parts)
 
 
-def rust_flags(*flags):
+def rust_flags(*flags, target=TARGET):
     """Cargo arguments that add compiler flags to those in .cargo/config.toml, which RUSTFLAGS would replace.
 
     Panic messages name source files: these flags leave out the folders of whoever builds it."""
     folders = ['--remap-path-prefix=%s=~' % os.path.expanduser('~'), '--remap-path-prefix=%s=glottis' % ROOT]
-    return ['--config', 'target.%s.rustflags=%s' % (TARGET, json.dumps(folders + list(flags)))]
+    return ['--config', 'target.%s.rustflags=%s' % (target, json.dumps(folders + list(flags)))]
 
 
 def build(plugin):
