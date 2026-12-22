@@ -18,6 +18,8 @@ public final class GlottisService extends TextToSpeechService {
 	private static final float MIN_PITCH = 0.5f;
 	private static final float MAX_PITCH = 2;
 
+	private static final int WAKE_CHUNKS = 6;		// 300 ms
+
 	@Override
 	protected int onIsLanguageAvailable(String language, String country, String variant) {
 		if (!LANGUAGE.equals(language)) return TextToSpeech.LANG_NOT_SUPPORTED;
@@ -66,10 +68,20 @@ public final class GlottisService extends TextToSpeechService {
 		float pitch = Math.min(Math.max(request.getPitch() / NORMAL, MIN_PITCH), MAX_PITCH);
 
 		callback.start(Stream.SAMPLE_RATE, AudioFormat.ENCODING_PCM_16BIT, 1);
+		if (!Output.isAwake()) wakeOutput(callback);
 		try (Stream stream = new Stream(text, voice, rate, pitch)) {
 			speak(stream, callback);
 		}
 		callback.done();
+		Output.used();
+	}
+
+	/** Play silence, so the output wakes before the first sound. */
+	private static void wakeOutput(SynthesisCallback callback) {
+		byte[] silence = new byte[Stream.CHUNK_BYTES];
+		for (int i = 0; i < WAKE_CHUNKS; i++) {
+			if (callback.audioAvailable(silence, 0, silence.length) != TextToSpeech.SUCCESS) return;
+		}
 	}
 
 	private static void speak(Stream stream, SynthesisCallback callback) {
