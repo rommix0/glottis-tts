@@ -192,7 +192,8 @@ impl SingerApp {
 		let shown = self.shared.shown.read().clone().filter(|_| !self.params.rap.value());
 		let sung = shown.as_deref().map(|pitch| Sung { pitch, expression: self.params.expression.value() / 100.0 });
 		self.roll.ui(ui, panel(ui, middle), &self.shared.song, self.time(), sung);
-		self.draw_controls(ui, named_panel(ui, right, "VOCAL TRACT & SOURCE"), setter);
+		let controls = named_panel(ui, right, "VOCAL TRACT & SOURCE");
+		self.draw_controls(ui, controls, setter);
 		bar(ui, bottom, bottom.top());
 		let time = self.time();
 		self.lyrics.ui(ui, bottom.shrink2(vec2(20.0, 8.0)), &mut self.roll, &self.shared.song, time);
@@ -247,7 +248,7 @@ impl SingerApp {
 		}
 	}
 
-	fn draw_controls(&self, ui: &Ui, rect: Rect, setter: &ParamSetter) {
+	fn draw_controls(&self, ui: &mut Ui, rect: Rect, setter: &ParamSetter) {
 		const KNOBS_IN_A_ROW: usize = 3;
 		const SLIDER_HEIGHT: f32 = 40.0;		// all of them fit over the switches in the smallest window
 		let mut made = self.params.made_voice();
@@ -292,6 +293,7 @@ mod tests {
 	use super::*;
 	use glottis::Style;
 	use nice_plug::editor::{Editor, EditorHandle};
+	use crate::input::Carrier;
 	use crate::score::SongNote;
 	use crate::test_host::{Gesture, TestHost};
 	use crate::test_screen::Screen;
@@ -338,6 +340,25 @@ mod tests {
 			styles.push((app.params.style(), host.gestures.lock().unwrap().len()));
 		}
 		assert_eq!(styles, [(Style::Sing, 0), (Style::Rap, 3), (Style::Rap, 3), (Style::Sing, 6)]);
+	}
+
+	#[test]
+	fn each_sidechain_button_sets_only_its_own_source() {
+		let clicked = |caption: &str| {
+			let app = app();
+			let host = TestHost::new();
+			let mut screen = Screen::new(1200.0, 750.0, 1.0);
+			let draw: &mut dyn FnMut(&mut Ui) = &mut |ui| {
+				let rect = ui.max_rect();
+				app.draw_controls(ui, rect, &ParamSetter::new(&*host));
+			};
+			screen.frame(vec![], draw);
+			// the last button of the row
+			let row = screen.place_of(caption).unwrap().y;
+			screen.click(pos2(1190.0, row), draw);
+			(app.params.carrier.value() == Carrier::Sidechain, app.params.noise_in.value())
+		};
+		assert_eq!((clicked("VOICE"), clicked("NOISE")), ((true, false), (false, true)));
 	}
 
 	#[test]

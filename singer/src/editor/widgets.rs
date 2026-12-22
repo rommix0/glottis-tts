@@ -164,31 +164,32 @@ pub fn button(ui: &Ui, rect: Rect, name: &str, is_on: bool) -> Response {
 }
 
 // a parameter that is off or on, as two buttons side by side: names[0] for off, names[1] for on
-pub fn switch(ui: &Ui, rect: Rect, setter: &ParamSetter, param: &BoolParam, names: [&str; 2]) -> Response {
-	let (response, clicked) = buttons(ui, rect, &names, param.value() as usize);
+pub fn switch(ui: &mut Ui, rect: Rect, setter: &ParamSetter, param: &BoolParam, names: [&str; 2]) -> Response {
+	let (response, clicked) = buttons(ui, rect, param.name(), &names, param.value() as usize);
 	if let Some(i) = clicked { set(setter, param, i == 1); }
 	response
 }
 
 // a parameter with a few named values, as a button for each
-pub fn choice<T>(ui: &Ui, rect: Rect, setter: &ParamSetter, param: &EnumParam<T>) -> Response
+pub fn choice<T>(ui: &mut Ui, rect: Rect, setter: &ParamSetter, param: &EnumParam<T>) -> Response
 where
 	T: Enum + PartialEq + 'static,
 {
-	let (response, clicked) = buttons(ui, rect, T::variants(), param.value().to_index());
+	let (response, clicked) = buttons(ui, rect, param.name(), T::variants(), param.value().to_index());
 	if let Some(i) = clicked { set(setter, param, T::from_index(i)); }
 	response
 }
 
 // buttons side by side, the one at `on` lit. returns which was clicked, if it wasn't lit already
-fn buttons(ui: &Ui, rect: Rect, names: &[&str], on: usize) -> (Response, Option<usize>) {
+fn buttons(ui: &mut Ui, rect: Rect, group: &str, names: &[&str], on: usize) -> (Response, Option<usize>) {
 	let width = (rect.width() + 4.0) / names.len() as f32;
-	let mut response = ui.interact(rect, ui.id().with(names), Sense::hover());
+	let mut response = ui.interact(rect, ui.id().with(group), Sense::hover());
 	let mut clicked = None;
 	for (i, name) in names.iter().enumerate() {
 		let left = rect.left() + i as f32 * width;
 		let place = Rect::from_min_max(pos2(left, rect.top()), pos2(left + width - 4.0, rect.bottom()));
-		let pressed = button(ui, place, name, i == on);
+		// two groups can have a button of the same name
+		let pressed = ui.push_id(group, |ui| button(ui, place, name, i == on)).inner;
 		if pressed.clicked() && i != on { clicked = Some(i); }
 		response = response.union(pressed);
 	}
