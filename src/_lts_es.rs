@@ -7,7 +7,8 @@ dictionary for: each letter becomes a phone, an i or u next to another
 vowel becomes a glide, then the written accent or the word's ending says
 which vowel is stressed.
 
-latin american: c before e or i, and z, are s. rr and r are both one tap.
+latin american: c before e or i, and z, are s. rr, and an r that starts
+a word or follows l, n or s, are trilled; any other r is one tap.
 
 */
 use alloc::vec::Vec;
@@ -138,6 +139,8 @@ fn consonant(letters: &[char], i: usize) -> (&'static [u8], usize) {
 		'p' => (&[PP], 1),
 		'q' if next == 'u' && front(at(i + 2)) => (&[KK], 2),
 		'q' => (&[KK], 1),
+		'r' if next == 'r' => (&[RR], 2),
+		'r' if i == 0 || matches!(letters[i - 1], 'l' | 'n' | 's') => (&[RR], 1),
 		'r' => (&[DX], 1),
 		// a foreign sh starts or ends its word ("show", "flash"); in "deshacer" the h is silent
 		's' if next == 'h' && (i == 0 || i + 2 == letters.len()) => (&[SH], 2),
@@ -209,10 +212,10 @@ mod tests {
 	use crate::_utils::PHNIDToPhoneme;
 	use alloc::{format, string::String, vec};
 
-	const NAMES: [(u8, &str); 25] = [
+	const NAMES: [(u8, &str); 26] = [
 		(A, "a"), (E, "e"), (I, "i"), (O, "o"), (U, "u"), (PP, "pp"), (TT, "tt"), (KK, "kk"), (B, "b"), (D, "d"),
 		(G, "g"), (F, "f"), (S, "s"), (HH, "hh"), (CH, "ch"), (SH, "sh"), (M, "m"), (N, "n"), (L, "l"), (DX, "dx"),
-		(W, "w"), (Y, "y"), (NG, "ng"), (Z, "z"), (R, "r"),
+		(W, "w"), (Y, "y"), (NG, "ng"), (Z, "z"), (R, "r"), (RR, "rr"),
 	];
 
 	// a word's phones by name, with the stress on each stressed vowel
@@ -233,12 +236,22 @@ mod tests {
 	#[test]
 	fn letters_follow_the_spelling_rules() {
 		reads_all(&[
-			("hola", "o1 l a"), ("mañana", "m a n y a1 n a"), ("queso", "kk e1 s o"), ("guerra", "g e1 dx a"),
+			("hola", "o1 l a"), ("mañana", "m a n y a1 n a"), ("queso", "kk e1 s o"), ("guerra", "g e1 rr a"),
 			("pingüino", "pp i n g w i1 n o"), ("gente", "hh e1 n tt e"), ("jugo", "hh u1 g o"),
 			("cielo", "s y e1 l o"), ("zapato", "s a pp a1 tt o"), ("casa", "kk a1 s a"), ("vaca", "b a1 kk a"),
 			("lluvia", "y u1 b y a"), ("ayer", "a y e1 dx"), ("chico", "ch i1 kk o"), ("escena", "e s e1 n a"),
 			("acción", "a kk s y o1 n"), ("examen", "e kk s a1 m e n"), ("xilófono", "s i l o1 f o n o"),
-			("deshacer", "d e s a s e1 dx"), ("show", "sh o1 w"), ("psicólogo", "s i kk o1 l o g o"), ("agua", "a1 g w a"), ("guitarra", "g i tt a1 dx a"),
+			("deshacer", "d e s a s e1 dx"), ("show", "sh o1 w"), ("psicólogo", "s i kk o1 l o g o"),
+			("agua", "a1 g w a"), ("guitarra", "g i tt a1 rr a"),
+		]);
+	}
+
+	#[test]
+	fn an_r_is_trilled_when_doubled_at_a_word_start_and_after_l_n_or_s() {
+		reads_all(&[
+			("caro", "kk a1 dx o"), ("perro", "pp e1 rr o"), ("Rojo", "rr o1 hh o"),
+			("alrededor", "a l rr e d e d o1 dx"),
+			("honra", "o1 n rr a"), ("Israel", "i s rr a e1 l"), ("tres", "tt dx e1 s"), ("carta", "kk a1 dx tt a"),
 		]);
 	}
 
@@ -255,7 +268,7 @@ mod tests {
 	#[test]
 	fn stress_follows_the_accent_mark_or_the_ending() {
 		reads_all(&[
-			("canción", "kk a n s y o1 n"), ("reloj", "dx e l o1 hh"), ("usted", "u s tt e1 d"),
+			("canción", "kk a n s y o1 n"), ("reloj", "rr e l o1 hh"), ("usted", "u s tt e1 d"),
 			("hablan", "a1 b l a n"), ("lunes", "l u1 n e s"), ("árbol", "a1 dx b o l"),
 			("fácilmente", "f a2 s i l m e1 n tt e"), ("aumente", "a w m e1 n tt e"),
 		]);

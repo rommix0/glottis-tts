@@ -189,6 +189,7 @@ pub fn PHNIDToPhoneme(token: u8) -> (u8, u8, u8, u8) {
 		114          => (BH, SIL, 0, 0),		// bh
 		115          => (GH, SIL, 0, 0),		// gh
 		116          => (DX, SIL, 0, 0),		// dx
+		117          => (RR, SIL, 0, 0),		// rr
 		_            => (SIL, SIL, 0, 0),		// otherwise
 	}
 }

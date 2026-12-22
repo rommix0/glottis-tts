@@ -205,7 +205,7 @@ and pp, tt and kk have no puff of air after them:
 
     45 bh (soft b)    57 a    60 o     63 tt
     46 gh (soft g)    58 e    61 u     64 kk
-    47 dx (tapped r)  59 i    62 pp
+    47 dx (tapped r)  59 i    62 pp    65 rr (trilled r)
 
 The synthesizer makes a few more phones itself: 48 axp and
 49 ixp (phrase-final releases) and 56 pau (pause). They have no token, so

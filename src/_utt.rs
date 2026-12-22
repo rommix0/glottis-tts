@@ -13,6 +13,12 @@ use crate::_utils::PHNIDToPhoneme;
 use crate::_phone::*;
 use alloc::{string::String, vec, vec::Vec};
 
+// a trill's taps and the short openings between them, about 25 taps a second
+const TAP_MS:        f32 = 24.0;
+const OPENING_MS:    f32 = 14.0;
+// after a pause the voice starts this long before the first tap, or silence would hide it
+const TRILL_LEAD_MS: f32 = 32.0;
+
 // phone classes
 pub fn is_vowel(p: u8) -> bool {
 	matches!(p, AA | AE | AH | AO | AW | AX | AXR | AY | EH | ER | EY | IH | IX | IY | OW | OY | UH | UW | AXP | IXP)
@@ -23,7 +29,8 @@ pub fn is_plain_vowel(p: u8) -> bool { matches!(p, A | E | I | O | U) }
 pub fn is_stop(p: u8)  -> bool { matches!(p, B | D | G | K | P | T | DX | PP | TT | KK) }
 fn is_fricative(p: u8) -> bool { matches!(p, CH | DH | F | HH | JH | S | SH | TH | V | Z | ZH) }
 pub fn is_voiced(p: u8) -> bool {
-	is_vowel(p) || matches!(p, B | BH | D | DH | G | GH | JH | L | LX | M | N | NG | R | RX | V | W | Y | Z | ZH | DX)
+	is_vowel(p)
+		|| matches!(p, B | BH | D | DH | G | GH | JH | L | LX | M | N | NG | R | RX | V | W | Y | Z | ZH | DX | RR)
 }
 pub fn is_obstruent(p: u8) -> bool { is_stop(p) || is_fricative(p) }
 pub fn is_sonorant(p: u8)  -> bool { is_vowel(p) || matches!(p, BH | GH | L | LX | M | N | NG | R | RX | W | Y) }
@@ -416,6 +423,24 @@ impl Utterance {
 			if !keeps_closure { self.segs[i].phone = soft; }
 		}
 	}
+	// play each trill as taps, as many as fit its length. done last, once lengths and notes are set
+	pub fn split_trills(&mut self) {
+		if !self.segs.iter().any(|s| s.phone == RR) { return; }
+		let after_pause: Vec<bool> = (0..self.segs.len()).map(|i| self.phone_before(i).is_none()).collect();
+		let mut starts: Vec<usize> = Vec::new();		// where each segment goes, then the new end
+		let mut split: Vec<Seg> = Vec::new();
+		for (seg, after_pause) in core::mem::take(&mut self.segs).into_iter().zip(after_pause) {
+			starts.push(split.len());
+			if seg.phone == RR { split.extend(trill(&seg, after_pause)); } else { split.push(seg); }
+		}
+		starts.push(split.len());
+		self.segs = split;
+		for syl in &mut self.syls {
+			syl.segs = starts[syl.segs.start]..starts[syl.segs.end];
+			syl.nucleus = syl.nucleus.map(|n| starts[n]);
+		}
+		for word in &mut self.words { word.segs = starts[word.segs.start]..starts[word.segs.end]; }
+	}
 	fn close_word(&mut self) {
 		// split the last word into syllables once it has all its phones.
 		// drop a word boundary with no phones after it
@@ -486,6 +511,22 @@ impl Utterance {
 		}
 		accented
 	}
+}
+
+// a trill's segments: taps with openings between
+fn trill(seg: &Seg, after_pause: bool) -> Vec<Seg> {
+	let taps = libm::roundf((seg.dur_ms + OPENING_MS) / (TAP_MS + OPENING_MS)).max(1.0);
+	let stretch = seg.dur_ms / (taps * TAP_MS + (taps - 1.0) * OPENING_MS);
+	let part = |phone: u8, ms: f32| Seg {
+		phone, stress: 0, word: seg.word, syl: seg.syl, dur_ms: ms, rules: vec!["trill"], glide: false, note: seg.note,
+	};
+	let mut parts = Vec::new();
+	if after_pause { parts.push(part(AX, TRILL_LEAD_MS)); }
+	for k in 0..taps as usize {
+		if k > 0 { parts.push(part(AX, OPENING_MS * stretch)); }
+		parts.push(part(DX, TAP_MS * stretch));
+	}
+	parts
 }
 
 #[cfg(test)]
@@ -839,6 +880,42 @@ mod tests {
 		assert_eq!(u.words[u.phrases[1].words.start].text, "y");
 		let u = spanish("mañana compramos cuarenta y cinco manzanas maduras .");
 		assert_eq!(u.phrases.len(), 1);
+	}
+
+	// the utterance with every segment ms long and its trills split
+	fn with_trills(text: &str, ms: f32) -> Utterance {
+		let mut u = spanish(text);
+		for s in &mut u.segs { s.dur_ms = ms; }
+		u.split_trills();
+		u
+	}
+
+	#[test]
+	fn a_trill_is_played_as_three_taps() {
+		let u = with_trills("el perro va .", 100.0);
+		assert_eq!(phones(&u), [E, L, PP, E, DX, AX, DX, AX, DX, O, BH, A]);
+		let trill: f32 = u.segs[4..9].iter().map(|s| s.dur_ms).sum();
+		assert!((trill - 100.0).abs() < 0.01, "{} ms", trill);
+		// the syllables and words still hold their own segments
+		assert_eq!(syl_phones(&u, 2), [DX, AX, DX, AX, DX, O]);
+		assert_eq!(u.segs[u.syls[2].nucleus.unwrap()].phone, O);
+		assert_eq!(u.words[2].segs, 10..12);
+		for (k, w) in u.words.iter().enumerate() {
+			assert!(u.segs[w.segs.clone()].iter().all(|s| s.word == k));
+		}
+	}
+
+	#[test]
+	fn a_longer_trill_has_more_taps() {
+		let taps = |ms| phones(&with_trills("carro .", ms)).iter().filter(|&&p| p == DX).count();
+		assert_eq!([taps(10.0), taps(100.0), taps(300.0)], [1, 3, 8]);
+	}
+
+	#[test]
+	fn a_trill_after_a_pause_starts_with_voice() {
+		assert_eq!(phones(&with_trills("rey .", 100.0))[..3], [AX, DX, AX]);
+		assert_eq!(phones(&with_trills("sí , rey .", 100.0))[2..4], [AX, DX]);
+		assert_eq!(phones(&with_trills("el rey .", 100.0))[2..4], [DX, AX]);
 	}
 
 	#[test]

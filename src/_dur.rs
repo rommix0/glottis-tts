@@ -26,6 +26,7 @@ pub const MIN_RATE: f32 = 0.5;				// the speaking rate's range
 pub const MAX_RATE: f32 = 4.0;
 pub const START_PAUSE_MS: f32 = 50.0;		// silence before the first phone of the input
 pub const RELEASE_MS:     f32 = 80.0;		// phrase-end release phone (AXP/IXP)
+const TRILL_MS:           f32 = 100.0;		// three taps
 const COMMA_PAUSE_MS:     f32 = 160.0;
 const SENTENCE_PAUSE_MS:  f32 = 450.0;
 const MINOR_PAUSE_MS:     f32 = 100.0;		// a minor break inside a long phrase
@@ -104,6 +105,7 @@ pub fn phone_dur(p: u8) -> PhoneDur {
 		Y   => PhoneDur { inherent:  85.0, min:  38.0 },
 		Z   => PhoneDur { inherent:  88.0, min:  40.0 },
 		ZH  => PhoneDur { inherent:  94.0, min:  42.0 },
+		RR  => PhoneDur { inherent: TRILL_MS, min: TRILL_MS },
 		DX  => PhoneDur { inherent:  45.0, min:  30.0 },	// a single tap, long enough for its dip to be heard
 		_   => PhoneDur { inherent:  80.0, min:  40.0 },
 	}
@@ -181,6 +183,7 @@ fn spanish_consonant(p: u8) -> f32 {
 		N | NG => 60.0,
 		L      => 60.0,
 		DX     => 28.0,
+		RR     => TRILL_MS,
 		W | Y  => 45.0,
 		_      => phone_dur(p).inherent / TEMPO,		// an English phone given in [[ph]]
 	}

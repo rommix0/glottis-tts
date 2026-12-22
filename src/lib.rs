@@ -419,6 +419,7 @@ impl Speaker {
 		self.apply_rates(&mut utt, marks);
 		_dur::assign(&mut utt);
 		self.give_phones(&mut utt, marks);
+		utt.split_trills();
 
 		if self.trace {
 			Self::trace_words(&utt, out);
@@ -953,7 +954,7 @@ mod tests {
 
 	#[test]
 	fn every_spoken_phone_has_a_token_of_its_own() {
-		for p in (1..=47).chain(57..=64) {
+		for p in (1..=47).chain(57..=65) {
 			let (a, b, s, _) = _utils::PHNIDToPhoneme(phone_token(p).unwrap());
 			assert_eq!((a, b), (p, 0));
 			assert!(!_utt::is_vowel(p) || s == 1 || matches!(p, 6 | 7 | 20), "phone {} stress {}", p, s);

@@ -76,6 +76,7 @@ pub const U:  u8 = 61;
 pub const PP: u8 = 62;
 pub const TT: u8 = 63;
 pub const KK: u8 = 64;
+pub const RR: u8 = 65;			// trilled r; it has no table row, Utterance::split_trills plays it as taps
 
 // the same boundaries as tokens from the dictionary and letter-to-sound
 /// Starts a content word, for [`Speaker::sentence`](crate::Speaker::sentence).
