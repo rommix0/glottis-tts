@@ -723,14 +723,14 @@ dependencies = [
 
 [[package]]
 name = "glottis"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "libm",
 ]
 
 [[package]]
 name = "glottis_singer"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "atomic_float",
  "crossbeam",

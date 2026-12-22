@@ -1,7 +1,7 @@
 # the singing plugin, VST3 and CLAP; tools/build_singer.py builds and bundles it
 [package]
 name = "glottis_singer"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 # the plugin and its manifest give these as its credits
