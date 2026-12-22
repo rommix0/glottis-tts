@@ -1329,6 +1329,36 @@ mod tests {
 	}
 
 	#[test]
+	fn use_is_a_verb_unless_a_noun_cue_is_beside_it() {
+		says_all(&[("I use it.", "i USE it"), ("Use the tool.", "USE the tool"), ("Use 2 cups.", "USE two cups"),
+			("People use phones.", "people USE phones"), ("We don't use.", "don't USE ."), ("to use it", "to USE it"),
+			("tools that use power", "that USE power"), ("First use the key.", "first USE the key"),
+			("He uses it.", "he USES it"), ("This uses power.", "this USES power"), ("It just uses a", "just USES a")]);
+		says_all(&[("Its use is clear.", "its use is"), ("It is in use now.", "in use now"),
+			("Make use of it.", "make use of"), ("for personal use.", "personal use ."), ("Drug use fell.", "drug use fell"),
+			("The uses of it", "the uses of"), ("It has many uses.", "many uses ."), ("other uses include", "other uses")]);
+	}
+
+	#[test]
+	fn lead_wound_refuse_and_live_follow_their_context() {
+		says_all(&[("They lead the team.", "they lead the"), ("the lead pipe", "the LEAD pipe"),
+			("He wound the clock.", "he WOUND the clock"), ("She wound it tight.", "she WOUND it"),
+			("The wound healed.", "the wound healed"), ("to wound the king", "to wound the"),
+			("a stab wound that bled", "stab wound that"),
+			("The refuse is collected.", "the REFUSE is"), ("They refuse to go.", "they refuse to"),
+			("those that refuse to go", "that refuse to"),
+			("The band played live.", "played LIVE ."), ("They went live.", "went LIVE ."), ("We are live now.", "are LIVE now"),
+			("a live audience", "a LIVE audience"), ("They live here.", "they live here"),
+			("people that live there", "that live there")]);
+	}
+
+	#[test]
+	fn a_verb_ending_in_ss_is_the_plain_form() {
+		says_all(&[("We progress slowly.", "we PROGRESS slowly"), ("They address us.", "they ADDRESS us"),
+			("The progress is slow.", "the progress is")]);
+	}
+
+	#[test]
 	fn short_months_before_ordinals_and_years() {
 		says_all(&[("on Dec. 21st, 2026", "on december twenty first , twenty twenty six"),
 			("on Jan. 4th we", "on january fourth we"), ("on Aug. 3rd we", "on august third we"),

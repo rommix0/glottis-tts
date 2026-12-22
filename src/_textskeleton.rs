@@ -405,6 +405,18 @@ impl engine {
 		// an adjective follows these ("it is close", "she was content")
 		const BEFORE_ADJ: &[&str] = &["is", "are", "was", "were", "be", "been", "am", "so", "very", "too", "quite",
 			"really", "fairly", "pretty", "stay", "stayed", "remain", "feel"];
+		// "use" after these is the noun ("in use", "drug use"), and "uses" after these ("many uses")
+		const BEFORE_USE: &[&str] = &["in", "of", "for", "from", "with", "by", "drug", "land", "energy", "water", "fair",
+			"personal", "public", "commercial", "internal", "home", "daily", "everyday", "single", "heavy",
+			"widespread", "common", "further", "future"];
+		const BEFORE_USES: &[&str] = &["many", "several", "other", "few", "multiple", "different", "common", "various",
+			"two", "three", "medical", "practical"];
+		// and before these ("make use of it", "drug use is")
+		const AFTER_USE: &[&str] = &["of", "is", "are", "was", "were", "include"];
+		// "live" after these is on the air or on stage ("played live", "a live wire")
+		const BEFORE_LIVE: &[&str] = &["a", "the", "is", "are", "was", "were", "be", "been", "am", "aired", "broadcast",
+			"broadcasted", "stream", "streamed", "streaming", "went", "goes", "played", "playing", "performed",
+			"performing", "sang", "recorded"];
 		let a = Self::ahead(buf, 48);
 		if a.is_empty() { return false; }
 		let at = |i: usize| a.get(i).copied().unwrap_or(0);
@@ -914,11 +926,14 @@ impl engine {
 			let (next, k) = word_after(n);
 			let next2 = if next.is_empty() || at(k) == b'\'' { String::new() } else { word_after(k).0 };
 			let det_next = DETERMINERS.contains(&next.as_str());
+			let phrase_ends = next.is_empty()
+				&& matches!(at(k), 0 | b'.' | b',' | b';' | b':' | b'!' | b'?' | b')');
 			let pair = STRESS_PAIRS.iter().find(|p| p.0 == w);
 			// the cues only look one word either side, so they miss a verb or noun further off
 			// ("the wind that blew", "bow of the ship")
 			let cap = if !plain { None } else if let Some(&(_, cap_verb, default_verb)) = pair {
-				let verb = if w.ends_with('s') { BEFORE_VERB_S.contains(&b) } else { BEFORE_VERB.contains(&b) };
+				let s_form = w.ends_with('s') && !w.ends_with("ss");
+				let verb = if s_form { BEFORE_VERB_S.contains(&b) } else { BEFORE_VERB.contains(&b) };
 				let noun = !verb && BEFORE_NOUN.contains(&b);
 				// no cue before but a determiner after: a verb ("Record a song"), not after a preposition
 				// ("in contrast the")
@@ -939,6 +954,21 @@ impl engine {
 						Some(matches!(b, "have" | "has" | "had" | "having" | "was" | "were" | "been" | "being" | "ve")
 							|| (!modal && gone))
 					},
+					// the "t" is the end of "don't", "can't"
+					"use" => Some(BEFORE_VERB.contains(&b) || b == "t" || (!phrase_ends
+						&& !AFTER_USE.contains(&next.as_str()) && !BEFORE_USE.contains(&b)
+						&& (det_next || !BEFORE_NOUN.contains(&b) || matches!(b, "that" | "these" | "those")))),
+					"uses" => Some(BEFORE_VERB_S.contains(&b) || (!phrase_ends
+						&& !AFTER_USE.contains(&next.as_str()) && !BEFORE_USES.contains(&b)
+						&& (det_next || !BEFORE_NOUN.contains(&b) || b == "this"))),
+					"live" => Some(BEFORE_LIVE.contains(&b)),
+					// rubbish after "the" or an owner ("the refuse", "their refuse")
+					"refuse" => Some(matches!(b, "the" | "my" | "your" | "his" | "her" | "its" | "our" | "their")),
+					// past tense of "wind" before its object ("he wound the clock"), not the injury ("a stab wound
+					// that bled", "to wound the king")
+					"wound" => Some(!BEFORE_NOUN.contains(&b)
+						&& (!BEFORE_VERB.contains(&b) || matches!(b, "i" | "you" | "we" | "they" | "who"))
+						&& (next == "it" || (det_next && next != "that" && next != "this"))),
 					"wind" => Some(BEFORE_VERB.contains(&b)
 						|| (!BEFORE_NOUN.contains(&b) && (det_next || next == "up" || next == "down"))),
 					"bow" => Some(BEFORE_VERB.contains(&b) || det_next

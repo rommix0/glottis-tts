@@ -126,6 +126,7 @@ R E B E L	r ix b 'eh lx
 R E B E L S	r ix b 'eh lx z
 R E C O R D	r ax k 'ao rx d
 R E C O R D S	r ax k 'ao rx d z
+R E F U S E	r 'eh f y "uw s
 R E J E C T	r ix jh 'eh k t
 R E J E C T S	r ix jh 'eh k t s
 R E S U M E	r ix z 'uw m
