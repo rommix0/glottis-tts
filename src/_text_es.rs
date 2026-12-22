@@ -173,6 +173,8 @@ impl<'a> Reader<'a> {
 	}
 
 	fn command(&mut self) -> bool {
+		// \[[ is written for a [[ that starts no command
+		if self.before == '\\' { return false; }
 		let Some((command, _)) = self.rest.strip_prefix("[[").and_then(|r| r.split_once("]]")) else { return false };
 		self.take(command.len() + 4);
 		let command = command.trim();
@@ -578,6 +580,11 @@ mod tests {
 	fn a_command_is_passed_on() {
 		assert_eq!(normalize("uno [[rate 1.5]] dos"), "uno \u{1}rate 1.5\u{2}dos ");
 		assert_eq!(normalize("[[ph o1 l a0]]."), "\u{1}ph o1 l a0\u{2}. ");
+	}
+
+	#[test]
+	fn a_backslash_keeps_brackets_from_being_a_command() {
+		assert_eq!(normalize("uno \\[[rate 2]] dos"), "uno rate dos dos ");
 	}
 
 	#[test]
