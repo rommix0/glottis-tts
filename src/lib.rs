@@ -1223,6 +1223,30 @@ mod tests {
 	}
 
 	#[test]
+	fn titles_are_said_in_full_before_a_name() {
+		says_all(&[("Rev. King spoke", "reverend king spoke"), ("Sen. J. Smith", "senator j"), ("SEN. SMITH", "senator smith"),
+			("Capt Kirk", "captain kirk"), ("Capt.Kirk", "captain kirk"),
+			("lt. dan", "lieutenant dan"), ("ask the capt.", "the captain ."),
+			("Brig. Gen. Lee", "brigadier general lee"), ("Ofc Jones", "officer jones"), ("Fr. O'Brien", "father oh brien"),
+			("Sr. Maria came", "sister maria came"), ("Sr. Engineer", "senior engineer"),
+			("John Smith Sr. came", "smith senior came"), ("ft. worth", "fort worth")]);
+	}
+
+	#[test]
+	fn words_like_titles_stay_words() {
+		says_all(&[("Sec. 5 applies", "sec . five"), ("Gen Z", "gen z"), ("3 sec. later", "three seconds later"),
+			("the SEC. Chairman", "chairman"), ("6 ft. tall", "six feet tall"), ("sen. lee", "sen . lee"),
+			("ofc it is", "of course it is")]);
+	}
+
+	#[test]
+	fn md_is_a_degree_after_a_person() {
+		says_all(&[("Jane Doe, MD, said", "jane doe , m d , said"), ("Baltimore, MD", "baltimore maryland"),
+			("Silver Spring, MD", "silver spring maryland"), ("in Owings Creek, MD", "creek maryland"),
+			("Jane Doe, MD 21201", "doe maryland")]);
+	}
+
+	#[test]
 	fn lowercase_abbreviations_are_spelled() {
 		says_all(&[("glottis-tts speaks", "glottis t t s speaks"), ("Npm, sdk.", "n p m , s d k ."),
 			("the tts's voice", "the t t s's voice"), ("two gpus", "two g p u's"), ("an mp3 file", "an m p three file"),

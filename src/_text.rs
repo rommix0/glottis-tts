@@ -263,6 +263,97 @@ impl engine {
 		}
 		false
 	}
+	fn title_rule(&mut self, buf: &mut cbuf, a: &[u8]) -> bool {
+		// a title before a name ("Rev. King", "Capt Kirk"), with or without its period
+		// these mean nothing else, so they need no name after them ("ask the capt.")
+		const ALWAYS: &[(&str, &str)] = &[("asst", "assistant"), ("atty", "attorney"), ("capt", "captain"),
+			("cllr", "councilor"), ("cpl", "corporal"), ("insp", "inspector"), ("lieut", "lieutenant"),
+			("lt", "lieutenant"), ("maj", "major"), ("mlle", "mademoiselle"), ("mme", "madame"), ("msgr", "monsignor"),
+			("prof", "professor"), ("pvt", "private"), ("sgt", "sergeant"), ("supt", "superintendent")];
+		// these are words or other abbreviations too ("Sec. 5", "ten reps"): only capitalized, before a capitalized name
+		const BEFORE_NAME: &[(&str, &str)] = &[("adm", "admiral"), ("assoc", "associate"), ("brig", "brigadier"),
+			("cdr", "commander"), ("cmdr", "commander"), ("col", "colonel"), ("cpt", "captain"), ("det", "detective"),
+			("fr", "father"), ("gen", "general"), ("gov", "governor"), ("hon", "honorable"), ("ofc", "officer"),
+			("pres", "president"), ("rep", "representative"), ("rev", "reverend"), ("sec", "secretary"),
+			("sen", "senator")];
+		// capitalized words that start a sentence or name a generation, not a person
+		const NO_NAME: &[&str] = &["a", "an", "the", "this", "that", "it", "he", "she", "they", "we", "i", "you", "but",
+			"and", "in", "then", "when", "if", "alpha"];
+		const SISTERS: &[&str] = &["agnes", "anne", "bernadette", "catherine", "clare", "elizabeth", "helen", "joan",
+			"josephine", "margaret", "maria", "marie", "mary", "rose", "teresa", "theresa", "veronica"];
+		const FORTS: &[&str] = &["benning", "bragg", "collins", "hood", "knox", "lauderdale", "myers", "sumter", "wayne",
+			"worth"];
+		let letters = |from: usize| a[from..].iter().take_while(|c| c.is_ascii_alphabetic()).count();
+		let at = |i: usize| a.get(i).copied().unwrap_or(0);
+		// the fixed-text rules match from the space before a word, so look from there too
+		let start = usize::from(is_space(at(0)));
+		let prev = Self::prev_byte(buf);
+		if start == 0 && (prev.is_ascii_alphanumeric() || matches!(prev, b'\'' | b'.')) { return false; }
+		let mut n = start + letters(start.min(a.len()));
+		let word = String::from_utf8_lossy(&a[start..n]).into_owned();
+		let period = at(n) == b'.';
+		if period { n += 1; }
+		let all_caps = |w: &[u8]| w.iter().all(u8::is_ascii_uppercase);
+		let shouted = all_caps(word.as_bytes());
+		// the name may follow the period directly ("Capt.Kirk"), but not in capitals ("SEC.GOV")
+		let joined = period && !shouted && at(n).is_ascii_uppercase();
+		if word.len() < 2 || (at(n).is_ascii_alphanumeric() && !joined) || at(n) == b'\'' { return false; }
+
+		let gap = a[n..].iter().take_while(|c| is_space(**c)).count();
+		let from = n + gap;
+		let next = if gap > 0 || joined { &a[from..from + letters(from)] } else { &[] };
+		let next_low = String::from_utf8_lossy(next).to_ascii_lowercase();
+		let initial = next.len() == 1 && matches!(at(from + 1), b'.' | b'\'');
+		let name_next = next.first().is_some_and(u8::is_ascii_uppercase) && (next.len() > 1 || initial)
+			&& !NO_NAME.contains(&next_low.as_str());
+		// "SEN. SMITH", but not "the SEC. Chairman"
+		let titled = word.as_bytes()[0].is_ascii_uppercase() && (!shouted || (period && all_caps(next)));
+		let after_number = Self::behind(buf, 8).trim_ascii_end().last().is_some_and(u8::is_ascii_digit);
+
+		let low = word.to_ascii_lowercase();
+		let find = |list: &[(&str, &'static str)]| list.iter().find(|(t, _)| *t == low).map(|(_, full)| *full);
+		let full = match low.as_str() {
+			"sr" if SISTERS.contains(&next_low.as_str()) => Some("sister"),
+			// "Sr. Engineer"; after a name it can end the sentence ("John Smith Sr. Then")
+			"sr" if titled && name_next && !Self::prev_word(buf).starts_with(|c: char| c.is_ascii_uppercase()) =>
+				Some("senior"),
+			"ft" if FORTS.contains(&next_low.as_str()) && !after_number => Some("fort"),
+			_ if period || !shouted || name_next => find(ALWAYS),
+			_ => None,
+		};
+		let full = full.or_else(|| if titled && name_next && !after_number { find(BEFORE_NAME) } else { None });
+		let Some(full) = full else { return false };
+		self.digit_prev = false;
+		self.is_plural = false;
+		self.say(full);
+		consume(buf, n);
+		if period { self.end_after_period(buf, false); }
+		true
+	}
+	fn doctor_of_medicine(buf: &mut cbuf, a: &[u8]) -> Option<usize> {
+		// the length of ", MD" after a person's full name ("Jane Doe, MD"), not after a place in Maryland
+		const PLACE: &[&str] = &["annapolis", "baltimore", "beach", "burnie", "chase", "city", "heights", "hills",
+			"marlboro", "mills", "park", "point", "spring", "springs"];
+		const BEFORE_PLACE: &[&str] = &["in", "from", "near", "around", "outside"];
+		let gap = a.iter().skip(1).take_while(|c| is_space(**c)).count();
+		let n = 1 + gap + 2;
+		if a[0] != b',' || !a[1 + gap..].starts_with(b"MD") { return None; }
+		let after = a[n..].iter().find(|c| !is_space(**c));
+		if a.get(n).is_some_and(u8::is_ascii_alphanumeric) || after.is_some_and(u8::is_ascii_digit) { return None; }
+		let text = String::from_utf8_lossy(&Self::behind(buf, 64)).into_owned();
+		let clause = text.rsplit(',').next().unwrap_or("");
+		let mut words = clause.split_whitespace().rev();
+		let last = words.next()?.to_ascii_lowercase();
+		let mut count = 1;
+		for w in words {
+			if BEFORE_PLACE.contains(&w.to_ascii_lowercase().as_str()) { return None; }
+			if !w.starts_with(|c: char| c.is_ascii_uppercase()) { break; }
+			count += 1;
+		}
+		let person = count >= 2 && clause.trim_end().ends_with(|c: char| c.is_ascii_alphabetic())
+			&& !PLACE.contains(&last.as_str());
+		if person { Some(n) } else { None }
+	}
 	fn is_word(w: &str) -> bool {
 		// the dictionary has it, or it is a word the letter-to-sound tree says right
 		if crate::_morph::known(w) { return true; }
@@ -955,6 +1046,13 @@ impl engine {
 			}
 		}
 
+		if self.title_rule(buf, &a) { return true; }
+		if let Some(n) = Self::doctor_of_medicine(buf, &a) {
+			self.scratch_pad.write_text(" , m d");
+			consume(buf, n);
+			return true;
+		}
+
 		// "Dr.": drive after a street's name, unless a name follows and no house number tells; doctor otherwise
 		if !prev.is_ascii_alphabetic() && a.len() >= 2 && a[..2].eq_ignore_ascii_case(b"dr") {
 			let period = at(2) == b'.';
@@ -1278,8 +1376,8 @@ impl engine {
 		// a unit or abbreviation ends what a number before it started
 		self.digit_prev = false;
 		// a title stays with the name after it ("Mr. Smith"); other abbreviations end a sentence before a capital
-		const TITLES: [&str; 19] = ["mister", "missus", "miz", "misters", "professor", "sergeant", "corporal",
-			"lieutenant", "major", "general", "colonel", "captain", "commander", "governor", "mount", "fort",
+		const TITLES: [&str; 13] = ["mister", "missus", "miz", "misters", "general", "colonel", "commander", "governor",
+			"mount", "fort",
 			"attorney general", "for example ,", "in other words ,"];
 		if pat.last() == Some(&b'.') && !text.trim_end().ends_with('.') {
 			self.end_after_period(buf, !TITLES.contains(&text.trim()));
