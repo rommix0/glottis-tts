@@ -415,7 +415,7 @@ impl Speaker {
 	async fn marked_sentence<O: SpeechSink>(
 		&mut self, tokens: &[u8], texts: &[impl AsRef<str>], marks: &[(usize, Command)], out: &mut O
 	) -> Result<(), O::Error> {
-		let mut utt = Utterance::build(tokens, texts);
+		let mut utt = Utterance::build_in(self.language, tokens, texts);
 		self.apply_rates(&mut utt, marks);
 		_dur::assign(&mut utt);
 		self.give_phones(&mut utt, marks);

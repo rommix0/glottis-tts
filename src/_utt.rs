@@ -8,6 +8,7 @@ segments with their syllable, word, phrase and sentence context
 */
 use core::ops::Range;
 
+use crate::Language;
 use crate::_utils::PHNIDToPhoneme;
 use crate::_phone::*;
 use alloc::{string::String, vec, vec::Vec};
@@ -49,6 +50,21 @@ fn is_legal_onset(cluster: &[u8]) -> bool {
 	}
 }
 
+// the same for Spanish: no onset starts with s and a consonant ("es-tá"), and any may end in a glide ("prue-ba")
+fn is_spanish_onset(cluster: &[u8]) -> bool {
+	let consonants = match cluster {
+		[rest @ .., W | Y] => rest,
+		_ => cluster,
+	};
+	match consonants {
+		[] => true,
+		[x] => !is_vowel(*x) && *x != NG,
+		[P | PP | B | BH | K | KK | G | GH | F, L | DX] => true,
+		[T | TT | D | DH, DX] => true,
+		_ => false,
+	}
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Boundary { Comma, Period, Question, Exclaim, Minor }
 
@@ -84,11 +100,12 @@ pub struct Phrase {
 	pub end:   Boundary,
 }
 pub struct Utterance {
-	pub segs:    Vec<Seg>,
-	pub syls:    Vec<Syl>,
-	pub words:   Vec<Word>,
-	pub phrases: Vec<Phrase>,
-	pub kind:    Kind,
+	pub segs:     Vec<Seg>,
+	pub syls:     Vec<Syl>,
+	pub words:    Vec<Word>,
+	pub phrases:  Vec<Phrase>,
+	pub kind:     Kind,
+	pub language: Language,
 }
 
 // a phrase longer than this many syllables gets a minor break, leaving pieces of at least MIN_PIECE_SYL
@@ -123,11 +140,34 @@ const WH_WORDS: [&str; 9] = [
 	"which", "whose", "whom"
 ];
 
+// the same lists for Spanish. not "que" ("tiene | que", "más | que"), "de" or "a"
+const SPANISH_BREAK_BEFORE: [&str; 14] = [
+	"y", "e", "o", "u", "pero", "sino", "porque", "aunque", "cuando", "mientras", "si", "donde", "quien", "quienes"
+];
+const SPANISH_NUMBER_WORDS: [&str; 10] = [
+	"treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa", "mil", "millón", "millones"
+];
+const SPANISH_PREPOSITIONS: [&str; 15] = [
+	"en", "con", "por", "para", "sin", "sobre", "desde", "hasta",
+	"entre", "contra", "hacia", "según", "durante", "ante", "como"
+];
+const SPANISH_QUESTION_WORDS: [&str; 14] = [
+	"qué", "quién", "quiénes", "cómo", "cuándo", "cuánto", "cuánta", "cuántos", "cuántas",
+	"cuál", "cuáles", "dónde", "adónde", "cuán"
+];
+// what a question may start with before its question word: "¿Y de dónde ...", "¿Por qué ..."
+const BEFORE_QUESTION_WORD: [&str; 16] = [
+	"y", "e", "o", "pero", "a", "de", "en", "con", "por", "para", "sin", "sobre", "desde", "hasta", "entre", "hacia"
+];
+
 impl Utterance {
 	pub fn build(tokens: &[u8], texts: &[impl AsRef<str>]) -> Utterance {
+		Self::build_in(Language::English, tokens, texts)
+	}
+	pub fn build_in(language: Language, tokens: &[u8], texts: &[impl AsRef<str>]) -> Utterance {
 		// texts[i] is the text of the i-th word (one per word boundary token)
 		let mut u = Utterance {
-			segs: Vec::new(), syls: Vec::new(), words: Vec::new(), phrases: Vec::new(), kind: Kind::Statement,
+			segs: Vec::new(), syls: Vec::new(), words: Vec::new(), phrases: Vec::new(), kind: Kind::Statement, language,
 		};
 		let mut phrase_start: usize = 0;
 		let mut text_i: usize = 0;
@@ -160,10 +200,18 @@ impl Utterance {
 		if let Some(last) = u.phrases.last_mut() && last.end == Boundary::Comma {
 			last.end = Boundary::Period;
 		}
-		u.break_long_phrases();
-		u.flap();
-		u.dark_l();
 		u.kind = u.sentence_kind();
+		u.break_long_phrases();
+		match language {
+			Language::English => {
+				u.flap();
+				u.dark_l();
+			},
+			Language::Spanish => {
+				u.assimilate_n();
+				u.soften();
+			},
+		}
 		u
 	}
 	// a punctuation token: end the phrase begun at phrase_start
@@ -218,14 +266,27 @@ impl Utterance {
 	fn sentence_kind(&self) -> Kind {
 		match self.phrases.last().map(|p| p.end) {
 			Some(Boundary::Exclaim) => Kind::Exclamation,
-			Some(Boundary::Question) => {
+			Some(Boundary::Question) => if self.has_question_word() { Kind::Wh } else { Kind::YesNo },
+			_ => Kind::Statement,
+		}
+	}
+	// a question that asks for more than a yes or no
+	fn has_question_word(&self) -> bool {
+		match self.language {
+			Language::English => {
 				let first = self.words.iter()
 					.find(|w| !w.text.is_empty())
 					.map(|w| w.text.to_lowercase())
 					.unwrap_or_default();
-				if WH_WORDS.contains(&first.as_str()) { Kind::Wh } else { Kind::YesNo }
+				WH_WORDS.contains(&first.as_str())
 			},
-			_ => Kind::Statement,
+			// any phrase may ask it: "Hola, ¿cómo estás?", "¿Cómo estás, Juan?"
+			Language::Spanish => self.phrases.iter().any(|ph| {
+				self.words[ph.words.clone()].iter()
+					.map(|w| w.text.to_lowercase())
+					.find(|text| !BEFORE_QUESTION_WORD.contains(&text.as_str()))
+					.is_some_and(|text| SPANISH_QUESTION_WORDS.contains(&text.as_str()))
+			}),
 		}
 	}
 	fn break_long_phrases(&mut self) {
@@ -249,19 +310,11 @@ impl Utterance {
 		for j in words.start + 1..words.end {
 			let left = syls(words.start..j);
 			if left < MIN_PIECE_SYL || total - left < MIN_PIECE_SYL || self.words[j - 1].function { continue; }
-			let text = self.words[j].text.to_lowercase();
-			let prev = self.words[j - 1].text.to_lowercase();
-			if NUMBER_WORDS.contains(&prev.as_str()) { continue; }
-			let score = if BREAK_BEFORE.contains(&text.as_str()) && !self.joins_modified_words(j) {
-				3.0
-			} else if PREPOSITIONS.contains(&text.as_str()) && !prev.ends_with("ed") && !prev.ends_with("ly")
-				&& !PREPOSITION_VERBS.contains(&prev.as_str()) {
-				// not after a verb that takes the preposition ("carried | on", "believe | in"),
-				// nor after an adverb ("depends considerably | upon", "is currently | on")
-				2.0
-			} else {
-				continue
+			let score = match self.language {
+				Language::English => self.break_score(j),
+				Language::Spanish => self.spanish_break_score(j),
 			};
+			let Some(score) = score else { continue };
 			let value = score - 2.0 * (left as f32 / total as f32 - 0.5).abs();
 			if best.is_none_or(|(v, _)| value > v) { best = Some((value, j)); }
 		}
@@ -269,6 +322,26 @@ impl Utterance {
 		let mut out = self.pieces(words.start..j, Boundary::Minor);
 		out.extend(self.pieces(j..words.end, end));
 		out
+	}
+	// how good a place for a break is before word j; None for no place at all
+	fn break_score(&self, j: usize) -> Option<f32> {
+		let text = self.words[j].text.to_lowercase();
+		let prev = self.words[j - 1].text.to_lowercase();
+		if NUMBER_WORDS.contains(&prev.as_str()) { return None; }
+		if BREAK_BEFORE.contains(&text.as_str()) && !self.joins_modified_words(j) { return Some(3.0); }
+		// not after a verb that takes the preposition ("carried | on", "believe | in"),
+		// nor after an adverb ("depends considerably | upon", "is currently | on")
+		let bound = prev.ends_with("ed") || prev.ends_with("ly") || PREPOSITION_VERBS.contains(&prev.as_str());
+		if PREPOSITIONS.contains(&text.as_str()) && !bound { return Some(2.0); }
+		None
+	}
+	fn spanish_break_score(&self, j: usize) -> Option<f32> {
+		let text = self.words[j].text.to_lowercase();
+		let prev = self.words[j - 1].text.to_lowercase();
+		if SPANISH_NUMBER_WORDS.contains(&prev.as_str()) { return None; }
+		if SPANISH_BREAK_BEFORE.contains(&text.as_str()) { return Some(3.0); }
+		if SPANISH_PREPOSITIONS.contains(&text.as_str()) { return Some(2.0); }
+		None
 	}
 	// "and" or "or" at word j joins two words after a modifier, likely two adjectives:
 	// "a very resilient | and deadly", "a thoroughly handsome | and enjoyable"
@@ -310,6 +383,39 @@ impl Utterance {
 			if !vowel_after { self.segs[i].phone = LX; }
 		}
 	}
+	// the phone before segment i, None after a pause
+	fn phone_before(&self, i: usize) -> Option<u8> {
+		let prev = i.checked_sub(1)?;
+		(self.phrase_of_seg(prev) == self.phrase_of_seg(i)).then(|| self.segs[prev].phone)
+	}
+	fn assimilate_n(&mut self) {
+		// an n is made where the next consonant is, in the next word too: "un café", "un poco"
+		for i in 1..self.segs.len() {
+			if self.phone_before(i) != Some(N) { continue; }
+			match self.segs[i].phone {
+				K | KK | G | GH | HH => self.segs[i - 1].phone = NG,
+				P | PP | B | BH | M => self.segs[i - 1].phone = M,
+				_ => {},
+			}
+		}
+	}
+	fn soften(&mut self) {
+		// b, d and g close fully only after a pause or a nasal, and d after an l: "un día", "el día"
+		for i in 0..self.segs.len() {
+			let soft = match self.segs[i].phone {
+				B => BH,
+				D => DH,
+				G => GH,
+				_ => continue,
+			};
+			let keeps_closure = match self.phone_before(i) {
+				None | Some(M | N | NG) => true,
+				Some(L) => soft == DH,
+				_ => false,
+			};
+			if !keeps_closure { self.segs[i].phone = soft; }
+		}
+	}
 	fn close_word(&mut self) {
 		// split the last word into syllables once it has all its phones.
 		// drop a word boundary with no phones after it
@@ -322,6 +428,10 @@ impl Utterance {
 		let segs = self.words[w].segs.clone();
 		let nuclei: Vec<usize> = segs.clone().filter(|&i| is_vowel(self.segs[i].phone)).collect();
 		let first_syl = self.syls.len();
+		let is_onset = match self.language {
+			Language::English => is_legal_onset,
+			Language::Spanish => is_spanish_onset,
+		};
 		if nuclei.is_empty() {
 			self.syls.push(Syl { segs: segs.clone(), nucleus: None, stress: 0, word: w });
 		} else {
@@ -331,7 +441,7 @@ impl Utterance {
 					Some(&next) => {
 						// longest legal onset before the next nucleus goes with it
 						let phones: Vec<u8> = (n + 1..next).map(|i| self.segs[i].phone).collect();
-						let split = (0..=phones.len()).find(|&j| is_legal_onset(&phones[j..])).unwrap_or(phones.len());
+						let split = (0..=phones.len()).find(|&j| is_onset(&phones[j..])).unwrap_or(phones.len());
 						n + 1 + split
 					},
 					None => segs.end,
@@ -645,6 +755,90 @@ mod tests {
 		// b 'ah t ax n
 		let u = Utterance::build(&[CW, 39, 17, 76, 36, 64, PERIOD], &["button"]);
 		assert_eq!(phones(&u), vec![9, 3, 36, 6, 27]);
+	}
+
+	// Spanish words and , . ? marks, all with spaces between
+	fn spanish(text: &str) -> Utterance {
+		let mut tokens = Vec::new();
+		let mut texts = Vec::new();
+		for word in text.split(' ') {
+			match word {
+				"," => tokens.push(COMMA),
+				"." => tokens.push(PERIOD),
+				"?" => tokens.push(QMARK),
+				_ => {
+					tokens.push(if crate::_lts_es::is_function_word(word) { FW } else { CW });
+					tokens.extend(crate::_lts_es::word(word));
+					texts.push(word);
+				},
+			}
+		}
+		Utterance::build_in(Language::Spanish, &tokens, &texts)
+	}
+
+	#[test]
+	fn b_d_g_are_soft_except_after_a_pause_a_nasal_or_l() {
+		let cases: [(&str, &[u8]); 9] = [
+			("día .", &[D, I, A]),
+			("los días .", &[L, O, S, DH, I, A, S]),
+			("un día .", &[U, N, D, I, A]),
+			("el día .", &[E, L, D, I, A]),
+			("la boda .", &[L, A, BH, O, DH, A]),
+			("el gol .", &[E, L, GH, O, L]),
+			("un gol .", &[U, NG, G, O, L]),
+			("sí , da .", &[S, I, D, A]),
+			("todo .", &[TT, O, DH, O]),
+		];
+		for (text, said) in cases { assert_eq!(phones(&spanish(text)), said, "{}", text); }
+	}
+
+	#[test]
+	fn n_takes_the_place_of_the_next_consonant() {
+		let cases: [(&str, &[u8]); 5] = [
+			("un café .", &[U, NG, KK, A, F, E]),
+			("un poco .", &[U, M, PP, O, KK, O]),
+			("un vaso .", &[U, M, B, A, S, O]),
+			("un año .", &[U, N, A, N, Y, O]),
+			("son , pan .", &[S, O, N, PP, A, N]),
+		];
+		for (text, said) in cases { assert_eq!(phones(&spanish(text)), said, "{}", text); }
+	}
+
+	#[test]
+	fn a_spanish_question_with_a_question_word_falls() {
+		for text in [
+			"dónde estás ?", "de dónde eres ?", "y por qué no ?", "hola , cómo estás ?",
+			"cómo estás , juan ?", "Qué es ?",
+		] {
+			assert_eq!(spanish(text).kind, Kind::Wh, "{}", text);
+		}
+		for text in ["sabes qué hora es ?", "quieres un café ?", "que no ?", "y ?"] {
+			assert_eq!(spanish(text).kind, Kind::YesNo, "{}", text);
+		}
+		assert_eq!(spanish("qué bien .").kind, Kind::Statement);
+	}
+
+	#[test]
+	fn spanish_syllables() {
+		let syllables = |text| {
+			let u = spanish(text);
+			(0..u.syls.len()).map(|i| syl_phones(&u, i).len()).collect::<Vec<_>>()
+		};
+		assert_eq!(syllables("esta ."), [2, 2]);
+		assert_eq!(syllables("prueba ."), [4, 2]);
+		assert_eq!(syllables("otro ."), [1, 3]);
+		assert_eq!(syllables("niño ."), [2, 3]);
+		assert_eq!(syllables("hablar ."), [1, 4]);
+		assert_eq!(syllables("cansado ."), [3, 2, 2]);
+	}
+
+	#[test]
+	fn a_long_spanish_phrase_breaks_before_a_conjunction_but_not_inside_a_number() {
+		let u = spanish("mañana vamos a comer pescado en la playa y volvemos tarde a casa .");
+		assert_eq!(u.phrases.len(), 2);
+		assert_eq!(u.words[u.phrases[1].words.start].text, "y");
+		let u = spanish("mañana compramos cuarenta y cinco manzanas maduras .");
+		assert_eq!(u.phrases.len(), 1);
 	}
 
 	#[test]

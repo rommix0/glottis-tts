@@ -52,7 +52,7 @@ first consonants their time ahead of the beat.
 use core::f32::consts::PI;
 use core::ops::Range;
 use alloc::{format, string::String, vec, vec::Vec};
-use crate::{SpeechSink, Speaker, normalize, release_phone, run_synth};
+use crate::{Language, SpeechSink, Speaker, normalize, release_phone, run_synth};
 use crate::{_synth, _vtm::m_sr};
 use crate::_vtm::Voice;
 use crate::_dread::dictreader;
@@ -584,6 +584,7 @@ fn phrases(tones: &[Tone], spans: &[Span]) -> Vec<Range<usize>> {
 pub(crate) fn rap_utterance(spans: &[Span], first_seg: usize) -> (Utterance, Vec<usize>) {
 	let mut utt = Utterance {
 		segs: Vec::new(), syls: Vec::new(), words: Vec::new(), phrases: Vec::new(), kind: Kind::Statement,
+		language: Language::English,
 	};
 	let mut stream: Vec<usize> = Vec::new();
 	let mut seg = first_seg;

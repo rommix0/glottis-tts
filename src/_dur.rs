@@ -10,9 +10,12 @@ the rules stretch only the part above the minimum; a rate below 1 stretches the 
 a rate above 1 leaves the lengths as they are: the synthesizer plays them faster (clock_speed), so a
 segment's transitions and bursts still fit inside it.
 
+spanish has a length per phone and two rules (spanish_ms): its syllables are nearly even.
+
 */
 use crate::_utt::{Utterance, Boundary, is_vowel, is_voiced, is_obstruent, is_stop};
 use crate::_phone::*;
+use crate::Language;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -47,6 +50,12 @@ const SYLLABIC_L_SCHWA:       f32 = 0.5;		// the schwa of a syllabic (dark) l ("
 const GLIDE_THROUGH:          f32 = 0.3;		// a w or y a vowel glides through into the next one ("follower")
 const BEFORE_DENTAL:          f32 = 0.5;		// an s, z, f or v runs into a th or dh after it ("sixths", "twelfth")
 const ACCENTED_VOWEL:         f32 = 1.25;		// the vowel that carries a pitch accent
+
+// spanish lengths, tuned by ear
+const SPANISH_VOWEL_MS:    f32 = 82.0;
+const SPANISH_STRESSED_MS: f32 = 105.0;
+const SPANISH_FINAL_VOWEL: f32 = 1.45;		// the last vowel of a phrase
+const SPANISH_FINAL_CODA:  f32 = 1.25;		// and the consonants after it
 
 pub fn phone_dur(p: u8) -> PhoneDur {
 	match p {
@@ -123,11 +132,57 @@ pub fn assign(utt: &mut Utterance) {
 		for n in utt.accented_vowels(k) { accented[n] = true; }
 	}
 	for i in 0..utt.segs.len() {
-		let (factor, rules) = rule_factor(utt, i, accented[i]);
-		let pd = phone_dur(utt.segs[i].phone);
+		let (ms, rules) = match utt.language {
+			Language::English => english_ms(utt, i, accented[i]),
+			Language::Spanish => spanish_ms(utt, i),
+		};
 		let rate = utt.words[utt.segs[i].word].rate;
-		utt.segs[i].dur_ms = (pd.min + (pd.inherent - pd.min) * factor / TEMPO) / planned_rate(rate);
+		utt.segs[i].dur_ms = ms / planned_rate(rate);
 		utt.segs[i].rules = rules;
+	}
+}
+
+fn english_ms(utt: &Utterance, i: usize, accented: bool) -> (f32, Vec<&'static str>) {
+	let (factor, rules) = rule_factor(utt, i, accented);
+	let pd = phone_dur(utt.segs[i].phone);
+	(pd.min + (pd.inherent - pd.min) * factor / TEMPO, rules)
+}
+
+fn spanish_ms(utt: &Utterance, i: usize) -> (f32, Vec<&'static str>) {
+	let seg = &utt.segs[i];
+	let ms = match seg.phone {
+		p if is_vowel(p) => if seg.stress == 0 { SPANISH_VOWEL_MS } else { SPANISH_STRESSED_MS },
+		p => spanish_consonant(p),
+	};
+	if !utt.is_last_syl_of_phrase(seg.syl) { return (ms, Vec::new()); }
+	match utt.syls[seg.syl].nucleus {
+		Some(n) if i == n => (ms * SPANISH_FINAL_VOWEL, vec!["phrase-final"]),
+		Some(n) if i > n  => (ms * SPANISH_FINAL_CODA, vec!["phrase-final"]),
+		_ => (ms, Vec::new()),
+	}
+}
+
+fn spanish_consonant(p: u8) -> f32 {
+	match p {
+		P | PP => 80.0,
+		T | TT => 78.0,
+		K | KK => 82.0,
+		B      => 65.0,
+		D      => 60.0,
+		G      => 62.0,
+		BH     => 48.0,
+		DH     => 45.0,
+		GH     => 48.0,
+		F      => 85.0,
+		S | SH => 88.0,
+		HH     => 70.0,
+		CH     => 100.0,
+		M      => 65.0,
+		N | NG => 60.0,
+		L      => 60.0,
+		DX     => 28.0,
+		W | Y  => 45.0,
+		_      => phone_dur(p).inherent / TEMPO,		// an English phone given in [[ph]]
 	}
 }
 
@@ -332,6 +387,26 @@ mod tests {
 		let ratio = stretch(&u, 1) / stretch(&u, 4);
 		assert!((ratio - ACCENTED_VOWEL).abs() < 0.01, "ratio {}", ratio);
 		assert!((stretch(&u, 0) - stretch(&u, 3)).abs() < 0.01, "the consonants keep their length");
+	}
+
+	#[test]
+	fn spanish_lengths() {
+		// "pan, pasas": the closing vowel and n are longer, and a rate below 1 stretches everything
+		let mut tokens = vec![CW];
+		tokens.extend(crate::_lts_es::word("pan"));
+		tokens.extend([COMMA, CW]);
+		tokens.extend(crate::_lts_es::word("pasas"));
+		tokens.push(PERIOD);
+		let mut u = Utterance::build_in(Language::Spanish, &tokens, &["pan", "pasas"]);
+		let expected = [80.0, 105.0 * 1.45, 60.0 * 1.25, 80.0, 105.0, 88.0, 82.0 * 1.45, 88.0 * 1.25];
+		for rate in [1.0, 0.5] {
+			for w in &mut u.words { w.rate = rate; }
+			assign(&mut u);
+			assert_eq!(u.segs.len(), expected.len());
+			for (s, ms) in u.segs.iter().zip(expected) {
+				assert!((s.dur_ms * rate - ms).abs() < 0.01, "phone {}: {} ms at rate {}", s.phone, s.dur_ms, rate);
+			}
+		}
 	}
 
 	#[test]
