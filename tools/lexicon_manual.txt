@@ -307,3 +307,49 @@ p f f t	p f t
 p s s t	p s t
 p s t	p s t
 t s k	t s k
+a d z e	'ae d z
+a u g u s t	'ao g ax s t
+a w e	'ao
+a w e i g h	ax w 'ey
+a w e s o m e	'ao s ax m
+a w e s o m e l y	'ao s ax m l iy
+a w e s t r u c k	'ao s t r "ah k
+a w f u l	'ao f ax l
+a w f u l l y	'ao f l iy
+a w k w a r d	'ao k w axr d
+a w l	'ao lx
+b e t e l	b 'iy t ax l
+b o g i e	b 'ow g iy
+c a u l	k 'ao lx
+c a u l k	k 'ao k
+c a u s a t i v e	k 'ao z ax t ix v
+c a u s e	k 'ao z
+c a u s e d	k 'ao z d
+c a u s e s	k 'ao z ax z
+c a u s e w a y	k 'ao z w "ey
+c a u s i n g	k 'ao z ix ng
+c a u s t i c	k 'ao s t ix k
+c e s s i o n	s 'eh sh ax n
+c o u g h	k 'ao f
+c o u g h e r	k 'ao f axr
+c o u g h i n g	k 'ao f ix ng
+d o u c e	d 'uw s
+f a i l l e	f 'ay lx
+f i a n c e e	f iy 'aa n s "ey
+f u z e	f y 'uw z
+g a m b o l	g 'ae m b ax l
+h e r t z	hh 'er t s
+n e e	n 'ey
+p i l a t e	p 'ay lx ax t
+p l a i c e	p l 'ey s
+p r e c i s i a n	p r iy s 'ih zh ax n
+q u o i n	k 'oy n
+r h e u m	r 'uw m
+r o u s e	r 'aw z
+t a u p e	t 'ow p
+t e r n	t 'er n
+t h y m e	t 'ay m
+t u l l e	t 'uw lx
+v i c t u a l	v 'ih t ax l
+w e a l d	w 'iy lx d
+w h i r	w 'er

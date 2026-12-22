@@ -29,6 +29,7 @@ is written.
 import json
 import os
 import random
+import re
 import sys
 
 import numpy as np
@@ -225,15 +226,23 @@ def last_kind(i):
 
 # suffix, how the stem was spelled before it, phones (or the -s / -ed rule); the first that fits on a known stem wins
 SUFFIXES = [('ness', ('', 'i'), ['n', 'ax', 's']), ('less', ('', 'i'), ['l', 'ax', 's']), ('ful', ('', 'i'), ['f', 'ax', 'l']),
-            ('ing', ('', 'e', 'double'), ['ix', 'ng']), ('ies', ('y',), ['z']), ('ied', ('y',), ['d']),
-            ('ed', ('', 'e', 'double'), 'ed'), ("'s", ('',), 's'), ('ly', ('',), ['l', 'iy']),
+            ('ing', ('short', '', 'e', 'double'), ['ix', 'ng']), ('ies', ('y',), ['z']), ('ied', ('y',), ['d']),
+            ('ed', ('short', '', 'e', 'double'), 'ed'), ("'s", ('',), 's'), ('ly', ('',), ['l', 'iy']),
             ('es', ('sibilant',), 's'), ('s', ('',), 's')]
 MIN_STEM = 3
 
 
+# one syllable with a single vowel letter and a single consonant after it ("slop", "quot"); it would double its last
+# letter before -ed and -ing, so an undoubled one lost an e
+SHORT = re.compile('(?:[^aeiouy]*|[^aeiouy]*qu)[aeiouy][^aeiouywx]')
+
+
 def stems(s, ways):
     for way in ways:
-        if way == '':
+        if way == 'short':
+            if SHORT.fullmatch(s):
+                yield s + 'e'
+        elif way == '':
             yield s
         elif way == 'e':
             yield s + 'e'

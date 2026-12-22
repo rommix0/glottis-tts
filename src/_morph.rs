@@ -17,7 +17,7 @@ const MIN_STEM: usize = 3;
 
 // how a suffix changes the stem's spelling (Way), and the suffix's phones (Ending)
 #[derive(Clone, Copy)]
-enum Way { Same, AddE, AddY, IToY, Undouble, Sibilant }
+enum Way { ShortAddE, Same, AddE, AddY, IToY, Undouble, Sibilant }
 #[derive(Clone, Copy)]
 enum Ending { Phones(&'static [u8]), S, Ed }
 
@@ -25,10 +25,10 @@ const SUFFIXES: [(&str, &[Way], Ending); 11] = [
 	("ness", &[Way::Same, Way::IToY], Ending::Phones(&[PH_N, PH_AX, PH_S])),
 	("less", &[Way::Same, Way::IToY], Ending::Phones(&[PH_L, PH_AX, PH_S])),
 	("ful",  &[Way::Same, Way::IToY], Ending::Phones(&[PH_F, PH_AX, PH_L])),
-	("ing",  &[Way::Same, Way::AddE, Way::Undouble], Ending::Phones(&[PH_IX, PH_NG])),
+	("ing",  &[Way::ShortAddE, Way::Same, Way::AddE, Way::Undouble], Ending::Phones(&[PH_IX, PH_NG])),
 	("ies",  &[Way::AddY], Ending::Phones(&[PH_Z])),
 	("ied",  &[Way::AddY], Ending::Phones(&[PH_D])),
-	("ed",   &[Way::Same, Way::AddE, Way::Undouble], Ending::Ed),
+	("ed",   &[Way::ShortAddE, Way::Same, Way::AddE, Way::Undouble], Ending::Ed),
 	("'s",   &[Way::Same], Ending::S),
 	("ly",   &[Way::Same], Ending::Phones(&[PH_L, PH_IY])),
 	("es",   &[Way::Sibilant], Ending::S),
@@ -43,9 +43,20 @@ pub fn known(w: &str) -> bool {
 	KNOWN.binary_search(&fnv(w)).is_ok()
 }
 
+// one syllable with a single vowel letter and a single consonant after it ("slop", "quot"); it would double its
+// last letter before -ed and -ing, so an undoubled one lost an e
+fn is_short(s: &str) -> bool {
+	let is_vowel = |c: &u8| b"aeiouy".contains(c);
+	let Some((last, rest)) = s.as_bytes().split_last() else { return false };
+	let Some((vowel, onset)) = rest.split_last() else { return false };
+	let onset = onset.strip_suffix(b"qu").unwrap_or(onset);
+	!is_vowel(last) && !b"wx".contains(last) && is_vowel(vowel) && !onset.iter().any(is_vowel)
+}
+
 fn stem(s: &str, way: Way) -> Option<String> {
 	let b = s.as_bytes();
 	match way {
+		Way::ShortAddE => if is_short(s) { stem(s, Way::AddE) } else { None },
 		Way::Same => Some(s.to_string()),
 		Way::AddE => Some(format!("{}e", s)),
 		Way::AddY => Some(format!("{}y", s)),
@@ -128,6 +139,26 @@ mod tests {
 		assert_eq!(ending(Ending::Ed, &[PH_T]), vec![PH_IX, PH_D]);
 		assert_eq!(ending(Ending::Ed, &[PH_S]), vec![PH_T]);
 		assert_eq!(ending(Ending::Ed, &[PH_N]), vec![PH_D]);
+	}
+
+	fn say(w: &str) -> Vec<u8> {
+		let mut r = dictreader::new();
+		compose(w, &mut |s| r.lookup(s), 2).unwrap_or_default()
+	}
+
+	#[test]
+	fn an_undoubled_short_stem_lost_an_e() {
+		assert_eq!(say("sloped"), [say("slope"), vec![PH_T]].concat());
+		assert_eq!(say("poled"), [say("pole"), vec![PH_D]].concat());
+		assert_eq!(say("slopped"), [say("slop"), vec![PH_T]].concat());
+	}
+
+	#[test]
+	fn homophones_sound_the_same() {
+		for (a, b) in [("tern", "turn"), ("thyme", "time"), ("hertz", "hurts"), ("caul", "call"), ("rheum", "room"),
+			("fiancee", "fiance"), ("cession", "session"), ("betel", "beetle")] {
+			assert_eq!(say(a), say(b), "{} and {}", a, b);
+		}
 	}
 
 	#[test]
