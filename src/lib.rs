@@ -1433,7 +1433,9 @@ mod tests {
 			("The sow ate.", "the sow ate"), ("a fat sow", "fat sow"),
 			("People object to it.", "people object to"), ("Object to it.", "object to it"),
 			("the object to buy", "the OBJECT to"), ("objects to find", "OBJECTS to find"),
-			("two objects to the left", "two OBJECTS to"), ("She strongly objects to the plan.", "strongly objects to")]);
+			("two objects to the left", "two OBJECTS to"), ("She strongly objects to the plan.", "strongly objects to"),
+			("John objects to the plan.", "john objects to"), ("The mayor objects to her new idea.", "mayor objects to"),
+			("Add objects to the scene.", "OBJECTS to the scene")]);
 	}
 
 	#[test]

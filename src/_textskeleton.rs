@@ -517,6 +517,11 @@ impl engine {
 		const CRYING: &[&str] = &["eye", "eyes", "cheek", "cheeks", "face"];
 		// "wound" before these is the past of "wind" ("wound up")
 		const WOUND_NEXT: &[&str] = &["up", "down", "around", "round", "through", "back", "tightly"];
+		// what people object to ("John objects to the new plan"), unlike "add objects to the scene"
+		const OPPOSED: &[&str] = &["amendment", "bill", "change", "changes", "charge", "claim", "comment", "decision",
+			"deal", "fact", "idea", "law", "merger", "motion", "notion", "plan", "plans", "policy", "proposal",
+			"question", "request", "rule", "rules", "ruling", "suggestion", "tax", "terms", "treatment", "use", "war",
+			"way"];
 		// "sow" before these is planting ("sow seeds", "sow doubt")
 		const SOWN: &[&str] = &["seed", "seeds", "crops", "wheat", "corn", "discord", "doubt", "doubts", "division",
 			"chaos", "confusion"];
@@ -1121,6 +1126,7 @@ impl engine {
 			let ahead = String::from_utf8_lossy(&a[n..]).to_ascii_lowercase();
 			let clause = ahead.split(['.', ',', ';', ':', '!', '?']).next().unwrap_or("");
 			let crying = clause.split_whitespace().any(|w| CRYING.contains(&w));
+			let opposed = clause.split_whitespace().skip(1).take(4).any(|w| OPPOSED.contains(&w));
 			let rip = RIP_NEXT.contains(&next.as_str()) && !crying;
 			let pair = STRESS_PAIRS.iter().find(|p| p.0 == w);
 			// the cues only look one word either side, so they miss a verb or noun further off
@@ -1136,7 +1142,7 @@ impl engine {
 						| "under"));
 				// "people object to it", "she strongly objects to the plan", not "two objects to the left"
 				let verb = verb || (!noun && next == "to" && (w == "object" || (w == "objects"
-					&& (b.ends_with("ly") || matches!(next2.as_str(), "it" | "them" | "being")))));
+					&& (opposed || b.ends_with("ly") || matches!(next2.as_str(), "it" | "them" | "being")))));
 				Some(if verb { cap_verb } else if noun { !cap_verb } else { cap_verb == default_verb })
 			} else {
 				match w.as_str() {
