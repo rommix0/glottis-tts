@@ -164,7 +164,7 @@ fn spanish_ms(utt: &Utterance, i: usize) -> (f32, Vec<&'static str>) {
 	}
 }
 
-fn spanish_consonant(p: u8) -> f32 {
+pub fn spanish_consonant(p: u8) -> f32 {
 	match p {
 		P | PP => 80.0,
 		T | TT => 78.0,

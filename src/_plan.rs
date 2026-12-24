@@ -112,10 +112,10 @@ impl Singer {
 	/// and apart. Between a line's first and last point it is sung exactly as drawn. Rapping leaves them out.
 	pub fn plan(&mut self, notes: &[Note<'_>], drawn: &[Vec<(f32, f32)>]) -> Plan {
 		let mut stream = Stream::new();
-		let (mut melody, spans) = arrange(notes, &mut self.dict, stream.clock, self.humanize, self.seed);
+		let (mut melody, spans) = arrange(notes, &mut self.reader, stream.clock, self.humanize, self.seed);
 		melody.drawn = drawn.iter().filter(|line| !line.is_empty()).cloned().collect();
 		let mut contour = rap_contour();
-		let (utt, segs) = rap_utterance(&spans, 0);
+		let (utt, segs) = rap_utterance(&spans, self.reader.language, 0);
 		contour.add_utterance(&utt, &segs);
 		// an engine that is only loaded, for what it leaves out of the phones' lengths
 		let mut timer = singing_engine();

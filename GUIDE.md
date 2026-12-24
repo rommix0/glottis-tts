@@ -152,7 +152,7 @@ inside one:
   - Not read well yet: Roman numerals ("siglo XXI"), initials ("J. García"),
     acronyms that need spelling ("DNI"), phone numbers and ranges ("10-20").
     Write them out, or use [[spell]].
-  - Singer's lyrics are English only.
+  - Singer sings in Spanish too, see section 7.
 
 ## 5. FLOAT SAMPLES AND TIMING (LIP SYNC)
 Speaker::speak with your own SpeechSink gives more than 16-bit samples: each
@@ -306,6 +306,10 @@ tempo while it moves. plan.len() is its length in samples.
 
 singer.syllables("morning") is 2: how many notes a lyric can be spread over.
 
+singer.set_language(Language::Spanish) reads the lyrics as Spanish. Words in
+one lyric share a syllable where their vowels meet: "te amo" is two (tea-mo),
+but "te" and "amo" on notes of their own are three.
+
 To rap the notes instead, set singer.style = Style::Rap. The timing stays
 the same, but the pitch is spoken: the voice's own, with the ups and downs of
 speech in place of the melody's. A rest ends a phrase.
@@ -333,7 +337,7 @@ Options:
     --voice N         voice 0 to 7
     --whisper         whisper instead of voicing (also with --sing)
     --rate R          speaking rate, 0.5 to 4.0 (default 1.0)
-    --lang L          language of the text: en (default) or es, Spanish
+    --lang L          language of the text or song: en (default) or es, Spanish
     --16bit           with --wav, 16-bit samples instead of 32-bit float
     --text            print the normalized text instead of speaking
     --trace           print each word's and segment's plan

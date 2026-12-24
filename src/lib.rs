@@ -674,7 +674,7 @@ impl Speaker {
 				Language::English => {
 					Self::word_tokens(&mut reading.word, &mut reading.dict_reader, &mut draft.tokens, &mut draft.texts);
 				},
-				Language::Spanish => Self::spanish_word(&mut reading.word, draft),
+				Language::Spanish => Self::spanish_word(&mut reading.word, &mut draft.tokens, &mut draft.texts),
 			}
 			if draft.is_sentence() {
 				self.marked_sentence(&draft.tokens, &draft.texts, &draft.marks, out).await?;
@@ -687,7 +687,7 @@ impl Speaker {
 	}
 
 	// take the word or pause mark out of wbuf and add it to the sentence
-	fn spanish_word(wbuf: &mut cbuf, draft: &mut Draft) {
+	pub(crate) fn spanish_word(wbuf: &mut cbuf, tokens: &mut Vec<u8>, texts: &mut Vec<String>) {
 		let mut word = Vec::new();
 		while wbuf.is_not_empty() {
 			word.push(wbuf.read());
@@ -695,14 +695,14 @@ impl Speaker {
 		}
 		let word = String::from_utf8_lossy(&word);
 		if let Some(mark) = mark_token(word.as_bytes()[0]) {
-			draft.tokens.push(mark);
+			tokens.push(mark);
 			return;
 		}
 		let phones = _lts_es::word(&word);
 		if phones.is_empty() { return; }
-		draft.tokens.push(if _lts_es::is_function_word(&word) { TOKEN_FW } else { TOKEN_CW });
-		draft.tokens.extend(phones);
-		draft.texts.push(word.into_owned());
+		tokens.push(if _lts_es::is_function_word(&word) { TOKEN_FW } else { TOKEN_CW });
+		tokens.extend(phones);
+		texts.push(word.into_owned());
 	}
 
 	// read an inline command and place it in the sentence being gathered; a bad one is left out

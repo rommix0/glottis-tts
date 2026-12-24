@@ -17,7 +17,7 @@ use alloc::{string::String, vec, vec::Vec};
 const TAP_MS:        f32 = 24.0;
 const OPENING_MS:    f32 = 14.0;
 // after a pause the voice starts this long before the first tap, or silence would hide it
-const TRILL_LEAD_MS: f32 = 32.0;
+pub const TRILL_LEAD_MS: f32 = 32.0;
 
 // phone classes
 pub fn is_vowel(p: u8) -> bool {
@@ -168,6 +168,7 @@ const BEFORE_QUESTION_WORD: [&str; 16] = [
 ];
 
 impl Utterance {
+	#[cfg(test)]
 	pub fn build(tokens: &[u8], texts: &[impl AsRef<str>]) -> Utterance {
 		Self::build_in(Language::English, tokens, texts)
 	}
@@ -398,31 +399,13 @@ impl Utterance {
 		(self.phrase_of_seg(prev) == self.phrase_of_seg(i)).then(|| self.segs[prev].phone)
 	}
 	fn assimilate_n(&mut self) {
-		// an n is made where the next consonant is, in the next word too: "un café", "un poco"
 		for i in 1..self.segs.len() {
-			if self.phone_before(i) != Some(N) { continue; }
-			match self.segs[i].phone {
-				K | KK | G | GH | HH => self.segs[i - 1].phone = NG,
-				P | PP | B | BH | M => self.segs[i - 1].phone = M,
-				_ => {},
-			}
+			if self.phone_before(i) == Some(N) { self.segs[i - 1].phone = n_before(self.segs[i].phone); }
 		}
 	}
 	fn soften(&mut self) {
-		// b, d and g close fully only after a pause or a nasal, and d after an l: "un día", "el día"
 		for i in 0..self.segs.len() {
-			let soft = match self.segs[i].phone {
-				B => BH,
-				D => DH,
-				G => GH,
-				_ => continue,
-			};
-			let keeps_closure = match self.phone_before(i) {
-				None | Some(M | N | NG) => true,
-				Some(L) => soft == DH,
-				_ => false,
-			};
-			if !keeps_closure { self.segs[i].phone = soft; }
+			self.segs[i].phone = softened(self.segs[i].phone, self.phone_before(i));
 		}
 	}
 	// play each trill as taps, as many as fit its length. done last, once lengths and notes are set
@@ -515,19 +498,51 @@ impl Utterance {
 	}
 }
 
-// a trill's segments: taps with openings between
+// a Spanish n is made where the next consonant is, in the next word too: "un café", "un poco"
+pub fn n_before(next: u8) -> u8 {
+	match next {
+		K | KK | G | GH | HH => NG,
+		P | PP | B | BH | M => M,
+		_ => N,
+	}
+}
+
+// a Spanish b, d and g close fully only after a pause (None) or a nasal, and d after an l: "un día", "el día"
+pub fn softened(phone: u8, before: Option<u8>) -> u8 {
+	let soft = match phone {
+		B => BH,
+		D => DH,
+		G => GH,
+		_ => return phone,
+	};
+	let keeps_closure = match before {
+		None | Some(M | N | NG) => true,
+		Some(L) => soft == DH,
+		_ => false,
+	};
+	if keeps_closure { phone } else { soft }
+}
+
+// a trill this long as phones and their lengths: taps with openings between
+pub fn trill_taps(ms: f32) -> Vec<(u8, f32)> {
+	let taps = libm::roundf((ms + OPENING_MS) / (TAP_MS + OPENING_MS)).max(1.0);
+	let stretch = ms / (taps * TAP_MS + (taps - 1.0) * OPENING_MS);
+	let mut parts = Vec::new();
+	for k in 0..taps as usize {
+		if k > 0 { parts.push((AX, OPENING_MS * stretch)); }
+		parts.push((DX, TAP_MS * stretch));
+	}
+	parts
+}
+
+// a trill's segments
 fn trill(seg: &Seg, after_pause: bool) -> Vec<Seg> {
-	let taps = libm::roundf((seg.dur_ms + OPENING_MS) / (TAP_MS + OPENING_MS)).max(1.0);
-	let stretch = seg.dur_ms / (taps * TAP_MS + (taps - 1.0) * OPENING_MS);
 	let part = |phone: u8, ms: f32| Seg {
 		phone, stress: 0, word: seg.word, syl: seg.syl, dur_ms: ms, rules: vec!["trill"], glide: false, note: seg.note,
 	};
 	let mut parts = Vec::new();
 	if after_pause { parts.push(part(AX, TRILL_LEAD_MS)); }
-	for k in 0..taps as usize {
-		if k > 0 { parts.push(part(AX, OPENING_MS * stretch)); }
-		parts.push(part(DX, TAP_MS * stretch));
-	}
+	parts.extend(trill_taps(seg.dur_ms).into_iter().map(|(phone, ms)| part(phone, ms)));
 	parts
 }
 

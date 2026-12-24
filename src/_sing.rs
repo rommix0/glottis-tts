@@ -11,6 +11,10 @@ notes in, sung samples out. a note has a MIDI key, a length and a lyric:
 
 a word with more syllables than notes splits its last note among the rest.
 
+in spanish, words in one lyric share a syllable where their vowels meet
+("te amo" is tea-mo), and b, d, g and n sound as the note before or after
+makes them, up to a rest.
+
 timing: a syllable's vowel starts on its note. the consonants before the
 vowel come in ahead of the beat, out of the note or rest before; the ones
 after it, and the release before a rest, close its last note. consonants
@@ -52,13 +56,14 @@ first consonants their time ahead of the beat.
 use core::f32::consts::PI;
 use core::ops::Range;
 use alloc::{format, string::String, vec, vec::Vec};
-use crate::{Language, SpeechSink, Speaker, normalize, release_phone, run_synth};
+use crate::{Language, SpeechSink, Speaker, normalize_in, release_phone, run_synth};
 use crate::{_synth, _vtm::m_sr};
 use crate::_vtm::Voice;
 use crate::_dread::dictreader;
 use crate::_utils::cbuf;
-use crate::_utt::{Utterance, Seg, Syl, Word, Phrase, Boundary, Kind, is_obstruent, is_voiced, is_vowel};
-use crate::_dur::{phone_dur, RELEASE_MS};
+use crate::_utt::{Utterance, Seg, Syl, Word, Phrase, Boundary, Kind, is_obstruent, is_plain_vowel, is_voiced, is_vowel};
+use crate::_utt::{TRILL_LEAD_MS, n_before, softened, trill_taps};
+use crate::_dur::{phone_dur, spanish_consonant, RELEASE_MS};
 use crate::_f0::{self, REF_HZ};
 use crate::_phone::*;
 
@@ -68,6 +73,7 @@ const HOLD: &str = "-";
 // timing
 const CONSONANT_SCALE:     f32 = 0.85;		// a sung consonant against its inherent speech length
 const MAX_CONSONANT_SHARE: f32 = 0.85;		// of the note or rest the consonants come out of
+const JOINED_VOWEL_MS:     f32 = 60.0;		// a Spanish vowel beside the one that holds their syllable
 const DIPHTHONG_GLIDE_MS:  f32 = 150.0;		// a held vowel keeps its first target until this long before its end
 const VOWEL_BW_SCALE:      f32 = 1.3;		// a held vowel's still formants ring on a harmonic unless wider
 const VOWEL_MIN_B2:        f32 = 130.0;		// ... and a narrower F2 rings on its harmonic all the same (ao)
@@ -233,6 +239,46 @@ struct Syllable {
 impl Syllable {
 	fn onset(&mut self) -> &mut [Sung] { &mut self.phones[..self.nucleus] }
 	fn coda(&mut self)  -> &mut [Sung] { &mut self.phones[self.nucleus + 1..] }
+	fn ends_in_vowel(&self) -> bool {
+		self.nucleus + 1 == self.phones.len() && is_plain_vowel(self.phones[self.nucleus].phone)
+	}
+	fn starts_with_vowel(&self) -> bool { self.nucleus == 0 && is_plain_vowel(self.phones[0].phone) }
+
+	// take in the next word's first syllable, where this one's vowel meets its vowel
+	fn join(&mut self, mut next: Syllable) {
+		let (own, other) = (&mut self.phones[self.nucleus], &mut next.phones[0]);
+		let stress = if own.stress == 1 || other.stress == 1 { 1 } else { own.stress.max(other.stress) };
+		if own.phone == other.phone {
+			own.stress = stress;
+			next.phones.remove(0);
+		} else {
+			let order = openness(other.phone).cmp(&openness(own.phone));
+			let next_holds = order.is_gt() || order.is_eq() && (own.stress == 0 || other.stress != 0);
+			if next_holds {
+				give_way(own);
+				other.stress = stress;
+				self.nucleus += 1;
+			} else {
+				give_way(other);
+				own.stress = stress;
+			}
+		}
+		self.phones.append(&mut next.phones);
+		self.function &= next.function;
+	}
+}
+
+// how open a Spanish vowel is: the most open one of two holds their syllable
+fn openness(vowel: u8) -> u8 {
+	match vowel { A => 2, E | O => 1, _ => 0 }
+}
+
+// a vowel beside the one that holds the syllable: short, an i or u only a glide
+fn give_way(vowel: &mut Sung) {
+	vowel.stress = 0;
+	vowel.phone = match vowel.phone { I => Y, U => W, p => p };
+	let ms = if is_plain_vowel(vowel.phone) { JOINED_VOWEL_MS } else { spanish_consonant(vowel.phone) };
+	vowel.ms = ms * CONSONANT_SCALE;
 }
 
 fn total_ms(p: &[Sung]) -> f32 { p.iter().map(|s| s.ms).sum() }
@@ -283,43 +329,78 @@ pub(crate) struct Span {
 	ms:    f32,					// the vowel's length, or the pause's
 }
 
-// the lyric's syllables, from the dictionary or letter to sound
-fn syllables(lyric: &str, dict: &mut dictreader) -> Vec<Syllable> {
-	let mut tokens: Vec<u8> = Vec::new();
-	let mut texts: Vec<String> = Vec::new();
-	let mut wbuf = cbuf::new();
-	for word in normalize(lyric).split_whitespace() {
-		wbuf.write_text(word);
-		Speaker::word_tokens(&mut wbuf, dict, &mut tokens, &mut texts);
+// what reads the lyrics
+pub(crate) struct Reader {
+	pub(crate) language: Language,
+	dict:     dictreader,
+}
+impl Reader {
+	fn new() -> Reader { Reader { language: Language::English, dict: dictreader::new() } }
+
+	// a phone's length before it is fitted into the song
+	fn consonant_ms(&self, phone: u8) -> f32 {
+		let ms = match self.language {
+			Language::English => phone_dur(phone).inherent,
+			Language::Spanish => spanish_consonant(phone),
+		};
+		ms * CONSONANT_SCALE
 	}
-	let utt = Utterance::build(&tokens, &texts);
-	let mut out = Vec::new();
-	for syl in &utt.syls {
-		let mut phones = Vec::new();
-		for i in syl.segs.clone() {
-			let s = &utt.segs[i];
-			phones.push(Sung {
-				phone:      s.phone,
-				stress:     s.stress,
-				word_start: utt.words[s.word].segs.start == i,
-				ms:         phone_dur(s.phone).inherent * CONSONANT_SCALE,
-			});
+
+	// the lyric as an utterance, from the dictionary or letter to sound
+	fn utterance(&mut self, lyric: &str) -> Utterance {
+		let mut tokens: Vec<u8> = Vec::new();
+		let mut texts: Vec<String> = Vec::new();
+		let mut wbuf = cbuf::new();
+		for word in normalize_in(self.language, lyric).split_whitespace() {
+			wbuf.write_text(word);
+			match self.language {
+				Language::English => Speaker::word_tokens(&mut wbuf, &mut self.dict, &mut tokens, &mut texts),
+				Language::Spanish => Speaker::spanish_word(&mut wbuf, &mut tokens, &mut texts),
+			}
 		}
-		// a syllable with no vowel ("hmm") holds its last sound
-		let nucleus = syl.nucleus.map_or(phones.len() - 1, |n| n - syl.segs.start);
-		out.push(Syllable { phones, nucleus, function: utt.words[syl.word].function });
+		Utterance::build_in(self.language, &tokens, &texts)
 	}
-	out
+
+	// the lyric's syllables
+	fn syllables(&mut self, lyric: &str) -> Vec<Syllable> {
+		let utt = self.utterance(lyric);
+		let mut out: Vec<Syllable> = Vec::new();
+		let mut last_phrase = 0;		// the phrase the last syllable is in
+		for syl in &utt.syls {
+			let word = &utt.words[syl.word];
+			let mut phones = Vec::new();
+			for i in syl.segs.clone() {
+				let s = &utt.segs[i];
+				phones.push(Sung {
+					phone:      s.phone,
+					stress:     s.stress,
+					word_start: word.segs.start == i,
+					ms:         self.consonant_ms(s.phone),
+				});
+			}
+			// a syllable with no vowel ("hmm") holds its last sound
+			let nucleus = syl.nucleus.map_or(phones.len() - 1, |n| n - syl.segs.start);
+			let next = Syllable { phones, nucleus, function: word.function };
+			let may_join = self.language == Language::Spanish && next.phones[0].word_start && word.phrase == last_phrase
+				&& next.starts_with_vowel();
+			last_phrase = word.phrase;
+			match out.last_mut().filter(|last| may_join && last.ends_in_vowel()) {
+				Some(last) => last.join(next),
+				None => out.push(next),
+			}
+		}
+		out
+	}
 }
 
 // what each note sings: a lyric's syllables go to its note and the "-" notes after it
-fn pieces(notes: &[Note], dict: &mut dictreader) -> Vec<Piece> {
+fn pieces(notes: &[Note], reader: &mut Reader) -> Vec<Piece> {
 	let mut out = Vec::new();
 	let mut i = 0;
 	while i < notes.len() {
 		let lyric = notes[i].lyric.trim();
 		let run = 1 + notes[i + 1..].iter().take_while(|n| n.lyric.trim() == HOLD).count();
-		let mut syls = if lyric.is_empty() || lyric == HOLD { Vec::new() } else { syllables(lyric, dict) };
+		let mut syls = if lyric.is_empty() || lyric == HOLD { Vec::new() } else { reader.syllables(lyric) };
 		// syllables left over when the notes run out split the last note
 		let last_split = syls.len().saturating_sub(run) + 1;
 		syls.reverse();
@@ -360,6 +441,42 @@ fn lay_out(pieces: Vec<Piece>, start: f64) -> (Vec<Tone>, Vec<Span>) {
 		for k in s.tones.clone() { tones[k].sung = s.syl.is_some(); }
 	}
 	(tones, spans)
+}
+
+// Spanish sounds that depend on the note beside them. inside a lyric they are already made
+fn adapt_across_notes(spans: &mut [Span]) {
+	for j in 1..spans.len() {
+		let (before, from) = spans.split_at_mut(j);
+		let (Some(prev), Some(next)) = (&mut before[j - 1].syl, &mut from[0].syl) else { continue; };
+		let last = prev.phones.len() - 1;
+		let (end, start) = (&mut prev.phones[last].phone, &mut next.phones[0].phone);
+		if *end == N { *end = n_before(*start); }
+		*start = softened(*start, Some(*end));
+	}
+}
+
+// a trill after a rest starts with a little voice
+fn lead_into_trills(spans: &mut [Span]) {
+	for j in 0..spans.len() {
+		let after_rest = j == 0 || spans[j - 1].syl.is_none();
+		let Some(syl) = spans[j].syl.as_mut().filter(|s| after_rest && s.phones[0].phone == RR) else { continue; };
+		let word_start = core::mem::replace(&mut syl.phones[0].word_start, false);
+		syl.phones.insert(0, Sung { phone: AX, stress: 0, word_start, ms: TRILL_LEAD_MS });
+		syl.nucleus += 1;
+	}
+}
+
+// play each trill as taps, as many as fit the length it was given
+fn split_trills(spans: &mut [Span]) {
+	for syl in spans.iter_mut().filter_map(|s| s.syl.as_mut()) {
+		let Some(at) = syl.phones.iter().position(|p| p.phone == RR) else { continue; };
+		let trill = syl.phones.remove(at);
+		let taps = trill_taps(trill.ms);
+		if at < syl.nucleus { syl.nucleus += taps.len() - 1; }
+		for (k, (phone, ms)) in taps.into_iter().enumerate() {
+			syl.phones.insert(at + k, Sung { phone, stress: 0, word_start: trill.word_start && k == 0, ms });
+		}
+	}
 }
 
 // a sung span before a rest, or at the end, closes with the release
@@ -581,10 +698,10 @@ fn phrases(tones: &[Tone], spans: &[Span]) -> Vec<Range<usize>> {
 
 // rapped, the passage as an utterance for the speech contour: its words, syllables and stress at the sung
 // lengths, a phrase between rests; and the stream index each segment plays as, counting from first_seg
-pub(crate) fn rap_utterance(spans: &[Span], first_seg: usize) -> (Utterance, Vec<usize>) {
+pub(crate) fn rap_utterance(spans: &[Span], language: Language, first_seg: usize) -> (Utterance, Vec<usize>) {
 	let mut utt = Utterance {
 		segs: Vec::new(), syls: Vec::new(), words: Vec::new(), phrases: Vec::new(), kind: Kind::Statement,
-		language: Language::English,
+		language,
 	};
 	let mut stream: Vec<usize> = Vec::new();
 	let mut seg = first_seg;
@@ -932,14 +1049,17 @@ pub(crate) fn singing_engine() -> _synth::engine {
 
 // a passage's melody and what its spans sing, from start ms on
 pub(crate) fn arrange(
-	notes: &[Note], dict: &mut dictreader, start: f64, humanize: f32, seed: u32
+	notes: &[Note], reader: &mut Reader, start: f64, humanize: f32, seed: u32
 ) -> (Melody, Vec<Span>) {
-	let (mut tones, mut spans) = lay_out(pieces(notes, dict), start);
+	let (mut tones, mut spans) = lay_out(pieces(notes, reader), start);
 	humanize_tones(&mut tones, humanize, seed);
 	humanize_onsets(&mut tones, &spans, humanize, seed);
 	shape(&mut tones, &spans, humanize, seed);
+	if reader.language == Language::Spanish { adapt_across_notes(&mut spans); }
+	lead_into_trills(&mut spans);
 	add_releases(&mut spans);
 	fit(&mut spans, &tones);
+	split_trills(&mut spans);
 	// a passage ends in a rest, so the next one starts fresh
 	let end = tones.last().map_or(start, |n| n.end);
 	tones.push(Tone { start: end, end, ..Tone::default() });
@@ -962,7 +1082,7 @@ pub struct Singer {
 	synth:     _synth::engine,
 	melody:    Melody,
 	contour:   _f0::Contour,	// the pitch when rapped
-	pub(crate) dict: dictreader,
+	pub(crate) reader: Reader,
 	stream:    Stream,
 	prev_seg:  usize,		// stream index and clock where the previous passage starts
 	prev_ms:   f64,
@@ -997,7 +1117,7 @@ impl Singer {
 			seed:     1,
 			melody:   Melody { tones: Vec::new(), segs: Vec::new(), drawn: Vec::new(), wander_st: 0.0, seed: 1 },
 			contour:  rap_contour(),
-			dict:     dictreader::new(),
+			reader:   Reader::new(),
 			stream:   Stream::new(),
 			prev_seg: 0,
 			prev_ms:  0.0,
@@ -1008,11 +1128,16 @@ impl Singer {
 	/// Sing with this voice: one of [`VOICES`](crate::VOICES), or a copy of one with its fields changed.
 	pub fn set_voice(&mut self, v: Voice) { self.synth.set_voice(v); }
 
+	/// Read the lyrics in this language, from the next [`sing`](Self::sing), [`plan`](Self::plan) or
+	/// [`syllables`](Self::syllables) on. In Spanish, words sharing a note run together where their vowels meet:
+	/// "te amo" is two syllables.
+	pub fn set_language(&mut self, language: Language) { self.reader.language = language; }
+
 	/// Whisper: breath takes the place of the voicing.
 	pub fn set_whisper(&mut self, on: bool) { self.synth.whisper = on; }
 
 	/// How many syllables a lyric has, which is how many notes it can be spread over.
-	pub fn syllables(&mut self, lyric: &str) -> usize { syllables(lyric, &mut self.dict).len() }
+	pub fn syllables(&mut self, lyric: &str) -> usize { self.reader.syllables(lyric).len() }
 
 	/// Sing a passage of notes into `out`. Passages run on into each other: call [`finish`](Self::finish) after
 	/// the last, or its end is cut off.
@@ -1020,11 +1145,11 @@ impl Singer {
 		self.melody.drop_before(self.prev_seg, self.prev_ms);
 		(self.prev_seg, self.prev_ms) = (self.stream.next_seg, self.stream.clock);
 
-		let (passage, spans) = arrange(notes, &mut self.dict, self.stream.clock, self.humanize, self.seed);
+		let (passage, spans) = arrange(notes, &mut self.reader, self.stream.clock, self.humanize, self.seed);
 		self.melody.tones.extend(passage.tones);
 		(self.melody.wander_st, self.melody.seed) = (passage.wander_st, passage.seed);
 		if self.style == Style::Rap {
-			let (utt, stream) = rap_utterance(&spans, self.stream.next_seg);
+			let (utt, stream) = rap_utterance(&spans, self.reader.language, self.stream.next_seg);
 			self.contour.add_utterance(&utt, &stream);
 		}
 
@@ -1093,7 +1218,7 @@ mod tests {
 
 	#[test]
 	fn a_word_with_more_syllables_than_notes_splits_the_last_note() {
-		let p = pieces(&[note(60, 600.0, "happy")], &mut dictreader::new());
+		let p = pieces(&[note(60, 600.0, "happy")], &mut Reader::new());
 		assert_eq!(p.len(), 2);
 		for x in &p {
 			assert!(matches!(x.part, Part::Sing(_)) && x.ms == 300.0);
@@ -1107,9 +1232,101 @@ mod tests {
 		assert_eq!(counts, [1, 2, 3, 1, 3, 0]);
 	}
 
+	fn spanish_reader() -> Reader { Reader { language: Language::Spanish, ..Reader::new() } }
+
+	// the phones of each sung span once these notes are laid out in Spanish
+	fn spanish_phones(notes: &[Note]) -> Vec<Vec<u8>> {
+		let (_, spans) = arrange(notes, &mut spanish_reader(), 0.0, 0.0, 1);
+		spans.iter().filter_map(|s| s.syl.as_ref()).map(|s| s.phones.iter().map(|p| p.phone).collect()).collect()
+	}
+
+	#[test]
+	fn spanish_syllables_are_counted() {
+		let mut singer = Singer::new();
+		singer.set_language(Language::Spanish);
+		let cases = [("corazón", 3), ("niña", 2), ("nin\u{303}a", 2), ("guitarra", 3), ("ciudad", 2), ("día", 2),
+			("mmm", 1), ("42", 4), ("", 0), ("...", 0)];
+		for (lyric, count) in cases { assert_eq!(singer.syllables(lyric), count, "{}", lyric); }
+		singer.set_language(Language::English);
+		assert_eq!(singer.syllables("twinkle"), 2);
+	}
+
+	#[test]
+	fn spanish_vowels_meet_in_one_syllable_inside_a_lyric() {
+		let mut singer = Singer::new();
+		singer.set_language(Language::Spanish);
+		let cases = [("te amo", 2), ("mi alma", 2), ("la una", 2), ("la alma", 2), ("tú y yo", 2), ("sí, amo", 3),
+			("los ojos", 3), ("voy a", 2), ("vamos a amar", 4)];
+		for (lyric, count) in cases { assert_eq!(singer.syllables(lyric), count, "{}", lyric); }
+		assert_eq!(singer.syllables("te") + singer.syllables("amo"), 3);
+	}
+
+	#[test]
+	fn the_more_open_vowel_holds_a_joined_syllable() {
+		let held = |lyric: &str| {
+			let syl = spanish_reader().syllables(lyric).remove(0);
+			(syl.phones.iter().map(|p| p.phone).collect::<Vec<u8>>(), syl.phones[syl.nucleus].phone)
+		};
+		assert_eq!(held("te amo"), (vec![TT, E, A], A));
+		assert_eq!(held("mi alma"), (vec![M, Y, A, L], A));
+		assert_eq!(held("la una"), (vec![L, A, W], A));
+		assert_eq!(held("la alma"), (vec![L, A, L], A));
+	}
+
+	#[test]
+	fn spanish_consonants_listen_to_the_note_before() {
+		let barca = |before: &str| spanish_phones(&[note(60, 400.0, before), note(60, 800.0, "barca")])
+			.into_iter().rev().nth(1).unwrap()[0];
+		assert_eq!([barca("una"), barca("un"), barca("")], [BH, B, B]);
+		let un = spanish_phones(&[note(60, 400.0, "un"), note(60, 800.0, "poco")]);
+		assert_eq!(un[0], [U, M]);
+	}
+
+	#[test]
+	fn a_sung_trill_has_as_many_taps_as_fit() {
+		let taps = |ms: f32| {
+			let phones = spanish_phones(&[note(60, ms, "perro"), note(60, ms, "-")]);
+			phones[1].iter().filter(|&&p| p == DX).count()
+		};
+		assert_eq!([taps(600.0), taps(60.0)], [3, 1]);
+		// after a rest it starts with voice
+		assert_eq!(spanish_phones(&[note(0, 400.0, ""), note(60, 600.0, "rey")])[0][..3], [AX, DX, AX]);
+	}
+
+	#[test]
+	fn odd_spanish_lyrics_do_not_stop_the_song() {
+		let long = "rrr ".repeat(500);
+		for lyric in ["?!", "...", "rr", "ñ", "\u{1F600}", "[[", "a", "y", "o u a e", "DNI", "1/2", "\u{301}", &long] {
+			for ms in [0.0, 5.0, 400.0] {
+				let notes = [note(60, ms, lyric), note(62, ms, "-"), note(0, ms, ""), note(64, ms, lyric)];
+				let (_, spans) = arrange(&notes, &mut spanish_reader(), 0.0, 1.0, 1);
+				for span in &spans {
+					let Some(syl) = &span.syl else { continue; };
+					assert!(span.ms >= 0.0 && syl.phones.iter().all(|p| p.ms.is_finite() && p.ms >= 0.0), "{}", lyric);
+					assert!(syl.phones.iter().all(|p| p.phone != RR), "{}", lyric);
+				}
+			}
+		}
+	}
+
+	#[test]
+	fn spanish_vowels_start_on_their_beat() {
+		let words = ["el", "perro", "-", "rojo", "-", "te amo", "-"];
+		let notes: Vec<Note> = words.iter().map(|w| note(60, 400.0, w)).collect();
+		let (melody, spans) = arrange(&notes, &mut spanish_reader(), 0.0, 0.0, 1);
+		for (j, span) in spans.iter().enumerate() {
+			let own = (melody.tones[span.tones.end - 1].end - melody.tones[span.tones.start].start) as f32;
+			let syl = span.syl.as_ref().unwrap();
+			let onset = if j == 0 { total_ms(&syl.phones[..syl.nucleus]) } else { 0.0 };
+			let next = spans.get(j + 1).and_then(|s| s.syl.as_ref()).map_or(0.0, |s| total_ms(&s.phones[..s.nucleus]));
+			let all = onset + span.ms + total_ms(&syl.phones[syl.nucleus + 1..]) + next;
+			assert!((all - own).abs() < 0.01, "syllable {} takes {} of {} ms", j, all, own);
+		}
+	}
+
 	#[test]
 	fn a_hold_past_the_last_syllable_carries_the_vowel() {
-		let p = pieces(&[note(60, 300.0, "go"), note(62, 300.0, "-"), note(64, 300.0, "")], &mut dictreader::new());
+		let p = pieces(&[note(60, 300.0, "go"), note(62, 300.0, "-"), note(64, 300.0, "")], &mut Reader::new());
 		assert!(matches!(p[0].part, Part::Sing(_)));
 		assert!(matches!(p[1].part, Part::Hold));
 		assert!(matches!(p[2].part, Part::Rest));
@@ -1124,10 +1341,10 @@ mod tests {
 		// each accent peaking within RAP_ACCENT_MS of its long vowel's start
 		let notes = [note(0, 300.0, ""), note(55, 1000.0, "farmer"), note(57, 500.0, "-"), note(60, 1000.0, "dog"),
 			note(0, 300.0, "")];
-		let (tones, mut spans) = lay_out(pieces(&notes, &mut dictreader::new()), 0.0);
+		let (tones, mut spans) = lay_out(pieces(&notes, &mut Reader::new()), 0.0);
 		add_releases(&mut spans);
 		fit(&mut spans, &tones);
-		let (utt, stream) = rap_utterance(&spans, 0);
+		let (utt, stream) = rap_utterance(&spans, Language::English, 0);
 		assert_eq!(utt.words.len(), 2);
 		assert_eq!(utt.phrases.len(), 1);
 		assert!(utt.phrases[0].end == Boundary::Period);
@@ -1162,7 +1379,7 @@ mod tests {
 	fn laid_out() -> (Vec<Tone>, Vec<Span>) {
 		let notes = [note(0, 300.0, ""), note(55, 600.0, "sat"), note(57, 400.0, "on"), note(59, 800.0, "mats"),
 			note(60, 900.0, "hum"), note(0, 300.0, "")];
-		lay_out(pieces(&notes, &mut dictreader::new()), 0.0)
+		lay_out(pieces(&notes, &mut Reader::new()), 0.0)
 	}
 
 	#[test]
@@ -1199,7 +1416,7 @@ mod tests {
 		let mut all = vec![note(0, 300.0, "")];
 		all.extend_from_slice(notes);
 		all.push(note(0, 300.0, ""));
-		arrange(&all, &mut dictreader::new(), 0.0, 0.0, 1).0
+		arrange(&all, &mut Reader::new(), 0.0, 0.0, 1).0
 	}
 
 	// how far f goes between two times
@@ -1339,7 +1556,7 @@ mod tests {
 		let notes = [note(0, 300.0, ""), note(60, 500.0, "dog"), note(72, 700.0, "the"), note(55, 250.0, "-"),
 			note(64, 900.0, "I"), note(0, 300.0, "")];
 		for seed in 0..20 {
-			let m = arrange(&notes, &mut dictreader::new(), 0.0, 1.0, seed).0;
+			let m = arrange(&notes, &mut Reader::new(), 0.0, 1.0, seed).0;
 			for t in 300..2600 {
 				let key = |t: i32| m.key_at(t as f64, 1.0).unwrap();
 				assert!((key(t + 1) - key(t)).abs() < 0.35, "{} st at {} with seed {}", key(t + 1) - key(t), t, seed);
@@ -1349,7 +1566,7 @@ mod tests {
 
 	#[test]
 	fn consonants_never_take_the_whole_note() {
-		let p = pieces(&[note(60, 100.0, "strengths"), note(60, 100.0, "")], &mut dictreader::new());
+		let p = pieces(&[note(60, 100.0, "strengths"), note(60, 100.0, "")], &mut Reader::new());
 		let (tones, mut spans) = lay_out(p, 0.0);
 		add_releases(&mut spans);
 		fit(&mut spans, &tones);
@@ -1359,7 +1576,7 @@ mod tests {
 	#[test]
 	fn a_passage_gives_every_phone_a_load() {
 		let notes = [note(0, 300.0, ""), note(60, 500.0, "go"), note(62, 500.0, "-"), note(0, 300.0, "")];
-		let (tones, mut spans) = lay_out(pieces(&notes, &mut dictreader::new()), 0.0);
+		let (tones, mut spans) = lay_out(pieces(&notes, &mut Reader::new()), 0.0);
 		add_releases(&mut spans);
 		fit(&mut spans, &tones);
 		let mut stream = Stream::new();

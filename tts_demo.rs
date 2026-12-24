@@ -30,7 +30,7 @@ options:
                       4 giant, 5 deep voice tiny head, 6 pulled apart, 7 shaky
     --whisper         whisper instead of voicing (also with --sing)
     --rate R          speaking rate, 0.5 to 4.0 (default 1.0)
-    --lang L          language of the text: en (default) or es, Spanish
+    --lang L          language of the text or song: en (default) or es, Spanish
     --16bit           with --wav, 16-bit samples instead of 32-bit float
     --text            print the normalized text instead of speaking
     --trace           print each word's and segment's plan
@@ -197,6 +197,7 @@ fn render<W: Write + Seek>(opts: &Opts, writer: hound::WavWriter<W>) -> Result<(
 		let notes = parse_score(score)?;
 		let mut singer = Singer::new();
 		singer.set_voice(VOICES[opts.voice]);
+		singer.set_language(opts.language);
 		singer.set_whisper(opts.whisper);
 		singer.trace = opts.trace;
 		singer.style = if opts.rap { Style::Rap } else { Style::Sing };
