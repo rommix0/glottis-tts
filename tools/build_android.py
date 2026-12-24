@@ -18,6 +18,8 @@ import shutil
 import subprocess
 import zipfile
 
+from build_singer import rust_flags
+
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 ANDROID = os.path.join(ROOT, 'android')
 BUILD = os.path.join(ANDROID, 'build')
@@ -84,7 +86,8 @@ def run(*command, cwd=ROOT):
 
 def build_library(ndk, abi):
     target, compiler = ABIS[abi]
-    run('cargo', 'rustc', '--release', '--locked', '--target', target, '--crate-type', 'staticlib', cwd=NVDA)
+    command = ['cargo', 'rustc', '--release', '--locked', '--target', target, '--crate-type', 'staticlib']
+    run(*command, *rust_flags(target=target), cwd=NVDA)
     clang = tool(newest(os.path.join(ndk, 'toolchains', 'llvm', 'prebuilt', '*', 'bin')), 'clang')
     out = os.path.join(BUILD, 'lib', abi, 'libglottis.so')
     os.makedirs(os.path.dirname(out))
