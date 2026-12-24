@@ -213,13 +213,13 @@ pub struct Voice {
 	pub f0:    f32,
 	/// How far the pitch moves around its middle, in percent.
 	pub range: f32,
-	/// First formant (F1), in percent.
+	/// First formant (F1) and the nasal resonance, in percent.
 	pub f1:    f32,
 	/// Second formant (F2), in percent.
 	pub f2:    f32,
 	/// Third formant (F3), in percent.
 	pub f3:    f32,
-	/// F4 and up, and the nasal resonance, in percent.
+	/// F4 and up, in percent.
 	pub fhi:   f32,
 	/// Glottal tilt, in percent: higher is a softer, breathier source.
 	pub rd:    f32,
@@ -1466,7 +1466,7 @@ impl vtm {
 
 		// nasal coupling (Hawkins & Stevens 1985)
 		let k = self.NC.clamp(0.0, 1.0);
-		let scale = self.voice.fhi / 100.0;
+		let scale = self.voice.f1 / 100.0;
 		let fnz = self.nasal_zero(scale, k) * scale;
 		let bnz = BN_INIT + k * (bb1 - BN_INIT);
 		let bnp = BN_INIT + k * (BN_MURMUR - BN_INIT);
@@ -2218,6 +2218,20 @@ mod tests {
 				assert!(f <= F_MAX_SR * m_sr as f32, "voice {} puts a formant at {} Hz", i, f);
 			}
 		}
+	}
+
+	#[test]
+	fn the_nasal_resonance_follows_f1_and_not_f4() {
+		// a murmur whose pole went up with F4 no longer sounds like m or n
+		let pole = |f1: f32, fhi: f32| {
+			let mut v = vtm::new();
+			v.set_voice(Voice { f1, fhi, ..VOICES[0] });
+			v.NC = 1.0;
+			v.step(Outside::default());
+			v.NASAL.fp
+		};
+		assert_eq!(pole(100.0, 200.0), pole(100.0, 100.0));
+		assert_eq!(pole(150.0, 100.0), pole(100.0, 100.0) * 1.5);
 	}
 
 	#[test]
