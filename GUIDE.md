@@ -115,7 +115,8 @@ words, timing and vowels.
       [[voice 2]]             voice 0 to 7, from the next word on
       [[mark 5]]              tells a SpeechSink when the next word starts
       [[f1 110]] to [[f4 90]] a formant (f4: F4 and up) at this percent of
-                              the male voice's, 50 to 200
+                              the male voice's, 50 to 200; f4 stops short
+                              of where it would run into the voice's F3
       [[spell NASA]]          letters and digits one by one
       [[ph hh ax0 l ow1]]     words in phones, a stress digit on vowels,
                               "/" between words, "_" a pause

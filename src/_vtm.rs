@@ -117,6 +117,9 @@ fn cascade_formant(v: &Voice, hz: f32, bw: f32) -> (f32, f32) {
 	let over = hz * (v.fhi / 100.0) - f;
 	(f, b + WIDEN_PER_HZ * over)
 }
+// the lowest scale of F4 and up that keeps them off this voice's F2 and F3: under it they ring together and the level
+// climbs. every built-in voice is over it
+pub fn lowest_fhi(v: &Voice) -> f32 { (v.f3 * 0.9).max(v.f2 * 0.75) }
 // the filters for the hiss above the low-pass, its roll-off at the voice's scale (it is only played at 44100 Hz)
 fn air_band(v: &Voice) -> [Biquad; 3] {
 	let lp = (AIR_LP_HZ * v.fhi / 100.0).min(F_MAX_SR * m_sr as f32);

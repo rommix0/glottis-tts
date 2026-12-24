@@ -537,7 +537,7 @@ impl Speaker {
 				Command::Formant(1, pct) => v.f1 = pct,
 				Command::Formant(2, pct) => v.f2 = pct,
 				Command::Formant(3, pct) => v.f3 = pct,
-				Command::Formant(_, pct) => v.fhi = pct,
+				Command::Formant(_, pct) => v.fhi = pct.max(_vtm::lowest_fhi(&v)),
 				_ => continue,
 			}
 			self.voice_next = Some(v);
@@ -1729,6 +1729,24 @@ mod tests {
 		for (text, rate) in [("1.5", 1.5), ("2", 2.0), ("4", 4.0)] {
 			let faster = normal / heard(text);
 			assert!((faster / rate - 1.0).abs() < 0.02, "{} times faster at rate {}", faster, rate);
+		}
+	}
+
+	#[test]
+	fn an_f4_command_keeps_the_level() {
+		let level = |text: String| {
+			let mut out = Collect { x: Vec::new(), segs: Vec::new() };
+			let mut sp = Speaker::new();
+			block_on(async { sp.speak(&text, &mut out).await?; sp.finish(&mut out).await }).unwrap();
+			10.0 * libm::log10f(out.x.iter().map(|x| x * x).sum::<f32>())
+		};
+		let text = "She has nine thin men to choose.";
+		for voice in 0..VOICES.len() {
+			let own = level(format!("[[voice {}]] {}", voice, text));
+			for f4 in [50, 70, 150, 200] {
+				let louder = level(format!("[[voice {}]] [[f4 {}]] {}", voice, f4, text)) - own;
+				assert!(louder.abs() < 3.0, "voice {} at f4 {}: {:+.1} dB", voice, f4, louder);
+			}
 		}
 	}
 
