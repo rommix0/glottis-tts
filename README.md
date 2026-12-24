@@ -58,10 +58,10 @@ On a desktop PC it synthesizes over 500 times faster than real time: 22.8 s of s
 
 ```toml
 [dependencies]
-glottis = "1.2"
+glottis = "1.3"
 ```
 
-It needs Rust 1.88 or later. For 44100 Hz output, use `glottis = { version = "1.2", features = ["rate-44100"] }`.
+It needs Rust 1.88 or later. For 44100 Hz output, use `glottis = { version = "1.3", features = ["rate-44100"] }`.
 
 ## Quick start
 
