@@ -181,7 +181,7 @@ where
 }
 
 // buttons side by side, the one at `on` lit. returns which was clicked, if it wasn't lit already
-fn buttons(ui: &mut Ui, rect: Rect, group: &str, names: &[&str], on: usize) -> (Response, Option<usize>) {
+pub fn buttons(ui: &mut Ui, rect: Rect, group: &str, names: &[&str], on: usize) -> (Response, Option<usize>) {
 	let width = (rect.width() + 4.0) / names.len() as f32;
 	let mut response = ui.interact(rect, ui.id().with(group), Sense::hover());
 	let mut clicked = None;

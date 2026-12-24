@@ -9,11 +9,14 @@ which keeps it that way. the gaps are rests.
 a note can carry a pitch line drawn by hand, kept from its start and key so
 that it goes where the note goes.
 
+the language the lyrics are sung in is the whole song's.
+
 it is saved as JSON inside the plugin's state. text that can't be read is kept
 and saved again, so opening a project can't destroy it.
 
 */
 
+use glottis::Language;
 use serde::{Deserialize, Serialize};
 
 pub const MIN_LEN: f64 = 1.0 / 32.0;		// beats
@@ -29,6 +32,7 @@ const MAX_LEN: f64 = 64.0;
 const MAX_START: f64 = 10000.0;
 const CLOSE_GAP_MS: f64 = 30.0;		// a shorter gap is an unsteady hand, not a rest
 const VERSION: u32 = 1;
+const SPANISH: &str = "es";		// as saved
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SongNote {
@@ -94,7 +98,8 @@ pub enum Problem {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Score {
-	notes: Vec<SongNote>,	// by start, never overlapping
+	notes:        Vec<SongNote>,	// by start, never overlapping
+	pub language: Language,
 }
 impl Score {
 	pub fn notes(&self) -> &[SongNote] { &self.notes }
@@ -187,10 +192,12 @@ pub struct SavedSong {
 // its JSON
 #[derive(Serialize, Deserialize)]
 struct SongFile {
-	version: u32,
-	notes:   Vec<SongNote>,
+	version:  u32,
 	#[serde(default, skip_serializing_if = "Option::is_none")]
-	unread:  Option<String>,
+	language: Option<String>,		// none for English
+	notes:    Vec<SongNote>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	unread:   Option<String>,
 }
 
 impl From<String> for SavedSong {
@@ -199,6 +206,7 @@ impl From<String> for SavedSong {
 			Ok(file) if file.version == VERSION => {
 				let mut score = Score::default();
 				score.replace(&[], file.notes);
+				if file.language.as_deref() == Some(SPANISH) { score.language = Language::Spanish; }
 				SavedSong { score, unread: file.unread }
 			}
 			_ => SavedSong { score: Score::default(), unread: Some(text) },
@@ -208,7 +216,8 @@ impl From<String> for SavedSong {
 
 impl From<SavedSong> for String {
 	fn from(song: SavedSong) -> String {
-		let file = SongFile { version: VERSION, notes: song.score.notes, unread: song.unread };
+		let language = (song.score.language == Language::Spanish).then(|| SPANISH.to_string());
+		let file = SongFile { version: VERSION, language, notes: song.score.notes, unread: song.unread };
 		// every number in a score is finite and every key a string, so this can't fail
 		serde_json::to_string(&file).unwrap_or_default()
 	}
@@ -363,6 +372,21 @@ mod tests {
 		let mut song = SavedSong { score: score(&[note(0.5, 1.25, "morning"), note(1.75, 1.0, "-")]), unread: None };
 		song.score.draw_pitch(&[(1.0, 60.5), (1.5, 61.0)]);
 		assert_eq!(reload(&song), song);
+	}
+
+	#[test]
+	fn the_language_is_saved_with_the_song() {
+		let mut song = SavedSong { score: score(&[note(0.0, 1.0, "mañana")]), unread: None };
+		// an English song is saved as it was before there were languages
+		assert!(!String::from(song.clone()).contains("language"));
+		song.score.language = Language::Spanish;
+		assert_eq!(reload(&song), song);
+	}
+
+	#[test]
+	fn a_song_without_a_language_is_english() {
+		let song: SavedSong = r#"{"version":1,"notes":[]}"#.to_string().into();
+		assert_eq!((song.score.language, song.unread), (Language::English, None));
 	}
 
 	#[test]

@@ -5,12 +5,13 @@ THE LYRICS BAR
 the lyrics of the selected notes, or of all of them, in one line. Apply puts
 one word on each note in order, and Make notes adds new notes for them. what
 is typed stays until it is used, so notes can be selected for it meanwhile;
-escape brings the notes' own lyrics back.
+escape brings the notes' own lyrics back. the switch says which language the
+song is in.
 
 */
 use egui::{Align, Align2, Frame, Key, Rect, Sense, TextEdit, Ui, pos2, vec2};
 use parking_lot::RwLock;
-use glottis::Singer;
+use glottis::{Language, Singer};
 use super::roll::{HostTime, Roll};
 use super::{theme, widgets};
 use crate::draft;
@@ -18,6 +19,8 @@ use crate::score::{LINE_END, SPACE, SavedSong};
 
 const APPLY_WIDTH: f32 = 130.0;
 const MAKE_WIDTH:  f32 = 100.0;
+const LANGUAGE_WIDTH: f32 = 140.0;
+const LANGUAGES: [(&str, Language); 2] = [("English", Language::English), ("Spanish", Language::Spanish)];
 const HINT: &str = "word = new word  \u{b7}  - = next syllable or hold";
 
 #[derive(Default)]
@@ -44,7 +47,9 @@ impl LyricsBar {
 		let right = pos2(make.left() - 16.0, rect.center().y);
 		let hint = ui.painter().text(right, Align2::RIGHT_CENTER, hint, theme::plain(12.0), color);
 
-		let place = Rect::from_min_max(pos2(name.right() + 12.0, rect.top()), pos2(hint.left() - 16.0, rect.bottom()));
+		let switch = Rect::from_min_size(pos2(name.right() + 12.0, rect.top()), vec2(LANGUAGE_WIDTH, rect.height()));
+		self.language(ui, switch, roll, song);
+		let place = Rect::from_min_max(pos2(switch.right() + 8.0, rect.top()), pos2(hint.left() - 16.0, rect.bottom()));
 		let is_entered = self.field(ui, place);
 		let tip = "Add a note for each syllable of the typed lyrics, after the last note or at the playhead. \
 			A / or a punctuation mark ends a phrase.";
@@ -58,6 +63,21 @@ impl LyricsBar {
 		ui.painter().rect_filled(apply, 8.0, colors.accent);
 		let ink = colors.on_accent;
 		ui.painter().text(apply.center(), Align2::CENTER_CENTER, "Apply to notes", theme::bold(13.0), ink);
+	}
+
+	fn language(&self, ui: &mut Ui, place: Rect, roll: &mut Roll, song: &RwLock<SavedSong>) {
+		let on = LANGUAGES.iter().position(|l| l.1 == roll.seen.language).unwrap_or(0);
+		let (r, clicked) = widgets::buttons(ui, place, "Language", &LANGUAGES.map(|l| l.0), on);
+		r.on_hover_text("The language the whole song is sung in. In Spanish, vowels that meet in words joined with _ \
+			share a note: te_amo takes two.");
+		let Some(i) = clicked else { return };
+		let selected = roll.selected.clone();
+		roll.edit(song, |score| {
+			score.language = LANGUAGES[i].1;
+			selected
+		});
+		// an undo right after is the roll's
+		ui.memory_mut(|m| m.request_focus(Roll::id()));
 	}
 
 	// true when enter was pressed in it
@@ -99,6 +119,7 @@ impl LyricsBar {
 		if !self.is_typed { return; }
 		let (start, key) = roll.free_place(bar);
 		let mut singer = Singer::new();
+		singer.set_language(roll.seen.language);
 		let notes = draft::notes(&self.text, start, bar, key, |word| singer.syllables(word));
 		if notes.is_empty() { return; }
 		roll.add(song, notes);
@@ -232,6 +253,18 @@ mod tests {
 		assert_eq!(b.lyrics(), ["Twinkle", "-", "star", "how", "I"]);
 		let starts: Vec<f64> = b.song.read().score.notes().iter().map(|n| n.start).collect();
 		assert_eq!(starts, [0.0, 0.5, 2.0, 4.0, 4.5]);
+	}
+
+	#[test]
+	fn spanish_lyrics_make_spanish_notes() {
+		let mut b = Bench::new(&["la"]);
+		b.roll.selected = vec![0];
+		let place = b.screen.place_of("Spanish").unwrap();
+		b.with(|screen, draw| screen.click(place, draw));
+		assert_eq!((b.song.read().score.language, b.roll.selected.clone()), (Language::Spanish, vec![0]));
+		b.type_text("te_amo niña");
+		b.make();
+		assert_eq!(b.lyrics(), ["la", "te amo", "-", "niña", "-"]);
 	}
 
 	#[test]

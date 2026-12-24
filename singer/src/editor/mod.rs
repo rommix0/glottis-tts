@@ -497,6 +497,24 @@ mod tests {
 	}
 
 	#[test]
+	fn ctrl_z_takes_back_the_language() {
+		let mut app = app();
+		let shared = app.shared.clone();
+		let language = || shared.song.read().score.language;
+		let host = TestHost::new();
+		let mut screen = Screen::new(SIZE.0, SIZE.1, 1.0);
+		let draw: &mut dyn FnMut(&mut Ui) = &mut |ui| app.draw(ui, &ParamSetter::new(&*host));
+		screen.frame(vec![], draw);
+		screen.click(screen.place_of("Spanish").unwrap(), draw);
+		assert_eq!(language(), glottis::Language::Spanish);
+		// the DAW is told the project changed
+		assert!(!host.gestures.lock().unwrap().is_empty());
+		screen.hold(egui::Modifiers { ctrl: true, command: true, ..Default::default() });
+		screen.key(egui::Key::Z, draw);
+		assert_eq!(language(), glottis::Language::English);
+	}
+
+	#[test]
 	fn ctrl_z_takes_back_applied_lyrics() {
 		let params = Arc::new(SingerParams::default());
 		let shared = Arc::new(Shared::new(params.song.clone()));
