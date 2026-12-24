@@ -113,7 +113,10 @@ def build_classes(tools, platform):
     classes = os.path.join(BUILD, 'classes')
     sources = glob.glob(os.path.join(ANDROID, 'java', '**', '*.java'), recursive=True)
     sources += glob.glob(os.path.join(BUILD, 'gen', '**', '*.java'), recursive=True)
-    run(jdk_tool('javac'), '--release', '17', '-Xlint:all', '-classpath', platform, '-d', classes, *sources)
+    run(
+        jdk_tool('javac'), '--release', '17', '-encoding', 'utf8', '-Xlint:all', '-classpath', platform,
+        '-d', classes, *sources,
+    )
     compiled = glob.glob(os.path.join(classes, '**', '*.class'), recursive=True)
     run(tool(tools, 'd8'), '--release', '--min-api', MIN_SDK, '--lib', platform, '--output', BUILD, *compiled)
 

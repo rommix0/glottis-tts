@@ -13,6 +13,7 @@ the native methods of Stream.java, over the stream in nvda/src/lib.rs.
 // the same fields as Settings in nvda/src/lib.rs
 struct settings {
 	uint32_t voice;
+	uint32_t language;
 	float    rate;
 	float    pitch;
 	float    inflection;
@@ -42,10 +43,11 @@ NATIVE(jint, chunkBytes)(JNIEnv *env, jclass cls) {
 	return (jint)(glottis_chunk_size() * sizeof(int16_t));
 }
 
-NATIVE(jlong, open)(JNIEnv *env, jclass cls, jbyteArray text, jint voice, jfloat rate, jfloat pitch,
-		jboolean keep_pause) {
+NATIVE(jlong, open)(JNIEnv *env, jclass cls, jbyteArray text, jint voice, jint language, jfloat rate,
+		jfloat pitch, jboolean keep_pause) {
 	struct settings settings = {
 		.voice = (uint32_t)voice,
+		.language = (uint32_t)language,
 		.rate = rate,
 		.pitch = pitch,
 		.inflection = 1,

@@ -23,11 +23,12 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
-use glottis::{SAMPLE_RATE, Speaker, SpeechSink, VOICES, Voice, to_i16};
+use glottis::{Language, SAMPLE_RATE, Speaker, SpeechSink, VOICES, Voice, to_i16};
 
 const CHUNK:    usize = SAMPLE_RATE as usize / 20;	// 50 ms
 const NO_MARK:  i64 = -1;
 const FINISHED: isize = -1;
+const SPANISH:  u32 = 1;			// Settings::language; anything else is English
 const PEAK_FROM: f32 = 0.9;		// peaks over this are rounded off; the voices stay under it at volume 1
 const SILENT:   i16 = 8;			// samples no louder than this are silence, about -72 dB
 
@@ -36,11 +37,12 @@ const BREATHY_TILT: f32 = 2.0;
 const BREATHY_DB:   f32 = 12.0;
 const BREATHY_GAIN: f32 = 4.0;		// dB back for the level a softer source loses
 
-// how to say a text; the driver's ctypes structure has the same fields
+// how to say a text; the structures in glottis.py and android/jni.c have the same fields
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Settings {
 	voice:       u32,
+	language:    u32,		// 0 is English, 1 is Spanish
 	rate:        f32,		// 1 is normal
 	pitch:       f32,		// factor on the voice's pitch
 	inflection:  f32,		// factor on the voice's pitch range
@@ -62,6 +64,10 @@ impl Settings {
 		voice.br += BREATHY_DB * self.breathiness;
 		voice.db += BREATHY_GAIN * self.breathiness;
 		voice
+	}
+
+	fn language(&self) -> Language {
+		if self.language == SPANISH { Language::Spanish } else { Language::English }
 	}
 }
 
@@ -143,6 +149,7 @@ impl SpeechSink for Output {
 async fn say(text: String, settings: Settings, mut out: Output) {
 	let mut sp = Speaker::new();
 	sp.rate = settings.rate;
+	sp.set_language(settings.language());
 	sp.set_voice(settings.voice());
 	sp.set_whisper(settings.whisper);
 	let Ok(()) = sp.speak(&text, &mut out).await;
@@ -226,8 +233,8 @@ mod tests {
 	use super::*;
 
 	const PLAIN: Settings = Settings {
-		voice: 0, rate: 1.0, pitch: 1.0, inflection: 1.0, head_size: 1.0, breathiness: 0.0, volume: 1.0,
-		whisper: false, keep_pause: false,
+		voice: 0, language: 0, rate: 1.0, pitch: 1.0, inflection: 1.0, head_size: 1.0, breathiness: 0.0,
+		volume: 1.0, whisper: false, keep_pause: false,
 	};
 
 	// the samples, and each mark with the number of samples before it
@@ -284,6 +291,20 @@ mod tests {
 		let peak = |samples: &[i16]| samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
 		assert!(peak(&plain) > i16::MAX as u16 / 2, "too quiet to show it: {}", peak(&plain));
 		assert!(peak(&raised) > peak(&plain) && peak(&raised) < i16::MAX as u16, "{}", peak(&raised));
+	}
+
+	#[test]
+	fn a_spanish_text_is_read_in_spanish() {
+		let spanish = Settings { language: SPANISH, ..PLAIN };
+		assert_ne!(read_all("Hola, son 5.", spanish), read_all("Hola, son 5.", PLAIN));
+		assert_eq!(read_all("Hola, son 5.", spanish), read_all("Hola, son cinco.", spanish));
+	}
+
+	#[test]
+	fn a_spanish_letter_is_read_by_its_name() {
+		let spanish = Settings { language: SPANISH, ..PLAIN };
+		assert_eq!(read_all("[[spell ñ]]", spanish), read_all("eñe", spanish));
+		assert_eq!(read_all("[[spell Á]] con acento", spanish), read_all("á con acento", spanish));
 	}
 
 	#[test]

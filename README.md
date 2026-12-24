@@ -38,7 +38,7 @@ text -> normalizer -> dictionary / suffix matching / letter-to-sound
 
 There is no SSML.
 
-Spanish is for the library and its command line so far. The singing plugin, the NVDA add-on, the Android engine and the browser demo speak English only.
+The library, its command line, the NVDA add-on and the Android engine speak Spanish. The singing plugin and the browser demo speak English only.
 
 ## How it works
 

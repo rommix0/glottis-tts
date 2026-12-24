@@ -8,22 +8,21 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 
 final class Voices {
 	/** The voice chosen in the app. Apps hold on to a name, so it stays the same when the choice changes. */
-	static final String DEFAULT = "en-us-default";
+	private static final String DEFAULT = "default";
 
-	// in the synthesizer's order, the same as voice_names in strings.xml
+	// each after its language's prefix, in the synthesizer's order, the same as voice_names in strings.xml
 	private static final List<String> NAMES = Arrays.asList(
-		"en-us-male",
-		"en-us-large-head",
-		"en-us-female",
-		"en-us-child",
-		"en-us-giant",
-		"en-us-deep-tiny-head",
-		"en-us-pulled-apart",
-		"en-us-shaky"
+		"male",
+		"large-head",
+		"female",
+		"child",
+		"giant",
+		"deep-tiny-head",
+		"pulled-apart",
+		"shaky"
 	);
 	private static final String CHOSEN = "voice";
 
@@ -31,20 +30,28 @@ final class Voices {
 
 	static List<Voice> all() {
 		List<Voice> voices = new ArrayList<>();
-		voices.add(describe(DEFAULT));
-		for (String name : NAMES) {
-			voices.add(describe(name));
+		for (Language language : Language.values()) {
+			voices.add(describe(language, DEFAULT));
+			for (String name : NAMES) {
+				voices.add(describe(language, name));
+			}
 		}
 		return voices;
 	}
 
-	static boolean exists(String name) {
-		return DEFAULT.equals(name) || NAMES.contains(name);
+	static String defaultFor(Language language) {
+		return language.voicePrefix + DEFAULT;
 	}
 
-	/** The synthesizer's number for a voice; the chosen one for DEFAULT and unknown names. */
+	static boolean exists(String name) {
+		Language language = Language.ofVoice(name);
+		return language != null && (defaultFor(language).equals(name) || indexOf(language, name) >= 0);
+	}
+
+	/** The synthesizer's number for a voice; the chosen one for a default voice and unknown names. */
 	static int number(Context context, String name) {
-		int number = NAMES.indexOf(name);
+		Language language = Language.ofVoice(name);
+		int number = language == null ? -1 : indexOf(language, name);
 		return number >= 0 ? number : chosen(context);
 	}
 
@@ -56,8 +63,20 @@ final class Voices {
 		preferences(context).edit().putInt(CHOSEN, number).apply();
 	}
 
-	private static Voice describe(String name) {
-		return new Voice(name, Locale.US, Voice.QUALITY_NORMAL, Voice.LATENCY_VERY_LOW, false, Collections.emptySet());
+	// the name starts with the language's prefix
+	private static int indexOf(Language language, String name) {
+		return NAMES.indexOf(name.substring(language.voicePrefix.length()));
+	}
+
+	private static Voice describe(Language language, String name) {
+		return new Voice(
+			language.voicePrefix + name,
+			language.locale,
+			Voice.QUALITY_NORMAL,
+			Voice.LATENCY_VERY_LOW,
+			false,
+			Collections.emptySet()
+		);
 	}
 
 	// readable before the first unlock too, so a screen reader can speak on the lock screen

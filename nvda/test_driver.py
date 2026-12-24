@@ -69,6 +69,10 @@ class Break:
     def __init__(self, time): self.time = time
 
 
+class LangChange:
+    def __init__(self, lang): self.lang = lang
+
+
 class Pitch:
     def __init__(self, multiplier=1): self.multiplier = multiplier
 
@@ -95,8 +99,8 @@ errors = []
 add_module('logHandler', log=types.SimpleNamespace(
     error=lambda *args, **kwargs: errors.append(args)))
 add_module('speech')
-add_module('speech.commands', IndexCommand=Index, BreakCommand=Break, PitchCommand=Pitch, RateCommand=Rate,
-           VolumeCommand=Volume)
+add_module('speech.commands', IndexCommand=Index, BreakCommand=Break, LangChangeCommand=LangChange,
+           PitchCommand=Pitch, RateCommand=Rate, VolumeCommand=Volume)
 
 
 def load_driver(folder):
@@ -197,7 +201,30 @@ class DriverTest(unittest.TestCase):
         for voice in self.synth.availableVoices:
             self.synth._set_voice(voice)
             heard.add(self.say('Hello.'))
-        self.assertEqual(len(heard), 8)
+        self.assertEqual(len(heard), 16)
+
+    def test_a_spanish_voice_reads_spanish(self):
+        english = self.say('Son 5.')
+        self.synth._set_voice('es-0')
+        self.assertNotEqual(self.say('Son 5.'), english)
+        self.assertEqual(self.say('Son 5.'), self.say('Son cinco.'))
+
+    def test_a_spanish_letter_is_read_by_its_name(self):
+        self.synth._set_voice('es-0')
+        self.assertEqual(self.say('ñ'), self.say('eñe'))
+        self.assertEqual(self.say('Á'), self.say('á con acento'))
+        self.assertEqual(self.say('ü'), self.say('ú con diéresis'))
+
+    def test_a_language_change_keeps_the_voice(self):
+        self.synth._set_voice('es-2')
+        spanish = self.say('Hola.')
+        self.synth._set_voice('2')
+        english = self.say('Hello.')
+        self.assertEqual(self.say(LangChange('es_MX'), 'Hola.', LangChange(None), 'Hello.'), spanish + english)
+
+    def test_a_change_to_the_same_or_an_unknown_language_is_not_heard(self):
+        plain = self.say('One two.')
+        self.assertEqual(self.say('One', LangChange('en_GB'), LangChange('fr'), 'two.'), plain)
 
     def test_a_cancel_stops_at_once_and_reports_nothing(self):
         self.synth._player.real_time = True

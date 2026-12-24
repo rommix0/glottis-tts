@@ -10,11 +10,13 @@ import config
 import nvwave
 from autoSettingsUtils.driverSetting import BooleanDriverSetting, NumericDriverSetting
 from logHandler import log
-from speech.commands import BreakCommand, IndexCommand, PitchCommand, RateCommand, VolumeCommand
+from speech.commands import BreakCommand, IndexCommand, LangChangeCommand, PitchCommand, RateCommand, VolumeCommand
 from synthDriverHandler import SynthDriver as BaseDriver, VoiceInfo, synthDoneSpeaking, synthIndexReached
 
 DLL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'glottis_nvda.dll')
 VOICE_NAMES = ['Male', 'Large head', 'Female', 'Child', 'Giant', 'Deep voice, tiny head', 'Pulled apart', 'Shaky']
+LANGUAGES = ['en', 'es']    # in the synthesizer's order
+SPANISH_ID = 'es-'          # starts a Spanish voice's id; an English one is only the voice's number
 MAX_PAUSE_MS = 60000        # the longest [[pause]] the synthesizer takes
 
 # the rate slider runs from half to four times normal speed, the same ratio at each step
@@ -22,6 +24,9 @@ MIN_RATE = 0.5
 RATE_SPAN = 8.0
 # the head size slider goes this many times smaller and bigger than the voice's own
 MAX_HEAD_SIZE = 1.3
+
+# the letters beyond ASCII that Spanish has a name for, each with what is said after it: "á" alone sounds like "a"
+SPANISH_LETTERS = {**dict.fromkeys('áéíóú', ' con acento'), 'ü': ' con diéresis', 'ñ': ''}
 
 # control characters end the text or start a command in the synthesizer
 CONTROLS = {c: ' ' for c in range(0x20)}
@@ -34,6 +39,7 @@ class Settings(ctypes.Structure):
     """How to say a text: the same fields as Settings in the DLL's lib.rs."""
     _fields_ = [
         ('voice', ctypes.c_uint32),
+        ('language', ctypes.c_uint32),
         ('rate', ctypes.c_float),
         ('pitch', ctypes.c_float),
         ('inflection', ctypes.c_float),
@@ -58,11 +64,13 @@ def load_dll():
     return dll
 
 
-def spoken_text(text):
+def spoken_text(text, language):
     """Text from the screen as the synthesizer is to read it."""
     letter = text.strip()
     if len(letter) == 1 and letter.isascii() and letter.isalnum():
         return '[[spell %s]]' % letter      # "a" by its name, not as the article
+    if language == 'es' and letter.lower() in SPANISH_LETTERS:
+        return '[[spell %s]]%s' % (letter, SPANISH_LETTERS[letter.lower()])
     # nothing in it may start a command
     return text.translate(CONTROLS).replace('[[', r'\[[')
 
@@ -81,7 +89,7 @@ class SynthDriver(BaseDriver):
         NumericDriverSetting('breathiness', '&Breathiness', availableInSettingsRing=True),
         BooleanDriverSetting('whisper', '&Whisper', availableInSettingsRing=True),
     )
-    supportedCommands = {IndexCommand, BreakCommand, PitchCommand, RateCommand, VolumeCommand}
+    supportedCommands = {IndexCommand, BreakCommand, LangChangeCommand, PitchCommand, RateCommand, VolumeCommand}
     supportedNotifications = {synthIndexReached, synthDoneSpeaking}
 
     @classmethod
@@ -129,37 +137,52 @@ class SynthDriver(BaseDriver):
         self._player.pause(switch)
 
     def _parts(self, sequence):
-        """The sequence as (text, settings) pairs: a pitch, rate or volume command starts a new one.
-        Others, such as a change of language, are left out."""
+        """The sequence as (text, settings) pairs: a change of language, pitch, rate or volume
+        starts a new one. Other commands are left out."""
         parts = []
         text = []
         scale = {}
+        language = self._voice_language()
         keep_pause = False
 
         def end_part():
             if text:
-                parts.append((' '.join(text), self._settings(scale, keep_pause)))
+                parts.append((' '.join(text), self._settings(language, scale, keep_pause)))
                 text.clear()
 
         for item in sequence:
             if isinstance(item, str):
-                text.append(spoken_text(item))
+                text.append(spoken_text(item, language))
                 keep_pause = item.rstrip().endswith(('.', '!', '?'))
             elif isinstance(item, IndexCommand):
                 text.append('[[mark %d]]' % item.index)
             elif isinstance(item, BreakCommand):
                 text.append('[[pause %d]]' % min(item.time, MAX_PAUSE_MS))
+            elif isinstance(item, LangChangeCommand):
+                wanted = self._supported_language(item.lang)
+                if wanted != language:      # a needless new part would break the sentence
+                    end_part()
+                    language = wanted
             elif type(item) in PROSODY:
                 end_part()
                 scale[PROSODY[type(item)]] = item.multiplier
         end_part()
         return parts
 
-    def _settings(self, scale, keep_pause):
+    def _voice_language(self):
+        return 'es' if self._voice.startswith(SPANISH_ID) else 'en'
+
+    def _supported_language(self, code):
+        """The language of a code such as es_MX; the voice's own for None and languages not spoken here."""
+        language = (code or '').replace('-', '_').split('_')[0].lower()
+        return language if language in LANGUAGES else self._voice_language()
+
+    def _settings(self, language, scale, keep_pause):
         def slider(setting):
             return min(max(getattr(self, '_' + setting) * scale.get(setting, 1), 0), 100)
         return Settings(
-            voice=int(self._voice),
+            voice=int(self._voice.removeprefix(SPANISH_ID)),
+            language=LANGUAGES.index(language),
             rate=MIN_RATE * RATE_SPAN ** (slider('rate') / 100),
             pitch=2 ** ((slider('pitch') - 50) / 50),
             inflection=self._inflection / 50,
@@ -211,7 +234,13 @@ class SynthDriver(BaseDriver):
         self._player.feed(samples, onDone=on_done)
 
     def _getAvailableVoices(self):
-        return OrderedDict((str(n), VoiceInfo(str(n), name, 'en')) for n, name in enumerate(VOICE_NAMES))
+        voices = OrderedDict()
+        for n, name in enumerate(VOICE_NAMES):
+            voices[str(n)] = VoiceInfo(str(n), name, 'en')
+        for n, name in enumerate(VOICE_NAMES):
+            voice_id = SPANISH_ID + str(n)
+            voices[voice_id] = VoiceInfo(voice_id, name + ' (Spanish)', 'es')
+        return voices
 
     def _get_voice(self):
         return self._voice

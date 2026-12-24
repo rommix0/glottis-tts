@@ -10,9 +10,6 @@ import android.speech.tts.Voice;
 import java.util.List;
 
 public final class GlottisService extends TextToSpeechService {
-	private static final String LANGUAGE = "eng";
-	private static final String COUNTRY = "USA";
-
 	// a request's rate and pitch are percentages
 	private static final float NORMAL = 100;
 	private static final float MIN_PITCH = 0.5f;
@@ -21,9 +18,10 @@ public final class GlottisService extends TextToSpeechService {
 	private static final int WAKE_CHUNKS = 6;		// 300 ms
 
 	@Override
-	protected int onIsLanguageAvailable(String language, String country, String variant) {
-		if (!LANGUAGE.equals(language)) return TextToSpeech.LANG_NOT_SUPPORTED;
-		return COUNTRY.equals(country) ? TextToSpeech.LANG_COUNTRY_AVAILABLE : TextToSpeech.LANG_AVAILABLE;
+	protected int onIsLanguageAvailable(String code, String country, String variant) {
+		Language language = Language.of(code);
+		if (language == null) return TextToSpeech.LANG_NOT_SUPPORTED;
+		return language.country.equals(country) ? TextToSpeech.LANG_COUNTRY_AVAILABLE : TextToSpeech.LANG_AVAILABLE;
 	}
 
 	@Override
@@ -31,9 +29,10 @@ public final class GlottisService extends TextToSpeechService {
 		return onIsLanguageAvailable(language, country, variant);
 	}
 
+	// asked only by Android versions older than the app runs on
 	@Override
 	protected String[] onGetLanguage() {
-		return new String[] { LANGUAGE, COUNTRY, "" };
+		return new String[] { Language.ENGLISH.code, Language.ENGLISH.country, "" };
 	}
 
 	@Override
@@ -42,8 +41,9 @@ public final class GlottisService extends TextToSpeechService {
 	}
 
 	@Override
-	public String onGetDefaultVoiceNameFor(String language, String country, String variant) {
-		return LANGUAGE.equals(language) ? Voices.DEFAULT : null;
+	public String onGetDefaultVoiceNameFor(String code, String country, String variant) {
+		Language language = Language.of(code);
+		return language == null ? null : Voices.defaultFor(language);
 	}
 
 	@Override
@@ -64,16 +64,24 @@ public final class GlottisService extends TextToSpeechService {
 	protected void onSynthesizeText(SynthesisRequest request, SynthesisCallback callback) {
 		String text = request.getCharSequenceText().toString();
 		int voice = Voices.number(this, request.getVoiceName());
+		Language language = languageOf(request);
 		float rate = request.getSpeechRate() / NORMAL;
 		float pitch = Math.min(Math.max(request.getPitch() / NORMAL, MIN_PITCH), MAX_PITCH);
 
 		callback.start(Stream.SAMPLE_RATE, AudioFormat.ENCODING_PCM_16BIT, 1);
 		if (!Output.isAwake()) wakeOutput(callback);
-		try (Stream stream = new Stream(text, voice, rate, pitch)) {
+		try (Stream stream = new Stream(text, voice, language, rate, pitch)) {
 			speak(stream, callback);
 		}
 		callback.done();
 		Output.used();
+	}
+
+	/** The language of the voice asked for, else the one asked for by itself. */
+	private static Language languageOf(SynthesisRequest request) {
+		Language language = Language.ofVoice(request.getVoiceName());
+		if (language == null) language = Language.of(request.getLanguage());
+		return language == null ? Language.ENGLISH : language;
 	}
 
 	/** Play silence, so the output wakes before the first sound. */
