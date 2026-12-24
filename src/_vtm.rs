@@ -110,6 +110,13 @@ fn bw_widen3(f1: f32, f2: f32, f3: f32, f4: f32) -> [f32; 3] {
 fn upper_formant(v: &Voice, hz: f32, bw: f32) -> (f32, f32) {
 	((hz * (v.fhi / 100.0)).min(F_MAX_SR * RES_SR), bw * (v.fhi / 100.0))
 }
+// the same for the cascade, where each resonator lifts what the last one gave: formants held at the cap would ring as
+// one. a formant over the cap widens instead, until it lets the voice through as it is
+fn cascade_formant(v: &Voice, hz: f32, bw: f32) -> (f32, f32) {
+	let (f, b) = upper_formant(v, hz, bw);
+	let over = hz * (v.fhi / 100.0) - f;
+	(f, b + WIDEN_PER_HZ * over)
+}
 // the filters for the hiss above the low-pass, its roll-off at the voice's scale (it is only played at 44100 Hz)
 fn air_band(v: &Voice) -> [Biquad; 3] {
 	let lp = (AIR_LP_HZ * v.fhi / 100.0).min(F_MAX_SR * m_sr as f32);
@@ -118,8 +125,8 @@ fn air_band(v: &Voice) -> [Biquad; 3] {
 // the cascade's F4 and F5 for an F3 in the table's Hz, at the voice's scale: they follow F3 as in recorded speech
 fn moving_upper(v: &Voice, table_f3: f32) -> [(f32, f32); 2] {
 	[
-		upper_formant(v, F4_BASE + F4_PER_F3 * table_f3, B4_INIT),
-		upper_formant(v, F5_BASE + F5_PER_F3 * table_f3, B5_INIT),
+		cascade_formant(v, F4_BASE + F4_PER_F3 * table_f3, B4_INIT),
+		cascade_formant(v, F5_BASE + F5_PER_F3 * table_f3, B5_INIT),
 	]
 }
 
@@ -172,6 +179,8 @@ const FN_MURMUR: f32 = 320.0;
 
 // highest frequency a scaled formant may reach, as a share of the sample rate
 const F_MAX_SR: f32 = 0.45;
+// Hz of bandwidth a cascade formant gains for each Hz it would lie over that
+const WIDEN_PER_HZ: f32 = 8.0;
 
 // the resonators and the glottal filters at 44100 Hz feed back every second sample, so below 11 kHz they answer
 // exactly as at 22050 Hz, where they lift the top of the band (a brightness the voice was tuned with); a low-pass at
@@ -276,7 +285,7 @@ fn asp_shape(v: &Voice) -> f32 {
 	let [a1, a2, a3] = bw_widen3(f1, f2, f3, f4);
 	let at_res = |hz: f32, bw: f32| resonator::new(hz * RES_STRIDE as f32, bw * RES_STRIDE as f32);
 	let upper = |hz: f32, bw: f32| {
-		let (f, b) = upper_formant(v, hz, bw);
+		let (f, b) = cascade_formant(v, hz, bw);
 		at_res(f, b)
 	};
 	let mut rs = [
@@ -1280,8 +1289,7 @@ impl vtm {
 		self.take_voice(v);
 		self.out_k.set(self.out_next);
 		// the filters keep what they hold: a voice can change mid-speech, and clearing them would click
-		for (r, (hz, bw)) in self.fixed_upper() {
-			let (f, b) = upper_formant(&v, hz, bw);
+		for (r, (f, b)) in self.fixed_upper() {
 			let mut new = fixed_res::new(f, b, RES_STRIDE);
 			new.take_state(r);
 			*r = new;
@@ -1300,19 +1308,22 @@ impl vtm {
 		self.glottal.jitter = v.jit;
 		self.glottal.shimmer = v.shim;
 	}
-	// the fixed upper formants, each with the male voice's frequency and bandwidth (F1-F5 follow the inputs)
+	// the fixed upper formants, each with its frequency and bandwidth in the voice (F1-F5 follow the inputs)
 	fn fixed_upper(&mut self) -> [(&mut fixed_res, (f32, f32)); 10] {
+		let v = self.voice;
+		let cascade = |hz: f32, bw: f32| cascade_formant(&v, hz, bw);
+		let parallel = |hz: f32, bw: f32| upper_formant(&v, hz, bw);
 		[
-			(&mut self.VR6, (F6_INIT, B6_INIT)),
-			(&mut self.VR7, (F7_INIT, B7_INIT)),
-			(&mut self.VR8, (F8_INIT, B8_INIT)),
-			(&mut self.FR4, (F4_INIT, B4_INIT)),
-			(&mut self.FR5, (F5_INIT, B5_INIT)),
-			(&mut self.FR6, (F6_INIT, B6_INIT)),
-			(&mut self.FR7, (F7_INIT, B7_INIT)),
-			(&mut self.FR8, (F8_INIT, B8_INIT)),
-			(&mut self.FR9, (F9_INIT, B9_INIT)),
-			(&mut self.FR10, (F10_INIT, B10_INIT)),
+			(&mut self.VR6, cascade(F6_INIT, B6_INIT)),
+			(&mut self.VR7, cascade(F7_INIT, B7_INIT)),
+			(&mut self.VR8, cascade(F8_INIT, B8_INIT)),
+			(&mut self.FR4, parallel(F4_INIT, B4_INIT)),
+			(&mut self.FR5, parallel(F5_INIT, B5_INIT)),
+			(&mut self.FR6, parallel(F6_INIT, B6_INIT)),
+			(&mut self.FR7, parallel(F7_INIT, B7_INIT)),
+			(&mut self.FR8, parallel(F8_INIT, B8_INIT)),
+			(&mut self.FR9, parallel(F9_INIT, B9_INIT)),
+			(&mut self.FR10, parallel(F10_INIT, B10_INIT)),
 		]
 	}
 	// FRAME: take the upper formants and the noise along with a gliding voice
@@ -1321,10 +1332,7 @@ impl vtm {
 		let v = self.voice;
 		if v.fhi != self.upper_fhi {
 			self.upper_fhi = v.fhi;
-			for (r, (hz, bw)) in self.fixed_upper() {
-				let (f, b) = upper_formant(&v, hz, bw);
-				r.glide_to(f, b);
-			}
+			for (r, (f, b)) in self.fixed_upper() { r.glide_to(f, b); }
 		}
 		// the noise's level match takes too long to work out for every frame
 		self.tune_wait = self.tune_wait.saturating_sub(1);
@@ -2210,6 +2218,29 @@ mod tests {
 				assert!(f <= F_MAX_SR * m_sr as f32, "voice {} puts a formant at {} Hz", i, f);
 			}
 		}
+	}
+
+	#[test]
+	fn a_small_head_does_not_ring_at_the_top_of_the_band() {
+		// the child's head at 1.3 times smaller puts F7 and F8 over the band: they must not pile up at its top
+		let child = VOICES[3];
+		let small = Voice {
+			f1: child.f1 * 1.3, f2: child.f2 * 1.3, f3: child.f3 * 1.3, fhi: child.fhi * 1.3, ..child
+		};
+		let top_over_middle = |voice: Voice| {
+			let mut v = vtm::new();
+			v.set_voice(voice);
+			// quiet enough to stay out of the soft clip, which would lift the top by itself
+			let x: Vec<f32> = (0..4000).map(|_| {
+				v.F0 = 120.0; v.AV = DB_GAIN[20]; v.RD = 0.6;
+				v.F1 = 600.0; v.F2 = 1500.0; v.F3 = 2500.0;
+				v.B1 = 90.0; v.B2 = 110.0; v.B3 = 150.0;
+				v.step(Outside::default())
+			}).collect();
+			density_db(&x[1000..], 9000.0, 10500.0) - density_db(&x[1000..], 1000.0, 3000.0)
+		};
+		let (own, smaller) = (top_over_middle(child), top_over_middle(small));
+		assert!(smaller < own + 6.0, "the top is at {:.1} dB, {:.1} in the voice's own head", smaller, own);
 	}
 
 	#[test]
