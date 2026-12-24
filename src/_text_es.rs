@@ -9,7 +9,8 @@ its command marks. accents and ñ are kept.
 numbers, dates, times, money, units, common abbreviations and symbols are
 written out as words, and [[spell]] as the names of its letters.
 
-a mark is only written after a word, so "¿?" or "..." alone says nothing.
+a mark is only written after a word, so "¿?" or "..." alone says nothing. a
+text of one symbol says its name.
 
 */
 use alloc::format;
@@ -84,6 +85,19 @@ const SYMBOLS: [(char, &str); 6] = [
 	('&', "y"), ('@', "arroba"), ('+', "más"), ('=', "igual a"), ('#', "número"), ('%', "por ciento"),
 ];
 
+// the names of symbols that are pauses, or nothing, among words
+const LONE_SYMBOLS: [(char, &str); 33] = [
+	('.', "punto"), (',', "coma"), (';', "punto y coma"), (':', "dos puntos"), ('…', "puntos suspensivos"),
+	('¿', "abre interrogación"), ('?', "cierra interrogación"),
+	('¡', "abre exclamación"), ('!', "cierra exclamación"),
+	('(', "abre paréntesis"), (')', "cierra paréntesis"), ('[', "abre corchete"), (']', "cierra corchete"),
+	('{', "abre llave"), ('}', "cierra llave"), ('«', "abre comillas"), ('»', "cierra comillas"),
+	('"', "comillas"), ('\'', "apóstrofo"), ('-', "guion"), ('–', "raya"), ('—', "raya"), ('_', "guion bajo"),
+	('/', "barra"), ('\\', "barra invertida"), ('|', "barra vertical"), ('*', "asterisco"),
+	('<', "menor que"), ('>', "mayor que"), ('~', "virgulilla"), ('°', "grado"),
+	('$', "signo de pesos"), ('€', "euro"),
+];
+
 const MONTHS: [&str; 12] = [
 	"enero", "febrero", "marzo", "abril", "mayo", "junio",
 	"julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
@@ -105,6 +119,10 @@ const SCALES: [(u64, &str, &str); 3] = [
 	(1_000_000_000_000, "billón", "billones"),
 	(1_000_000, "millón", "millones"),
 ];
+// a half to a tenth
+const PARTS: [&str; 9] = [
+	"medio", "tercio", "cuarto", "quinto", "sexto", "séptimo", "octavo", "noveno", "décimo",
+];
 const ORDINALS: [&str; 10] = [
 	"primer", "segund", "tercer", "cuart", "quint", "sext", "séptim", "octav", "noven", "décim",
 ];
@@ -113,12 +131,29 @@ const ORDINALS: [&str; 10] = [
 
 pub fn normalize(text: &str) -> String {
 	let text = compose(text);
-	let mut reader = Reader { rest: &text, before: ' ', out: String::new(), spoken: false };
+	let is_lone_symbol = is_lone_symbol(&text);
+	let mut reader = Reader { rest: &text, before: ' ', out: String::new(), spoken: false, is_lone_symbol };
 	while let Some(c) = reader.rest.chars().next() {
 		if reader.command() || reader.number() || reader.abbreviation() || reader.word() { continue; }
 		reader.symbol(c);
 	}
 	reader.out
+}
+
+// one symbol and nothing else to say: only commands that say nothing may stand around it
+fn is_lone_symbol(text: &str) -> bool {
+	let mut left = String::new();
+	let mut rest = text;
+	while let Some((before, (command, after))) =
+		rest.split_once("[[").and_then(|(before, r)| Some((before, r.split_once("]]")?)))
+	{
+		if command.trim().starts_with("ph ") || command.trim().starts_with("spell ") { return false; }
+		left.push_str(before);
+		rest = after;
+	}
+	left.push_str(rest);
+	let mut chars = left.trim().chars();
+	chars.next().is_some_and(|c| !c.is_alphanumeric()) && chars.next().is_none()
 }
 
 // letters written as a plain one and a combining accent, as one letter
@@ -148,6 +183,7 @@ struct Reader<'a> {
 	before: char,		// the character before it
 	out:    String,
 	spoken: bool,		// a word since the last mark
+	is_lone_symbol: bool,	// the text is one symbol, to be named
 }
 
 // each of the readers below takes what it knows off the start of the text, or returns false and leaves it
@@ -225,7 +261,9 @@ impl<'a> Reader<'a> {
 
 	fn symbol(&mut self, c: char) {
 		self.take(c.len_utf8());
-		if let Some((_, said)) = SYMBOLS.iter().find(|s| s.0 == c) {
+		if self.is_lone_symbol && let Some((_, name)) = LONE_SYMBOLS.iter().find(|s| s.0 == c) {
+			self.say(name);
+		} else if let Some((_, said)) = SYMBOLS.iter().find(|s| s.0 == c) {
 			self.say(said);
 		} else if let Some(mark) = mark(c, self.rest) {
 			self.pause(mark);
@@ -238,6 +276,9 @@ impl<'a> Reader<'a> {
 		let start = if signed { self.rest.chars().next().map_or(0, char::len_utf8) } else { 0 };
 		let text = &self.rest[start..];
 		let read = if signed { None } else { date(text).or_else(|| time(text)).or_else(|| ordinal(text)) };
+		// "99/99/2026": no fraction in a longer row
+		let after_slash = self.before == '/';
+		let read = read.or_else(|| dotted(text)).or_else(|| if after_slash { None } else { fraction(text) });
 		let Some((words, len)) = read.or_else(|| money(text)).or_else(|| quantity(text)) else { return false };
 		self.take(start + len);
 		if signed { self.say("menos"); }
@@ -335,6 +376,43 @@ fn number(text: &str) -> Option<Number<'_>> {
 		}
 	}
 	Some(Number { whole, decimals, len })
+}
+
+// "192.168.1.1", "2.0.1": three numbers or more with dots between, unless the dots mark thousands
+fn dotted(text: &str) -> Option<(String, usize)> {
+	let mut parts = Vec::from([digits(text)]);
+	let mut len = parts[0].len();
+	while let Some(rest) = text[len..].strip_prefix('.') && starts_with_digit(rest) {
+		let part = digits(rest);
+		len += 1 + part.len();
+		parts.push(part);
+	}
+	if parts[0].is_empty() || parts.len() < 3 { return None; }
+	let is_thousands = parts[0].len() <= 3 && parts[1..].iter().all(|p| p.len() == 3);
+	if is_thousands && !is_address(&parts) { return None; }
+	let said: Vec<String> = parts.iter().map(|p| whole(p, One::Alone)).collect();
+	Some((said.join(" punto "), len))
+}
+
+// a network address: four numbers up to 255
+fn is_address(parts: &[&str]) -> bool {
+	parts.len() == 4 && parts.iter().all(|p| {
+		(p.len() == 1 || !p.starts_with('0')) && p.parse::<u8>().is_ok()
+	})
+}
+
+// "3/4" as "tres cuartos"; two numbers that are no simple fraction with the slash named: "24/7"
+fn fraction(text: &str) -> Option<(String, usize)> {
+	let above = digits(text);
+	let below = digits(text[above.len()..].strip_prefix('/')?);
+	let len = above.len() + 1 + below.len();
+	if above.is_empty() || below.is_empty() { return None; }
+	if text[len..].starts_with(|c: char| c == '/' || c.is_alphanumeric()) { return None; }
+	if let (Ok(n), Ok(d)) = (above.parse::<u64>(), below.parse::<usize>()) && n > 0 && n < d as u64 && d <= 10 {
+		let plural = if n > 1 { "s" } else { "" };
+		return Some((format!("{} {}{}", cardinal(n, One::Masculine), PARTS[d - 2], plural), len));
+	}
+	Some((format!("{} barra {}", whole(above, One::Alone), whole(below, One::Alone)), len))
 }
 
 // a number by itself or with its unit: "21 años", "50%", "3,5 km"
@@ -642,7 +720,7 @@ mod tests {
 			("$20.50", "veinte pesos con cincuenta centavos"), ("$1,500.00", "mil quinientos pesos"),
 			("€0,01", "un céntimo"), ("$1.000.000", "un millón de pesos"),
 			("$3.5 millones", "tres punto cinco millones de pesos"),
-			("$20 mil", "veinte mil pesos"), ("-$5", "menos cinco pesos"), ("$", ""),
+			("$20 mil", "veinte mil pesos"), ("-$5", "menos cinco pesos"),
 		]);
 	}
 
@@ -657,6 +735,36 @@ mod tests {
 			("22-12-26", "veintidós de diciembre de veintiséis"),
 			("99/99/2026", "noventa y nueve noventa y nueve dos mil veintiséis"),
 		]);
+	}
+
+	#[test]
+	fn dotted_numbers_are_read_part_by_part() {
+		reads_all(&[
+			("192.168.1.1", "ciento noventa y dos punto ciento sesenta y ocho punto uno punto uno"),
+			("10.100.200.250", "diez punto cien punto doscientos punto doscientos cincuenta"),
+			("versión 2.0.1.", "versión dos punto cero punto uno ."),
+			("1.000.000.000", "mil millones"), ("1.234.567.890", "mil doscientos treinta y cuatro millones \
+				quinientos sesenta y siete mil ochocientos noventa"),
+		]);
+	}
+
+	#[test]
+	fn fractions() {
+		reads_all(&[
+			("1/2", "un medio"), ("3/4", "tres cuartos"), ("2/3.", "dos tercios ."), ("-1/10", "menos un décimo"),
+			("24/7", "veinticuatro barra siete"), ("5/12", "cinco barra doce"), ("1/0", "uno barra cero"),
+		]);
+	}
+
+	#[test]
+	fn a_symbol_alone_is_named() {
+		reads_all(&[
+			(".", "punto"), (" , ", "coma"), ("?", "cierra interrogación"), ("¿", "abre interrogación"),
+			("/", "barra"), ("*", "asterisco"), ("€", "euro"), ("$", "signo de pesos"), ("-", "guion"),
+			("\\", "barra invertida"), ("[", "abre corchete"), ("%", "por ciento"),
+		]);
+		// a screen reader sets marks around it
+		assert_eq!(normalize("[[mark 1]] ? [[mark 2]]"), "\u{1}mark 1\u{2}cierra interrogación \u{1}mark 2\u{2}");
 	}
 
 	#[test]

@@ -142,6 +142,8 @@ inside one:
     abbreviations such as "Sra." are read as words. A dot or comma before
     exactly three digits marks thousands, any other the decimals: 1.500 and
     1,500 are both "mil quinientos". "$" is read as pesos, "US$" as dollars.
+    192.168.1.1 is read part by part, 3/4 as "tres cuartos", 24/7 with "barra".
+  - A text of one symbol says its name: "?" is "cierra interrogación".
   - normalize_in(Language::Spanish, text) shows what it makes of a text.
   - Every voice, the rate, whispering and the inline commands work as in
     English. [[spell ONU]] uses the Spanish letter names, and section 6 lists
