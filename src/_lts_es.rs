@@ -51,12 +51,19 @@ pub fn is_function_word(word: &str) -> bool { FUNCTION_WORDS.contains(&word.to_l
 // a word's phone tokens, without a boundary; empty for a word with no letters
 pub fn word(word: &str) -> Vec<u8> {
 	let letters = letters_of(word);
+	if is_hum(word, &letters) { return stressed_token(M, 0).into_iter().collect(); }
 	let mut sounds = spell(&letters);
 	glide(&mut sounds);
 	if !sounds.iter().any(|s| is_plain_vowel(s.phone)) { return spell_out(&letters); }
 	let stresses = if is_function_word(word) { Vec::new() } else { stresses(&letters, &sounds) };
 	let stress_of = |i: usize| stresses.iter().find(|s| s.0 == i).map_or(0, |s| s.1);
 	sounds.iter().enumerate().filter_map(|(i, s)| stressed_token(s.phone, stress_of(i))).collect()
+}
+
+// "mmm" or "hmm", but not the letters of a name like "HM"
+fn is_hum(word: &str, letters: &[char]) -> bool {
+	letters.len() > 1 && letters.contains(&'m') && letters.iter().all(|c| matches!(c, 'h' | 'm'))
+		&& word.contains(char::is_lowercase)
 }
 
 // the word in small letters, respelled if it is not said as written, foreign letters as their nearest spanish ones
@@ -238,6 +245,13 @@ mod tests {
 
 	fn reads_all(cases: &[(&str, &str)]) {
 		for &(w, want) in cases { assert_eq!(phones(w), want, "{}", w); }
+	}
+
+	#[test]
+	fn a_hum_is_hummed_and_a_name_in_capitals_spelled() {
+		let hum = vec![stressed_token(M, 0).unwrap()];
+		for text in ["mmm", "hmm", "Hmm", "mm"] { assert_eq!(word(text), hum, "{}", text); }
+		for text in ["HM", "m"] { assert_ne!(word(text), hum, "{}", text); }
 	}
 
 	#[test]
